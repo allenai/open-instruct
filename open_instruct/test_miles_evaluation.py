@@ -623,11 +623,14 @@ def test_wall_clock_budget_must_be_finite_and_positive(value):
 def test_final_time_stop_needs_a_wall_clock_budget():
     with pytest.raises(InputError, match="requires core.max_run_seconds"):
         RunConfig(CoreConfig(max_run_final=True), {}).validate()
+    assert not CoreConfig(max_run_seconds=60).max_run_final
 
 
-@pytest.mark.parametrize("preexisting_snapshot", [False, True])
-def test_driver_pauses_jit_pacer_on_eval_only_boundary_hf_export(run, monkeypatch, preexisting_snapshot):
-    """Eval-only boundary HF export (1 update/rollout, no native save) signals core_pause_jit_pacer only when exported."""
+@pytest.mark.parametrize("preexisting_snapshot,auto_jit_pacing", [(False, True), (True, True), (False, False)])
+def test_driver_pauses_jit_pacer_on_eval_only_boundary_hf_export(
+    run, monkeypatch, preexisting_snapshot, auto_jit_pacing
+):
+    """Eval-only boundary HF export (1 update/rollout, no native save) signals core_pause_jit_pacer only when exported and pacing is enabled."""
 
     def module(name, **attrs):
         value = ModuleType(name)
@@ -733,6 +736,7 @@ def test_driver_pauses_jit_pacer_on_eval_only_boundary_hf_export(run, monkeypatc
         ),
         background_evaluation=bg,
         fully_async=True,
+        async_auto_jit_pacing=auto_jit_pacing,
         offload_rollout=False,
         check_weight_update_equal=False,
         use_wandb=False,
@@ -760,8 +764,11 @@ def test_driver_pauses_jit_pacer_on_eval_only_boundary_hf_export(run, monkeypatc
         assert manager.core_pause_jit_pacer.await_count == 0
     else:
         expected_path = str(evaluation.snapshot(run.output["root"], 2))
-        assert events == [("export_hf", 1, expected_path), ("pause_pacer", {"skip_next_tighten": True})]
-    assert not CoreConfig(max_run_seconds=60).max_run_final
+        if auto_jit_pacing:
+            assert events == [("export_hf", 1, expected_path), ("pause_pacer", {"skip_next_tighten": True})]
+        else:
+            assert events == [("export_hf", 1, expected_path)]
+            assert manager.core_pause_jit_pacer.await_count == 0
 
 
 def test_incomplete_snapshot_never_submitted(run, monkeypatch):

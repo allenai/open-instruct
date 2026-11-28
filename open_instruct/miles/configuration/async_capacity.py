@@ -79,7 +79,10 @@ def report(options, max_policy_lag, *, prepared_batch_overlap=False):
         )
     max_retained_groups = (
         math.floor(max_retained_batches * groups)
-        if max_retained_batches is not None and math.isfinite(max_retained_batches) and groups
+        if max_retained_batches is not None
+        and groups
+        and math.isfinite(max_retained_batches)
+        and math.isfinite(max_retained_batches * groups)
         else None
     )
     max_retained_samples = max_retained_groups * samples if max_retained_groups is not None and samples else None

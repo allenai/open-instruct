@@ -153,6 +153,21 @@ def test_invalid_retained_batches_fail_early(value):
         validation.runtime_values({"fully_async": True, "async_max_retained_batches": value})
 
 
+def test_huge_finite_retained_batches_do_not_overflow_report():
+    report = async_capacity.report(
+        {
+            "fully_async": True,
+            "rollout_batch_size": 256,
+            "n_samples_per_prompt": 8,
+            "global_batch_size": 2048,
+            "async_max_retained_batches": 1e308,
+        },
+        1,
+    )
+    assert report["max_retained_groups"] is None
+    assert report["max_retained_samples"] is None
+
+
 def test_retained_controls_require_fully_async():
     with pytest.raises(ValueError, match="fully_async"):
         validation.runtime_values({"fully_async": False, "async_max_retained_batches": 4.0})
