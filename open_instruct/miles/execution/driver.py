@@ -349,6 +349,8 @@ async def train(args, *, export_hf=None):
                     if not target.exists():
                         with stage(args, "evaluation_snapshot_export", rollout_id):
                             await learner.export_hf(rollout_id, boundary)
+                        if args.fully_async and hasattr(manager, "core_pause_jit_pacer"):
+                            await manager.core_pause_jit_pacer(skip_next_tighten=True)
                     elif not (target / HF_EXPORT_COMPLETE_MARKER).is_file():
                         logger.warning("BACKGROUND EVALUATION GAP: incomplete snapshot retained at %s", target)
                 collection_snapshots = []
