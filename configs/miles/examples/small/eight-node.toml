@@ -1,21 +1,19 @@
-# OLMo 3.5 Small ("Hero Small", A4B, olmo35-small-e256k8-sh2x) on B300: 8 nodes / 64 GPUs.
-# 16 trainer GPUs (2 nodes x EP8), 47 TP1 engines at admission R=224, 1 Qwen3-32B judge.
-# Measured at this batch (256 prompts x 8, R=224, refresh_request_timeout 3600 s, buffer factor 1.5,
-# 400 GiB shm, 360 GB Ray object store; measured from the H258 SFT start with H258-template Dolci,
-# while this file ships the H203 start below; kf-hero-miles-real-8node-b,
-# Beaker 01M7Y46DG23X1WXQCDNR2RWZDS):
-#   updates 11-30 263.8 s/update mean (264.9 median) vs 402.5 s on 4 nodes (1.5x), train-bound
-#   (train 244 s, generation wait 0.3 s, publication 19 s); 0 request timeouts, all 30 updates.
-# Earlier R=96 measurement (kf-hero-miles-timing8, 30 updates, 128 prompts x 8, 32K responses):
-#   updates 10-23 trainer-bound on buffered surplus (audited median 116 s); late
-#   updates 24-29 median 185 s/update (overall median 125 s for updates 10-29);
-#   trainer ~6.0K tok/s/GPU, peak reserved 169.7 GiB; publication ~18 s to 47 engines.
-#   Teardown only: final generation drain hit its 900 s timeout (exit 1 after all 30 updates).
-#   Terminal cleanup now cancels surplus work; the fix has not yet been GPU-qualified.
-# Baseline matches Tiny: 256 prompts x 8, batch 2,048, LR 6e-6, token-mean loss.
-# Timing results above used batch 1,024, LR 1e-6 and response-mean loss; see the docs audit.
-# Start checkpoint: H203 SFT export hf_step18410 (emo_* fields null; HF vocab 100278, Core pads to 100352).
-# Same serving/judge settings as four-node.toml (trtllm_mha, tuned MoE tiles, rounding mode,
+# Olmo 3.5 Small ("Hero Small", A4B, olmo35-small-e256k8-sh2x) on B300: 8 nodes / 64 GPUs.
+# Final production RL recipe: 16 trainer GPUs (2 nodes x EP8), 47 TP1 engines at admission R=224,
+# 1 Qwen3-32B judge.
+# Start checkpoint: H266 SFT export hf_step2692 (HF vocab 100278, Core pads to 100352).
+# Dataset: Tagliere v11 H266-rerendered tempered 8-pool mixture (math 30%, IF 20%, code 17%,
+# tool_use 9%, long_context 9%, general 5%, logic_reasoning 5%, science_knowledge 5%; seed 419).
+# Hyperparameters: 256 prompts x 8, batch 2,048, constant LR 7e-6, token-mean loss, 64K context /
+# 64K sequence packing (with SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN=1), 32K max response,
+# max_policy_lag 16, refresh_min_group_size 6, max_group_retries 5, 700 updates, save every 25
+# updates (keep last 2 + permanent milestones every 100 + final), adaptive JIT pacing enabled,
+# inference records enabled (responses = "off"), and background evaluation (IFEval every 50 updates;
+# 14-task dev panel every 100 updates and final).
+# Measured on 8 nodes with this recipe (h266-rc03-v11-8n-tempered-lr7e6-s419,
+# Beaker 01M8G2P1HCTHGET0RE5X0E44PQ): ~234 s/update steady-state, 0.0 s trainer wait,
+# 0 request timeouts, 0 stale drops, ESS ~0.9995.
+# Serving/judge settings match four-node.toml (trtllm_mha, tuned MoE tiles, rounding mode,
 # judge timeout 600 + qwen3-no-thinking, R=224 with 256 KDA slots, server concurrency 448, CUDA
 # graph bs 224); producer budget 224 x 47 engines = 10,528. 8-node-only: buffer factor 1.5,
 # shared_memory 400 GiB and a 360 GB Ray object store (see [launch], [launch.env], [miles]).
@@ -24,13 +22,13 @@
 # Before setting up a run, review configuration options and defaults:
 # https://allenai.github.io/open-instruct/miles/configuration/
 # Setup and workload requirements: configs/miles/examples/README.md
-# Replace YOUR_USERNAME and input paths; inspect `plan` before launching.
+# Replace YOUR_USERNAME and workspace/secret names; inspect `plan` before launching.
 schema_version = 1
 name = "eight-node"
 
 [model]
-# H203 SFT export (read-only shared checkpoint).
-source = "/weka/olmo-3p5-post-checkpoints/abhishekr/a4b-gpu/a4bgpu-s34521/hf_step18410"
+# H266 SFT export (read-only shared checkpoint).
+source = "/weka/olmo-3p5-post-checkpoints/abhishekr/a4b-gpu/a4bgpu-14t-h266a20-gas6-lr1.8e-4-s34521/hf_step2692"
 
 [output]
 # GPU run outputs go on olmo-3p5-post-checkpoints, not oe-training-default (which filled during
@@ -41,20 +39,18 @@ rollout_sample_rate = 0.1
 export_hf = false
 
 [launch]
-# Measured in ai2/olmo-instruct (ai2/open-instruct-dev had no holmes allocation at the time).
 # Select a workspace with an allocation on the chosen cluster before submitting.
 workspace = "ai2/olmo-instruct"
 budget = "ai2/oe-other"
 cluster = "ai2/holmes"
 priority = "high"
-# Historical budget used the older batch without saves; remeasure current wall time and save cost.
-min_runtime = "3h"
-# One long job for the whole run: set the timeout above the expected run length
-# (~2.3 days for 660 updates on 8 nodes; 120h is about 2x that).
-# Beaker cancels a job at its timeout (autoResume does not requeue it); preemptions auto-resume
-# from the last save. ai2/holmes has no maximum job duration.
-timeout = "120h"
+min_runtime = "8h"
+# One long job for the whole run: 700 updates on 8 nodes is ~2.3 days including saves/exports;
+# 200h leaves generous headroom. Beaker cancels a job at its timeout (autoResume does not requeue
+# it); preemptions auto-resume from the last save. ai2/holmes has no maximum job duration.
+timeout = "200h"
 auto_resume = true
+max_retries = 4
 gpus_per_replica = 8
 memory = "1500 GiB"
 # Ray sizes the object store from /dev/shm (and RAY_DEFAULT_OBJECT_STORE_MAX_MEMORY_BYTES below).
@@ -76,8 +72,8 @@ mount_path = "/weka/oe-adapt-default"
 weka = "olmo-3p5-post-checkpoints"
 mount_path = "/weka/olmo-3p5-post-checkpoints"
 
-# SFT exports under olmo-3p5-post-checkpoints can be symlinks into this bucket (e.g. the H258
-# export's weights, config and tokenizer). Without the mount, model load fails at runtime.
+# SFT exports under olmo-3p5-post-checkpoints can be symlinks into this bucket.
+# Without the mount, model load fails at runtime.
 [[launch.weka_mounts]]
 weka = "olmo-3p5-checkpoints"
 mount_path = "/weka/olmo-3p5-checkpoints"
@@ -93,6 +89,8 @@ OI_MILES_JUDGE_FAILURE_POLICY = "zero"
 SGLANG_TIMEOUT_KEEP_ALIVE = "60"
 NCCL_SOCKET_IFNAME = "ib"
 NCCL_IB_HCA = "^=mlx5_bond_0"
+# Required for 64K serving context with H266 SFT checkpoints.
+SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN = "1"
 OLMO_SGLANG_CORE_COMPAT = "rounding"
 # Tuned fused-MoE tiles (E=256,N=3072, B300) committed in configs/miles/moe_configs/;
 # the image copies configs/miles to /opt/core-rl/configs/miles.
@@ -101,34 +99,49 @@ SGLANG_MOE_CONFIG_DIR = "/opt/core-rl/configs/miles/moe_configs"
 [launch.secrets]
 BEAKER_TOKEN = "YOUR_USERNAME_BEAKER_TOKEN"
 HF_TOKEN = "YOUR_USERNAME_HF_TOKEN"
-# Beaker secret name, not the token value; required by the H196 code verifier. This is the shared
+# Beaker secret name, not the token value; required by the code verifier. This is the shared
 # code-service token in ai2/olmo-instruct; in another workspace, substitute that workspace's secret.
 CODE_EXECUTION_TOKEN = "robertb_MILES_PR2178_CODE_EXECUTION_TOKEN"
 
 [data]
 # Exclude over-budget training prompts and record per-source counts.
 over_length = "exclude"
-# robertb's H196 prepared Dolci inputs (read-only; 84,577 rendered rows, no held-out split).
-prompt_data = "/weka/olmo-3p5-post-checkpoints/robertb/miles/h196-dolci-control-20261113/inputs/dolci.jsonl.gz"
-reward_config = "/weka/olmo-3p5-post-checkpoints/robertb/miles/h196-dolci-control-20261113/inputs/verifiers.json"
-seed = 17
+seed = 419
 shuffle = true
 
+# Tagliere v11 reviewed mixture re-rendered with the H266 chat template (read-only).
+[[data.sources]]
+name = "reviewed_input"
+prompt_data = "/weka/olmo-3p5-post-checkpoints/robertb/miles/h253-small-lr-20261118/rc03-v11-8n-tempered-lr7e6-s7-20261127/inputs/reviewed_input-h266.jsonl.gz"
+reward_config = "/weka/olmo-3p5-post-checkpoints/robertb/datasets/tagliere/v11-tool-message-40pct-main-d956b16/export/verifiers.json"
+
+[data.pools]
+instruction_following = { label = "instruction_following" }
+math = { label = "math" }
+code = { label = "code" }
+general = { label = "general" }
+science_knowledge = { label = "science_knowledge" }
+tool_use = { label = "tool_use" }
+long_context = { label = "long_context" }
+logic_reasoning = { label = "logic_reasoning" }
+
+[data.sampling]
+policy = "weighted"
+weights = { math = 30.0, instruction_following = 20.0, code = 17.0, tool_use = 9.0, long_context = 9.0, general = 5.0, logic_reasoning = 5.0, science_knowledge = 5.0 }
+
 [training]
-learning_rate = 6e-6
+learning_rate = 7e-6
 # Zero-std group filtering stays on (default), as in the measured runs.
-# Short starting budget; extend only after measuring runtime, save cost and recovery.
-num_rollouts = 30
-# Recovery target: roughly 1–2h; current-batch wall time still needs qualification.
-save_interval = 10
-skip_eval_before_train = true
+num_rollouts = 700
+# ~1.6 h between recovery saves on 8 nodes at ~234 s/update.
+save_interval = 25
 
 [trainer]
 fp32_lm_head = true
 gpus = 8
 expert_parallel_size = 8
 sequence_packing = true
-packing_max_tokens = 34816
+packing_max_tokens = 65536
 trainer_num_nodes = 2
 
 [inference]
@@ -138,7 +151,7 @@ rollout_batch_size = 256
 samples_per_prompt = 8
 global_batch_size = 2048
 max_response_length = 32768
-max_context_length = 34816
+max_context_length = 65536
 profile = "generic"
 sglang_disable_radix_cache = true
 # Admission R=224 (as four-node.toml) needs core.refresh_request_timeout = 3600 s.
@@ -156,6 +169,8 @@ sglang_mem_fraction_static = 0.92
 sglang_attention_backend = "trtllm_mha"
 
 [tracking]
+# Switch to "online" and add WANDB_API_KEY in [launch.secrets] for one continuous W&B history
+# across preemption resumes.
 wandb_mode = "offline"
 wandb_team = "ai2-llm"
 wandb_project = "open-instruct-miles"
@@ -166,11 +181,11 @@ wandb_group = "small-eight-node"
 reward_final_answer_only = true
 # Set to "none" only when using an explicitly non-thinking policy/template.
 reward_reasoning_mode = "required"
-max_policy_lag = 12
+max_policy_lag = 16
 # A response cut off at max_response_length scores 0 (capped = wrong).
 reward_zero_truncated = true
 # Keep the latest two native saves plus a permanent milestone every 100 updates and the final save
-# (~0.85 TB each): a 660-update run peaks near (2 + 6 + 1) x 0.85 = ~7.7 TB.
+# (~0.85 TB each): a 700-update run peaks near (2 + 7 + 1) x 0.85 = ~8.5 TB (plus eval snapshots).
 checkpoint_keep_last = 2
 checkpoint_keep_every = 100
 save_final_checkpoint = true
@@ -183,6 +198,8 @@ engine_drain_timeout = 3600.0
 engine_update_timeout = 1800.0
 # Headroom for 32K responses at R=224 (1800 s timed out on 4 nodes). A timeout discards the whole group.
 refresh_request_timeout = 3600.0
+refresh_min_group_size = 6
+max_group_retries = 5
 pipeline_observation_interval = 2.0
 router_aux_loss_weight = 0.0
 router_z_loss_weight = 0.0
@@ -217,35 +234,106 @@ use_rollout_routing_replay = true
 fully_async = true
 # 224 unfinished samples per engine (= admission R) x 47 engines.
 async_max_concurrent_samples = 10528
+# Adaptive JIT retained-group pacing (opt-in; requires miles >= 90075d68).
+async_auto_jit_pacing = true
+
+[records]
+enabled = true
+root = "/weka/olmo-3p5-post-checkpoints/YOUR_USERNAME/miles/small-eight-node/inference-records"
+responses = "off"
 
 [compiler_cache]
 shared_root = "/weka/oe-training-default/open-instruct-compiler-cache/tmp-7d"
 
-# Optional HF snapshots for offline evals (<root>/eval-snapshots/update-NNNNNNNN/hf, ~145 GB each)
-# at updates 50, 100, ... and the final update. Snapshot export is a synchronous trainer collective;
-# a failed export fails training. It needs an image built from main at or after #2293 (writer-only
-# HF export, miles 9eff46a4); older images can run out of memory during the export. Not yet
-# qualified on Small. The in-run evaluator below is unqualified for Small; it must disable the
-# prefill CUDA graph (KDA prefill-graph padding bug). Run the standard panel offline on the
-# snapshots. See docs/miles/background-evaluation.md.
-# To enable, uncomment the block and delete training.skip_eval_before_train (it selects shared-engine
-# evaluation, which conflicts with background mode).
-# [evaluation]
-# mode = "background"
-# interval = 50
-# initial = false
-# final = true
-# image = "01M6J0KMAD3CXVGT07V1BHR1VH"
-# revision = "ba0ff700e8f9b301cfd8ed5fd462df9d83dddfe1"
-# gpus = 1
-# cluster = "ai2/holmes"
-# submit_timeout = 30
-# timeout = "6h"
-# provider_kwargs = { profile = "generic", context_length = 34816, cuda_graph_backend_prefill = "disabled" }
-#
-# [[evaluation.tasks]]
-# task = "ifeval"
-# generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+# Background HF evaluation snapshots (<root>/eval-snapshots/update-NNNNNNNN/hf, ~145 GB each):
+# IFEval every 50 updates, full 14-task dev panel every 100 updates and at the final update.
+# Prefill CUDA graphs must stay disabled for Small (KDA prefill-graph padding bug).
+# See docs/miles/background-evaluation.md.
+[evaluation]
+mode = "background"
+interval = 100
+initial = false
+final = true
+image = "01M6J0KMAD3CXVGT07V1BHR1VH"
+revision = "ba0ff700e8f9b301cfd8ed5fd462df9d83dddfe1"
+gpus = 1
+cluster = "ai2/holmes"
+submit_timeout = 120
+timeout = "12h"
+provider_kwargs = { profile = "generic", context_length = 65536, cuda_graph_backend_prefill = "disabled" }
+
+[[evaluation.tasks]]
+task = "aime_2022:pass_at_32"
+interval = 100
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
+
+[[evaluation.tasks]]
+task = "aime_2023:pass_at_32"
+interval = 100
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
+
+[[evaluation.tasks]]
+task = "aime_2024:pass_at_32"
+interval = 100
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
+
+[[evaluation.tasks]]
+task = "hmmt_nov_2025:pass_at_32"
+interval = 100
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
+
+[[evaluation.tasks]]
+task = "hmmt_feb_2026:pass_at_32"
+interval = 100
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
+
+[[evaluation.tasks]]
+task = "ifeval"
+interval = 50
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "ifeval_ood"
+interval = 100
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "ifeval_mt_wildchat_unused_withRewrite"
+interval = 100
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "ifeval_mt_ood_wildchat_unused_withRewrite"
+interval = 100
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "gpqa_main:cot"
+interval = 100
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "omega_500:hillclimb"
+interval = 100
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "omega_500_out"
+interval = 100
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "livecodebench:lite"
+interval = 100
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+harness_preset = "codex_python"
+harness = { "sandboxes.0.inject_swerex" = true }
+
+[[evaluation.tasks]]
+task = "scicode"
+interval = 100
+kind = "external"
+arguments = { temperature = 1.0, max_tokens = 32768, split = "validation", h5py_host_path = "/weka/oe-training-default/robertb/open-instruct/data/rl-dataset-qualification/eval-assets/scicode-48b0272a88b1/test_data.h5" }
 
 [judges.general]
 mode = "managed"
@@ -273,11 +361,11 @@ profile = "open-instruct/general-quality_ref"
 max_response_tokens = 2048
 temperature = 1.0
 
-# Binding names are the hashed verifier ids in the H196 verifiers.json above.
-[judging.bindings.wb_ea066c35a7a5568b4cb168aff3382d4dd2694f5ce6ad5574c7ce649ac6b61224]
+# Binding names are the hashed verifier ids in the Tagliere v11 verifiers.json above.
+[judging.bindings.wb_6fce86a6588484903f5a4a73c4e117696b30501a21af37fca6f069204ed00794]
 judge = "general"
 rubric = "quality"
 
-[judging.bindings.wb_6f03833c91e17e0568b3d089ad5c2b0100a91fe6e9402e63119bc8e6d804b68d]
+[judging.bindings.wb_f54fe89ff36b3ce183912a502d4db460f7ddf697945060fc2797ad415d7e7354]
 judge = "general"
 rubric = "reference_quality"
