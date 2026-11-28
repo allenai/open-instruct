@@ -781,9 +781,6 @@ class RunSpec:
             # a finished sibling frees its slot instead of idling until its slowest
             # sibling and rewards finish. Training still consumes whole groups.
             miles.setdefault("rollout_submission_granularity", "sample")
-            # Bound retained group inventory adaptively so startup compilation and
-            # trainer-bound phases stay fresh without starving steady-state inference.
-            miles.setdefault("async_auto_jit_pacing", True)
         if "kl_loss_coef" in miles and miles["kl_loss_coef"] > 0:
             miles.setdefault("use_kl_loss", True)
         if miles.get("use_kl_loss"):

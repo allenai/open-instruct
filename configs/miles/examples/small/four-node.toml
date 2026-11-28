@@ -232,7 +232,7 @@ use_rollout_routing_replay = true
 fully_async = true
 # 224 unfinished samples per engine (= admission R) x 23 engines.
 async_max_concurrent_samples = 5152
-# Adaptive JIT retained-group pacing (default on for structured async runs; requires miles >= 90075d68).
+# Adaptive JIT retained-group pacing (opt-in; requires miles >= 90075d68).
 async_auto_jit_pacing = true
 
 [records]
