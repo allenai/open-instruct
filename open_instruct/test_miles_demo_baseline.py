@@ -107,6 +107,7 @@ def test_small_recipes_use_tiny_learning_baseline(path):
         assert config.core.max_group_retries == 5
         assert config.core.packing_max_tokens == 65536
         assert options["async_auto_jit_pacing"] is True
+        assert RunSpec.load(path).evaluation["provider_kwargs"]["context_length"] == 65536
 
 
 @pytest.mark.parametrize(

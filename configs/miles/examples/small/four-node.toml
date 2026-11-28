@@ -258,7 +258,7 @@ gpus = 1
 cluster = "ai2/holmes"
 submit_timeout = 120
 timeout = "12h"
-provider_kwargs = { profile = "generic", context_length = 34816, cuda_graph_backend_prefill = "disabled" }
+provider_kwargs = { profile = "generic", context_length = 65536, cuda_graph_backend_prefill = "disabled" }
 
 [[evaluation.tasks]]
 task = "aime_2022:pass_at_32"
