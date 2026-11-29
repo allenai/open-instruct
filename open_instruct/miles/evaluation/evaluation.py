@@ -538,7 +538,6 @@ def submit(receipt, path):
 # Bounded waits so final-checkpoint submissions finish reliably on clean exit without hanging training.
 FINAL_DRAIN_TIMEOUT = 300.0
 FINAL_BUSY_WAIT_TIMEOUT = 60.0
-SUBMIT_MAX_WORKERS = 4
 
 
 class Coordinator:
@@ -652,37 +651,15 @@ class Coordinator:
 
     @staticmethod
     def _submit(receipts):
-        def submit_one(receipt, path):
+        # Submit sequentially in the single daemon worker thread. Concurrent POSTs
+        # to the same Beaker workspace trigger transient HTTP 409 write conflicts
+        # that beaker-py reports as BeakerExperimentConflict; sequential submission
+        # of a ~42-shard panel completes in ~45s, well within FINAL_DRAIN_TIMEOUT.
+        for receipt, path in receipts:
             try:
                 submit(receipt, path)
             except Exception as error:
                 logger.warning("BACKGROUND EVALUATION GAP: receipt %s (%s)", path, type(error).__name__)
-
-        if len(receipts) <= 1:
-            for receipt, path in receipts:
-                submit_one(receipt, path)
-            return
-
-        # Use daemon worker threads (not ThreadPoolExecutor) so a wedged submission
-        # cannot block interpreter exit after a bounded drain timeout.
-        gate = threading.Semaphore(SUBMIT_MAX_WORKERS)
-
-        def run(receipt, path):
-            try:
-                submit_one(receipt, path)
-            finally:
-                gate.release()
-
-        threads = []
-        for receipt, path in receipts:
-            gate.acquire()
-            thread = threading.Thread(
-                target=run, args=(receipt, path), daemon=True, name="miles-evaluation-submit-item"
-            )
-            thread.start()
-            threads.append(thread)
-        for thread in threads:
-            thread.join()
 
 
 def main():

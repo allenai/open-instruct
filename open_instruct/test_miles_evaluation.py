@@ -15,6 +15,7 @@ from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from beaker.exceptions import BeakerExperimentConflict, BeakerWorkloadNotFound
 
 from open_instruct.miles.configuration.config import CoreConfig, RunConfig
 from open_instruct.miles.configuration.run_spec import RunSpec
@@ -955,7 +956,60 @@ def test_final_dispatch_waits_for_finishing_prior_worker_and_drains(run, monkeyp
     final_receipts = [r for r in receipts if r["update"] == 6]
     assert len(final_receipts) == 6
     assert all(r["status"] == "submitted" for r in final_receipts)
-    assert 1 < concurrency["peak"] <= evaluation.SUBMIT_MAX_WORKERS
+    # Sequential submission avoids Beaker HTTP 409 workspace write contention.
+    assert concurrency["peak"] == 1
+
+
+def test_evaluation_submit_retries_transient_workspace_409_and_rejects_real_conflict(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(evaluation_submit.time, "sleep", sleeps.append)
+    monkeypatch.setattr(evaluation_submit.random, "uniform", lambda a, b: 0.0)
+
+    # 1. Transient workspace 409s (experiment does not exist) are retried and succeed.
+    created = SimpleNamespace(experiment=SimpleNamespace(id="exp-ok"))
+    client = SimpleNamespace(
+        user_name="alice",
+        experiment=SimpleNamespace(
+            create=Mock(
+                side_effect=[
+                    BeakerExperimentConflict("miles-eval-1"),
+                    BeakerExperimentConflict("miles-eval-1"),
+                    created,
+                ]
+            )
+        ),
+        workload=SimpleNamespace(get=Mock(side_effect=BeakerWorkloadNotFound("alice/miles-eval-1"))),
+    )
+    assert evaluation_submit.create_experiment(client, "/tmp/spec.json", "miles-eval-1") is created
+    assert client.experiment.create.call_count == 3
+    assert client.workload.get.call_count == 2
+    assert sleeps == [0.5, 1.0]
+
+    # 2. Real duplicate-name conflict (workload exists) fails immediately with no retry.
+    sleeps.clear()
+    duplicate = SimpleNamespace(
+        user_name="alice",
+        experiment=SimpleNamespace(create=Mock(side_effect=BeakerExperimentConflict("miles-eval-dup"))),
+        workload=SimpleNamespace(get=Mock(return_value=SimpleNamespace(experiment=SimpleNamespace(id="existing")))),
+    )
+    with pytest.raises(BeakerExperimentConflict):
+        evaluation_submit.create_experiment(duplicate, "/tmp/spec.json", "miles-eval-dup")
+    assert duplicate.experiment.create.call_count == 1
+    assert duplicate.workload.get.call_count == 1
+    assert sleeps == []
+
+    # 3. Persistent transient 409s stop after CONFLICT_MAX_ATTEMPTS.
+    sleeps.clear()
+    exhausted = SimpleNamespace(
+        user_name="alice",
+        experiment=SimpleNamespace(create=Mock(side_effect=BeakerExperimentConflict("miles-eval-busy"))),
+        workload=SimpleNamespace(get=Mock(side_effect=BeakerWorkloadNotFound("alice/miles-eval-busy"))),
+    )
+    with pytest.raises(BeakerExperimentConflict):
+        evaluation_submit.create_experiment(exhausted, "/tmp/spec.json", "miles-eval-busy")
+    assert exhausted.experiment.create.call_count == evaluation_submit.CONFLICT_MAX_ATTEMPTS
+    assert exhausted.workload.get.call_count == evaluation_submit.CONFLICT_MAX_ATTEMPTS - 1
+    assert sleeps == [0.5, 1.0, 2.0]
 
 
 def test_driver_drains_final_evaluation_submissions_on_clean_exit(run, monkeypatch):
