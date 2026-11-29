@@ -462,6 +462,8 @@ async def train(args, *, export_hf=None):
         )
         if failure is None and cleanup_error is not None:
             raise cleanup_error
+    if coordinator is not None:
+        coordinator.drain()
     return {
         "completed_rollout_ids": completed,
         "num_rollout": args.num_rollout,

@@ -8,6 +8,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from contextlib import nullcontext
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -217,6 +218,7 @@ def test_collection_batch_submits_all_milestones_and_drops_next_busy_batch(run, 
         assert release.wait(5)
 
     monkeypatch.setattr(evaluation, "submit", submit)
+    monkeypatch.setattr(evaluation, "FINAL_BUSY_WAIT_TIMEOUT", 0.0)
     manager = coordinator(run)
     try:
         manager.dispatch_batch([(2, "snapshot-2"), (3, "snapshot-3")])
@@ -232,10 +234,10 @@ def test_collection_batch_submits_all_milestones_and_drops_next_busy_batch(run, 
     finally:
         release.set()
         manager.worker.join(2)
-    assert submitted == [2, 3]
+    assert sorted(submitted) == [2, 3]
     # Neither accepted nor dropped claims are retried after a driver restart.
     coordinator(run).dispatch_batch([(2, "snapshot-2"), (3, "snapshot-3"), (4, "snapshot-4"), (6, "snapshot-6")])
-    assert submitted == [2, 3]
+    assert sorted(submitted) == [2, 3]
 
 
 @pytest.mark.parametrize(
@@ -505,6 +507,8 @@ def test_driver_never_uses_shared_evaluation_or_joins_worker(run, monkeypatch, s
         raise RuntimeError("independent evaluator submission failed")
 
     monkeypatch.setattr(evaluation, "submit", blocked_submit)
+    monkeypatch.setattr(evaluation, "FINAL_DRAIN_TIMEOUT", 0.01)
+    monkeypatch.setattr(evaluation, "FINAL_BUSY_WAIT_TIMEOUT", 0.01)
 
     async def train_step(rollout_id, batch):
         for update in range(rollout_id * 4 + 1, (rollout_id + 1) * 4 + 1):
@@ -912,3 +916,171 @@ def test_grouped_benchmark_publishes_headline_and_leaf(tmp_path):
         "eval/mmlu_philosophy/exact_match/multiple_choice": 0.75,
         "eval/mmlu_physics/exact_match/multiple_choice": 0.50,
     }
+
+
+def test_final_dispatch_waits_for_finishing_prior_worker_and_drains(run, monkeypatch):
+    document = run.to_dict()
+    document["evaluation"]["tasks"] = [
+        {"task": f"task_{i}", "shard": f"shard_{i}", "interval": 2 if i == 0 else 0} for i in range(6)
+    ]
+    run = RunSpec.from_dict(document)
+
+    prior_started = threading.Event()
+    lock = threading.Lock()
+    active = 0
+    peak_active = 0
+
+    def fake_submit(receipt, path):
+        nonlocal active, peak_active
+        if receipt["update"] == 2:
+            prior_started.set()
+            time.sleep(0.05)
+        else:
+            with lock:
+                active += 1
+                peak_active = max(peak_active, active)
+            time.sleep(0.03)
+            with lock:
+                active -= 1
+        receipt.update(status="submitted", experiment_id=f"exp-{receipt['update']}-{receipt['group_id']}")
+        evaluation.state.atomic_json(path, receipt)
+
+    monkeypatch.setattr(evaluation, "submit", fake_submit)
+    manager = coordinator(run)
+    # Periodic milestone at u2 is still submitting when the final milestone at u6 arrives.
+    manager.dispatch(2, "snapshot-2")
+    assert prior_started.wait(1)
+    manager.dispatch(6, "snapshot-6")
+    assert manager.drain(timeout=5.0) is True
+
+    receipts = [json.loads(p.read_text()) for p in (Path(run.output["root"]) / "evaluation").glob("*.json")]
+    final_receipts = [r for r in receipts if r["update"] == 6]
+    assert len(final_receipts) == 6
+    assert all(r["status"] == "submitted" for r in final_receipts)
+    assert 1 < peak_active <= evaluation.SUBMIT_MAX_WORKERS
+
+
+def test_driver_drains_final_evaluation_submissions_on_clean_exit(run, monkeypatch):
+    document = run.to_dict()
+    document["evaluation"]["initial"] = False
+    document["evaluation"]["interval"] = 0
+    document["evaluation"]["tasks"] = [{"task": f"final_{i}", "shard": f"final_{i}", "interval": 0} for i in range(6)]
+    run = RunSpec.from_dict(document)
+
+    def module(name, **attrs):
+        value = ModuleType(name)
+        value.__dict__.update(attrs)
+        monkeypatch.setitem(sys.modules, name, value)
+        return value
+
+    manager = SimpleNamespace(get=AsyncMock(return_value={}), dispose=AsyncMock(), save=AsyncMock())
+
+    async def export_snapshot(rollout_id, path):
+        target = Path(path)
+        target.mkdir(parents=True)
+        (target / ".complete").touch()
+
+    learner = SimpleNamespace(
+        update_weights=AsyncMock(),
+        train=AsyncMock(),
+        dispose=AsyncMock(),
+        execute_workers=AsyncMock(),
+        save_model=AsyncMock(),
+        finalize_checkpoint=AsyncMock(),
+        export_hf=AsyncMock(side_effect=export_snapshot),
+    )
+    inference = SimpleNamespace(prepare_rollout=AsyncMock(), dispose=AsyncMock())
+    workers = SimpleNamespace(dispose=SimpleNamespace(remote=AsyncMock()))
+    placement = SimpleNamespace(
+        create_rollout_components=AsyncMock(return_value=(inference, manager, 1)),
+        create_training_models=AsyncMock(return_value=(learner, None)),
+        update_weights=AsyncMock(),
+    )
+    module("ray", is_initialized=lambda: True)
+    module("miles")
+    module(
+        "miles.ray",
+        placement_group=placement,
+        wiring=SimpleNamespace(launch_worker_manager=lambda *a, **kw: workers, shutdown_worker_manager=AsyncMock()),
+    )
+    module("miles.ray.rollout")
+    module("miles.ray.rollout.eval_dispatch", EvalDispatcher=Mock())
+    module("miles.utils", object_store=SimpleNamespace(init_instance=lambda *a, **kw: None))
+    module(
+        "miles.utils.compiler_cache",
+        startup_cache=SimpleNamespace(
+            prepare=Mock(), finish=AsyncMock(), configure_specs=Mock(), publish_progress=Mock()
+        ),
+    )
+    module("miles.utils.data", remove_rollout_data_refs=lambda *a: None)
+    module("miles.utils.hf_utils.config", HF_EXPORT_COMPLETE_MARKER=".complete")
+    module("miles.utils.misc", should_run_periodic_action=lambda *a: False)
+    module("miles.utils.tracking_utils")
+    module(
+        "miles.utils.tracking_utils.tracking",
+        define_step_key_metric_group=lambda *a: None,
+        finish_tracking=lambda: None,
+        init_tracking=lambda args: None,
+        log=lambda *a, **kw: None,
+    )
+    module(
+        "miles.backends.core_utils.rollout",
+        prepared_batch=SimpleNamespace(enabled=lambda args: False, disabled_reason=lambda args: "disabled for test"),
+        errors=SimpleNamespace(),
+    )
+    module("miles.backends.core_utils.publication.rolling_publication", RollingPublication=Mock())
+
+    spec = importlib.util.spec_from_file_location(
+        "test_final_drain_driver", Path(evaluation.__file__).parents[1] / "execution/driver.py"
+    )
+    driver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(driver)
+    monkeypatch.setattr(driver, "stage", lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(driver.throughput, "report", lambda *a: {"warnings": []})
+    monkeypatch.setattr(driver.startup_cache, "prepare", lambda *a, **kw: None)
+    monkeypatch.setattr(driver.startup_cache, "finish", AsyncMock())
+
+    def slow_submit(receipt, path):
+        time.sleep(0.03)
+        receipt.update(status="submitted", experiment_id=f"exp-{receipt['group_id']}")
+        evaluation.state.atomic_json(path, receipt)
+
+    monkeypatch.setattr(evaluation, "submit", slow_submit)
+
+    bg = evaluation.runtime(run, run.compile().miles)
+    bg.update(total_updates=2)
+    args = SimpleNamespace(
+        olmo_core=SimpleNamespace(
+            publication_mode="barrier",
+            diagnostic_interval=0,
+            max_run_seconds=None,
+            max_run_final=False,
+            save_final_checkpoint=True,
+        ),
+        background_evaluation=bg,
+        fully_async=False,
+        offload_rollout=False,
+        check_weight_update_equal=False,
+        use_wandb=False,
+        wandb_team="team",
+        wandb_project="test",
+        wandb_mode="offline",
+        start_rollout_id=0,
+        num_rollout=2,
+        rollout_batch_size=2,
+        n_samples_per_prompt=8,
+        global_batch_size=16,
+        hf_checkpoint="initial",
+        save_trigger_sentinel=None,
+        save="native-checkpoints",
+        save_interval=None,
+        update_weights_interval=1,
+        debug_exit_after_rollout=None,
+    )
+
+    result = asyncio.run(driver.train(args))
+    assert result["completed_rollout_ids"] == [0, 1]
+    # All final-only shards must already be submitted before driver.train() returns.
+    receipts = [json.loads(p.read_text()) for p in (Path(run.output["root"]) / "evaluation").glob("*.json")]
+    assert len(receipts) == 6
+    assert all(r["update"] == 2 and r["status"] == "submitted" for r in receipts)

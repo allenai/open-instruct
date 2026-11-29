@@ -535,8 +535,14 @@ def submit(receipt, path):
     state.atomic_json(path, receipt)
 
 
+# Bounded waits so final-checkpoint submissions finish reliably on clean exit without hanging training.
+FINAL_DRAIN_TIMEOUT = 300.0
+FINAL_BUSY_WAIT_TIMEOUT = 60.0
+SUBMIT_MAX_WORKERS = 4
+
+
 class Coordinator:
-    """Driver-only submitter, with one daemon worker and no pending queue or join."""
+    """Driver-only submitter with one daemon worker and bounded drain at clean exit."""
 
     def __init__(self, config, training):
         self.config = config
@@ -554,7 +560,29 @@ class Coordinator:
             # Local receipt/submission preparation is independent of trainer health.
             logger.warning("BACKGROUND EVALUATION GAP: cannot record/submit collection (%s)", type(error).__name__)
 
+    def drain(self, timeout=None):
+        """Wait up to a bounded deadline for the active submission worker before driver exit."""
+        worker = self.worker
+        if worker is None or not worker.is_alive():
+            return True
+        budget = FINAL_DRAIN_TIMEOUT if timeout is None else timeout
+        worker.join(timeout=budget)
+        if worker.is_alive():
+            logger.warning(
+                "BACKGROUND EVALUATION GAP: submission worker still active after %.1fs drain; "
+                "remaining receipts stay pending on disk",
+                budget,
+            )
+            return False
+        return True
+
     def _dispatch_batch(self, milestones, *, final=False):
+        is_final = final or (
+            self.config.get("final", False)
+            and any(update == self.config.get("total_updates") for update, _ in milestones)
+        )
+        if is_final and self.worker is not None and self.worker.is_alive():
+            self.worker.join(timeout=FINAL_BUSY_WAIT_TIMEOUT)
         busy = self.worker is not None and self.worker.is_alive()
         receipts = []
         for index, (update, checkpoint) in enumerate(milestones):
@@ -624,11 +652,37 @@ class Coordinator:
 
     @staticmethod
     def _submit(receipts):
-        for receipt, path in receipts:
+        def submit_one(receipt, path):
             try:
                 submit(receipt, path)
             except Exception as error:
                 logger.warning("BACKGROUND EVALUATION GAP: receipt %s (%s)", path, type(error).__name__)
+
+        if len(receipts) <= 1:
+            for receipt, path in receipts:
+                submit_one(receipt, path)
+            return
+
+        # Use daemon worker threads (not ThreadPoolExecutor) so a wedged submission
+        # cannot block interpreter exit after a bounded drain timeout.
+        gate = threading.Semaphore(SUBMIT_MAX_WORKERS)
+
+        def run(receipt, path):
+            try:
+                submit_one(receipt, path)
+            finally:
+                gate.release()
+
+        threads = []
+        for receipt, path in receipts:
+            gate.acquire()
+            thread = threading.Thread(
+                target=run, args=(receipt, path), daemon=True, name="miles-evaluation-submit-item"
+            )
+            thread.start()
+            threads.append(thread)
+        for thread in threads:
+            thread.join()
 
 
 def main():

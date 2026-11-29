@@ -12,7 +12,7 @@
 # max_policy_lag 16, refresh_min_group_size 6, max_group_retries 5, 700 updates, save every 25
 # updates (keep last 2 + permanent milestones every 100 + final), adaptive JIT pacing enabled,
 # inference records enabled (responses = "off"), and background evaluation (IFEval every 50 updates;
-# 27 unique dev-panel tasks every 100 updates; full 42-task panel at the final checkpoint).
+# 25 unique dev-panel tasks every 100 updates; full 42-task panel at the final checkpoint).
 # Settings that matter (see docs/miles/olmo35-small.md):
 #   - sglang_attention_backend = "trtllm_mha" for the 5 full-attention layers (fa4 crashes: head_dim 256).
 #   - Tuned fused-MoE tiles for E=256,N=3072 on B300 via SGLANG_MOE_CONFIG_DIR
@@ -244,9 +244,10 @@ responses = "off"
 shared_root = "/weka/oe-training-default/open-instruct-compiler-cache/tmp-7d"
 
 # Background HF evaluation snapshots (<root>/eval-snapshots/update-NNNNNNNN/hf, ~145 GB each):
-# IFEval every 50 updates; 27 unique dev-panel tasks (all 17 Small dev entries plus 10 unique
+# IFEval every 50 updates; 25 unique dev-panel tasks (all 17 Small dev entries plus 8 unique
 # training-monitor benchmarks) every 100 updates; all 42 tasks (adding held-out test benchmarks,
-# legacy Tiny comparison variants, and full text-safety suite via interval = 0) at the final update.
+# legacy Tiny comparison variants including standalone Omega-500, and full text-safety suite via
+# interval = 0) at the final update.
 # Each entry runs in its own shard so slow benchmarks never delay or block W&B publication.
 # Prefill CUDA graphs must stay disabled for Small generic serving (KDA prefill-graph padding bug).
 # Note: the pinned evaluator images (01M8JJW9TY2XFV44WGTFM40ZEY, 01M88JP2J8FTWT3Z05AEB9F79H) live
@@ -289,16 +290,6 @@ generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples 
 [[evaluation.tasks]]
 task = "gpqa_main:cot"
 shard = "gpqa_main:cot"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
-
-[[evaluation.tasks]]
-task = "omega_500:hillclimb"
-shard = "omega_500:hillclimb"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
-
-[[evaluation.tasks]]
-task = "omega_500_out"
-shard = "omega_500_out"
 generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
 
 [[evaluation.tasks]]
@@ -436,6 +427,18 @@ generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples 
 task = "gpqa_diamond:cot"
 interval = 0
 shard = "gpqa_diamond:cot"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "omega_500:hillclimb"
+interval = 0
+shard = "omega_500:hillclimb"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "omega_500_out"
+interval = 0
+shard = "omega_500_out"
 generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
 
 [[evaluation.tasks]]

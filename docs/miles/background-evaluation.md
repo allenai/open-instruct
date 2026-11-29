@@ -2,18 +2,23 @@
 
 Opt in with `evaluation.mode="background"`. Training captures frozen HF weights,
 then one driver submits independent Beaker jobs in a daemon worker. Evaluation
-never borrows, drains or pauses rollout engines, and shutdown never joins the
-submitter or waits for evaluator jobs. Missing points are expected: a busy
-submitter drops milestones from the next collection, submission failures are not retried, and preemption can
-interrupt submission. Submitted evaluator jobs automatically restart after
-preemption. Snapshot export is a synchronous trainer collective;
-checkpoint/collective failures still fail training.
+never borrows, drains or pauses rollout engines, and shutdown never waits for
+evaluator jobs to run. On clean exit, the driver drains in-flight job submissions
+for up to a bounded window (`FINAL_DRAIN_TIMEOUT`, 300s) so large final panels
+finish submitting before the process exits; a final milestone also waits briefly
+(`FINAL_BUSY_WAIT_TIMEOUT`, 60s) for a finishing prior submission batch before
+marking receipts skipped. Missing points are still possible under the best-effort
+policy: a busy submitter drops periodic milestones from the next collection,
+submission failures are not retried, and preemption can interrupt submission.
+Submitted evaluator jobs automatically restart after preemption. Snapshot export
+is a synchronous trainer collective; checkpoint/collective failures still fail
+training.
 
 Ready milestones from one collection are submitted as one batch, so they do not
 compete with each other for the submission worker. A wall-clock-stop final
 evaluation joins the last collection's batch, merging periodic and final tasks at
-the same update. The worker submits accepted receipts sequentially; it does not
-queue additional collections or wait at shutdown.
+the same update. The worker submits accepted receipts with bounded concurrency
+(up to 4 concurrent Beaker submissions) and does not queue additional collections.
 
 The [three-node example](../../configs/miles/examples/tiny/three-node.toml) opts into background
 evaluation with a pinned sandbox-enabled image and the 25-entry post-training
