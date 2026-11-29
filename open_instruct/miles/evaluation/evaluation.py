@@ -167,9 +167,11 @@ def parse(value, launch):
             "kind",
             "arguments",
             "auxiliary_gpus",
+            "shard",
+            "runtime",
         }:
             raise InputError(
-                "evaluation.tasks accept task, interval, generation, scoring, harness, harness_preset, kind, arguments and auxiliary_gpus"
+                "evaluation.tasks accept task, interval, generation, scoring, harness, harness_preset, kind, arguments, auxiliary_gpus, shard and runtime"
             )
         name = task.get("task")
         if not isinstance(name, str) or not name or name in names:
@@ -178,18 +180,45 @@ def parse(value, launch):
         auxiliary_gpus = task.get("auxiliary_gpus", 0)
         if type(auxiliary_gpus) is not int or auxiliary_gpus < 0:
             raise InputError("evaluation task auxiliary_gpus must be a nonnegative integer")
+        if "shard" in task and (not isinstance(task["shard"], str) or not task["shard"].strip()):
+            raise InputError("evaluation task shard must be a nonempty string")
+        task_runtime = task.get("runtime", {})
+        if not isinstance(task_runtime, dict) or set(task_runtime) - {
+            "image",
+            "revision",
+            "provider_kwargs",
+            "allow_extended_context",
+        }:
+            raise InputError(
+                "evaluation task runtime accepts image, revision, provider_kwargs and allow_extended_context"
+            )
+        if {"image", "revision"}.intersection(task_runtime) and not (
+            re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", str(task_runtime.get("image", "")))
+            and re.fullmatch(r"[0-9a-f]{40}", str(task_runtime.get("revision", "")))
+        ):
+            raise InputError("evaluation task runtime image and revision must be pinned together")
+        task_kwargs = task_runtime.get("provider_kwargs", {})
+        if not isinstance(task_kwargs, dict) or any(
+            not re.fullmatch(r"[a-z][a-z0-9_]*", key) or key in reserved for key in task_kwargs
+        ):
+            raise InputError(
+                "evaluation task runtime provider_kwargs cannot override the frozen checkpoint or GPU allocation"
+            )
+        if type(task_runtime.get("allow_extended_context", False)) is not bool:
+            raise InputError("evaluation task allow_extended_context must be boolean")
+        effective_kwargs = kwargs | task_kwargs
         kind = task.get("kind", "task")
         if kind not in ("task", "external"):
             raise InputError("evaluation task kind must be task or external")
         if kind == "external":
-            if server_args and kwargs["profile"] != "generic":
+            if server_args and effective_kwargs["profile"] != "generic":
                 raise InputError(
                     "Profiled SciCode evaluation uses evaluation.provider_kwargs for serving settings. "
                     "Remove external_server_args, or select profile=generic for a manually configured server."
                 )
             if not server_args:
                 try:
-                    evaluation_runner.scicode_server_options(kwargs)
+                    evaluation_runner.scicode_server_options(effective_kwargs)
                 except ValueError as error:
                     raise InputError(str(error)) from error
             if name != "scicode":
@@ -307,6 +336,8 @@ def groups(config, update, total):
                     "harness_preset": task.get("harness_preset", "default"),
                     "harness": task.get("harness", {}),
                     "auxiliary_gpus": task.get("auxiliary_gpus", 0),
+                    "shard": task.get("shard"),
+                    "runtime": task.get("runtime", {}),
                 },
                 sort_keys=True,
             )
@@ -384,6 +415,11 @@ def specification(receipt):
         if sandbox
         else []
     )
+    context_env = (
+        [{"name": "SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN", "value": "1"}]
+        if config.get("allow_extended_context", False)
+        else []
+    )
     return {
         "version": "v2",
         "budget": config["budget"],
@@ -406,6 +442,7 @@ def specification(receipt):
                 "context": {"priority": "high", "autoResume": True},
                 "timeout": config["timeout"],
                 "envVars": sandbox_env
+                + context_env
                 + [{"name": name, "secret": secret} for name, secret in config["secrets"].items()],
             }
         ],
@@ -523,13 +560,21 @@ class Coordinator:
                     json.dump({"status": "claimed", "update": update}, stream)
             except FileExistsError:
                 continue  # Including ambiguous/failed attempts: never retry automatically.
+            task_runtime = tasks[0].get("runtime", {})
+            effective_config = (
+                self.config
+                | task_runtime
+                | {"provider_kwargs": self.config["provider_kwargs"] | task_runtime.get("provider_kwargs", {})}
+                if task_runtime
+                else self.config
+            )
             receipt = dict(
                 schema_version=1,
                 update=update,
                 checkpoint=str(checkpoint),
                 tasks=tasks,
                 group_id=key,
-                evaluation=self.config,
+                evaluation=effective_config,
                 training=self.training,
                 status="pending",
                 runner_sha256=hashlib.sha256(

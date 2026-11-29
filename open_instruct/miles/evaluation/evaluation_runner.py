@@ -293,6 +293,27 @@ def scores(output):
                         if key in values:
                             raise ValueError(f"Duplicate metric {key}")
                         values[key] = score
+        # Grouped benchmark members (e.g. MMLU or BFCL) emit leaf tasks and
+        # a named summary score. Publish both so the receipt can verify the
+        # exact requested member and dashboards can chart its aggregate.
+        if payload["tasks"] and all(
+            not task.get("error_summary") and not task.get("instances_failed") and task.get("instances_saved") != 0
+            for task in payload["tasks"]
+        ):
+            leaf_names = {task["task"] for task in payload["tasks"]}
+            for name, result in payload.get("summary", {}).items():
+                score = result.get("score")
+                metric = result.get("metric")
+                if (
+                    name not in leaf_names
+                    and isinstance(metric, str)
+                    and type(score) in (int, float)
+                    and math.isfinite(score)
+                ):
+                    key = f"eval/{name}/{metric.replace(':', '/', 1)}"
+                    if key in values:
+                        raise ValueError(f"Duplicate metric {key}")
+                    values[key] = score
     if not values:
         raise ValueError("No successful numeric evaluation scores")
     return values

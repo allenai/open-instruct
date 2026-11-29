@@ -820,3 +820,40 @@ def test_all_writers_define_training_and_background_axes():
         "perf/*": {"step_metric": "rollout/step", "step_sync": True},
         "eval/*": {"step_metric": "eval/checkpoint_update", "step_sync": False},
     }
+
+
+def test_explicit_shard_uses_pinned_runtime(run):
+    document = run.to_dict()
+    runtime = {
+        "image": "01M88JP2J8FTWT3Z05AEB9F79H",
+        "revision": "b" * 40,
+        "provider_kwargs": {"context_length": 147456, "max_running_requests": 16},
+        "allow_extended_context": True,
+    }
+    document["evaluation"]["tasks"][1].update(shard="long-context", runtime=runtime)
+    run = RunSpec.from_dict(document)
+    config = evaluation.runtime(run, run.compile().miles)
+    receipts = evaluation.Coordinator(config, {"name": run.name})._receipts(6, "/hf", busy=False)
+    assert len(receipts) == 2
+    receipt, _ = receipts[1]
+    assert receipt["evaluation"]["provider_kwargs"] == {**config["provider_kwargs"], **runtime["provider_kwargs"]}
+    task = evaluation.specification(receipt)["tasks"][0]
+    assert task["image"]["beaker"] == runtime["image"]
+    assert {"name": "SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN", "value": "1"} in task["envVars"]
+
+
+def test_grouped_benchmark_publishes_headline_and_leaf(tmp_path):
+    leaf = {"task": "mmlu_philosophy", "metrics": {"exact_match": {"multiple_choice": 0.75}}}
+    payload = {
+        "tasks": [leaf],
+        "summary": {"mmlu:cot:hillclimb:t10_32k": {"metric": "primary_score:average", "score": 0.75}},
+    }
+    (tmp_path / "metrics.json").write_text(json.dumps(payload))
+    assert evaluation_runner.scores(tmp_path) == {
+        "eval/mmlu_philosophy/exact_match/multiple_choice": 0.75,
+        "eval/mmlu:cot:hillclimb:t10_32k/primary_score/average": 0.75,
+    }
+    leaf["instances_failed"] = 1
+    (tmp_path / "metrics.json").write_text(json.dumps(payload))
+    with pytest.raises(ValueError, match="No successful numeric evaluation scores"):
+        evaluation_runner.scores(tmp_path)
