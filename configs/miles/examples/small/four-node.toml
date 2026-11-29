@@ -11,8 +11,8 @@
 # 64K sequence packing (with SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN=1), 32K max response,
 # max_policy_lag 16, refresh_min_group_size 6, max_group_retries 5, 700 updates, save every 25
 # updates (keep last 2 + permanent milestones every 100 + final), adaptive JIT pacing enabled,
-# inference records enabled (responses = "off"), and background evaluation (IFEval every 50 updates;
-# 25 unique dev-panel tasks every 100 updates; full 42-task panel at initial and final checkpoints).
+# inference records enabled (responses = "off"), and background evaluation (6 fast 1-GPU canaries
+# every 50 updates; 25 unique dev-panel tasks every 100 updates; full 42-task panel at initial and final).
 # Settings that matter (see docs/miles/olmo35-small.md):
 #   - sglang_attention_backend = "trtllm_mha" for the 5 full-attention layers (fa4 crashes: head_dim 256).
 #   - Tuned fused-MoE tiles for E=256,N=3072 on B300 via SGLANG_MOE_CONFIG_DIR
@@ -244,7 +244,8 @@ responses = "off"
 shared_root = "/weka/oe-training-default/open-instruct-compiler-cache/tmp-7d"
 
 # Background HF evaluation snapshots (<root>/eval-snapshots/update-NNNNNNNN/hf, ~145 GB each):
-# IFEval every 50 updates; 25 unique dev-panel tasks (all 17 Small dev entries plus 8 unique
+# 6 fast 1-GPU canaries (IFEval, IFBench, Omega Dev, LiveCodeBench Lite, MMLU Hillclimb, BFCL)
+# every 50 updates; 25 unique dev-panel tasks (all 17 Small dev entries plus 8 unique
 # training-monitor benchmarks) every 100 updates; all 42 tasks (adding held-out test benchmarks,
 # legacy Tiny comparison variants including standalone Omega-500, and full text-safety suite via
 # interval = 0) at the initial (u0, reusing the start HF checkpoint) and final updates.
@@ -315,10 +316,11 @@ kind = "external"
 # Explicit read-only WEKA path works across workspaces without requiring a SCICODE_H5PY_HOST_PATH secret.
 arguments = { temperature = 1.0, max_tokens = 32768, split = "validation", h5py_host_path = "/weka/oe-training-default/robertb/open-instruct/data/rl-dataset-qualification/eval-assets/scicode-48b0272a88b1/test_data.h5" }
 
-# ── Official Small development panel (17 entries, every 100 updates & final) ──
+# ── Official Small development panel (17 entries, every 100 updates; 5 fast canaries at 50) ──
 
 [[evaluation.tasks]]
 task = "mmlu:cot:hillclimb:t10_32k"
+interval = 50
 shard = "mmlu:cot:hillclimb:t10_32k"
 
 [[evaluation.tasks]]
@@ -327,6 +329,7 @@ shard = "popqa:chat_hillclimb_t10_32k"
 
 [[evaluation.tasks]]
 task = "omega:dev:t10_32k"
+interval = 50
 shard = "omega:dev:t10_32k"
 
 [[evaluation.tasks]]
@@ -343,12 +346,14 @@ shard = "hmmt_feb_2026:pass_at_8_t10_32k"
 
 [[evaluation.tasks]]
 task = "livecodebench:lite_t10_32k"
+interval = 50
 shard = "livecodebench:lite_t10_32k"
 harness_preset = "codex_python"
 harness = { "sandboxes.0.inject_swerex" = true }
 
 [[evaluation.tasks]]
 task = "bfcl"
+interval = 50
 shard = "bfcl"
 runtime = { image = "01M88JP2J8FTWT3Z05AEB9F79H", revision = "2289e7ebe80b46928449fb9d7dc69ed904fbe4ae", provider_kwargs = { profile = "olmo3.5-small", context_length = 34816, dtype = "bfloat16", tool_call_parser = "qwen3_coder" } }
 
@@ -358,6 +363,7 @@ shard = "ifeval:t10_32k"
 
 [[evaluation.tasks]]
 task = "ifeval_ood:t10_32k"
+interval = 50
 shard = "ifeval_ood:t10_32k"
 
 [[evaluation.tasks]]
