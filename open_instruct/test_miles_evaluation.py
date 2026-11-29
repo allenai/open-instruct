@@ -927,21 +927,19 @@ def test_final_dispatch_waits_for_finishing_prior_worker_and_drains(run, monkeyp
 
     prior_started = threading.Event()
     lock = threading.Lock()
-    active = 0
-    peak_active = 0
+    concurrency = {"active": 0, "peak": 0}
 
     def fake_submit(receipt, path):
-        nonlocal active, peak_active
         if receipt["update"] == 2:
             prior_started.set()
             time.sleep(0.05)
         else:
             with lock:
-                active += 1
-                peak_active = max(peak_active, active)
+                concurrency["active"] += 1
+                concurrency["peak"] = max(concurrency["peak"], concurrency["active"])
             time.sleep(0.03)
             with lock:
-                active -= 1
+                concurrency["active"] -= 1
         receipt.update(status="submitted", experiment_id=f"exp-{receipt['update']}-{receipt['group_id']}")
         evaluation.state.atomic_json(path, receipt)
 
@@ -957,7 +955,7 @@ def test_final_dispatch_waits_for_finishing_prior_worker_and_drains(run, monkeyp
     final_receipts = [r for r in receipts if r["update"] == 6]
     assert len(final_receipts) == 6
     assert all(r["status"] == "submitted" for r in final_receipts)
-    assert 1 < peak_active <= evaluation.SUBMIT_MAX_WORKERS
+    assert 1 < concurrency["peak"] <= evaluation.SUBMIT_MAX_WORKERS
 
 
 def test_driver_drains_final_evaluation_submissions_on_clean_exit(run, monkeypatch):
