@@ -121,8 +121,13 @@ Generation overrides map to olmo-eval's flat per-task sampling overrides
 (for example `-o max_tokens=2048`, not a nested `sampling_params` table); scoring maps to
 olmo-eval task overrides (such as `limit`, scorer settings, or formatting).
 Tasks with the same generation overrides, harness preset, harness overrides and
-execution kind and auxiliary GPU count share a job. Empty generation overrides preserve each task's own
-defaults. Each unfinished task starts its own native SGLang engine; completed
+execution kind, auxiliary GPU count, shard, and runtime overrides share a job.
+Give an entry a distinct `shard` name to submit and publish it independently.
+A task's `runtime` table can override SGLang options with `provider_kwargs`
+and select an evaluator by supplying both `image` and `revision`.
+Long-context tasks can set `allow_extended_context = true` when their qualified
+serving configuration needs a context beyond the model's default.
+Empty generation overrides preserve each task's own defaults. Each unfinished task starts its own native SGLang engine; completed
 tasks remain reusable after preemption. Model loading repeats between tasks.
 The three-node panel creates six groups: seven 32-draw math tasks, ten other native tasks, LiveCodeBench, SciCode,
 five WildGuard-judged tasks and StrongREJECT. Each group requests one policy GPU;
@@ -325,6 +330,10 @@ metadata per writer. A common wildcard covers different task groups without
 one evaluator erasing another group's axes. No internal W&B `step` is supplied,
 so results can arrive out of checkpoint order. The publisher sends no training
 configuration, name or group updates.
+
+Grouped benchmarks such as BFCL and MMLU retain both their component scores and
+the evaluator's named aggregate when all components succeed. These series use
+the same checkpoint axis as individual benchmarks.
 
 After a successful upload, `publication.json` records the destination and checkpoint
 update. Resume skips an upload already confirmed for that same destination and
