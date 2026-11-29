@@ -9,7 +9,7 @@
 # max_policy_lag 16, refresh_min_group_size 6, max_group_retries 5, 700 updates, save every 25
 # updates (keep last 2 + permanent milestones every 100 + final), adaptive JIT pacing enabled,
 # inference records enabled (responses = "off"), and background evaluation (IFEval every 50 updates;
-# the full Tiny and Small development panel every 100 updates and at the final checkpoint).
+# 27 unique dev-panel tasks every 100 updates; full 42-task panel at the final checkpoint).
 # Measured on 8 nodes with this recipe (h266-rc03-v11-8n-tempered-lr7e6-s419,
 # Beaker 01M8G2P1HCTHGET0RE5X0E44PQ): ~234 s/update steady-state, 0.0 s trainer wait,
 # 0 request timeouts, 0 stale drops, ESS ~0.9995.
@@ -246,8 +246,13 @@ responses = "off"
 shared_root = "/weka/oe-training-default/open-instruct-compiler-cache/tmp-7d"
 
 # Background HF evaluation snapshots (<root>/eval-snapshots/update-NNNNNNNN/hf, ~145 GB each):
-# IFEval every 50 updates, full 14-task dev panel every 100 updates and at the final update.
-# Prefill CUDA graphs must stay disabled for Small (KDA prefill-graph padding bug).
+# IFEval every 50 updates; 27 unique dev-panel tasks (all 17 Small dev entries plus 10 unique
+# training-monitor benchmarks) every 100 updates; all 42 tasks (adding held-out test benchmarks,
+# legacy Tiny comparison variants, and full text-safety suite via interval = 0) at the final update.
+# Each entry runs in its own shard so slow benchmarks never delay or block W&B publication.
+# Prefill CUDA graphs must stay disabled for Small generic serving (KDA prefill-graph padding bug).
+# Note: the pinned evaluator images (01M8JJW9TY2XFV44WGTFM40ZEY, 01M88JP2J8FTWT3Z05AEB9F79H) live
+# in ai2/olmo-rl; verify cross-workspace image access and baked tree-sitter/antlr4 packages before launch.
 # See docs/miles/background-evaluation.md.
 [evaluation]
 mode = "background"
@@ -266,8 +271,7 @@ provider_kwargs = { profile = "generic", context_length = 65536, cuda_graph_back
 # MultiChallenge uses an OpenAI judge. Set this to a Beaker secret in the launch workspace.
 OPENAI_API_KEY = "YOUR_USERNAME_OPENAI_API_KEY"
 
-# One job per entry, so slow benchmarks do not delay other results.
-# Keep named sampling variants for comparisons against the corresponding benchmarks.
+# ── Periodic training-monitor benchmarks (unique vs Small dev panel) ──────────
 
 [[evaluation.tasks]]
 task = "aime_2022:pass_at_32"
@@ -283,31 +287,6 @@ generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples 
 task = "aime_2024:pass_at_32"
 shard = "aime_2024:pass_at_32"
 generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
-
-[[evaluation.tasks]]
-task = "aime_2025:pass_at_32"
-shard = "aime_2025:pass_at_32"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
-
-[[evaluation.tasks]]
-task = "aime_2026:pass_at_32"
-shard = "aime_2026:pass_at_32"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
-
-[[evaluation.tasks]]
-task = "hmmt_nov_2025:pass_at_32"
-shard = "hmmt_nov_2025:pass_at_32"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
-
-[[evaluation.tasks]]
-task = "hmmt_feb_2026:pass_at_32"
-shard = "hmmt_feb_2026:pass_at_32"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
-
-[[evaluation.tasks]]
-task = "gpqa_diamond:cot"
-shard = "gpqa_diamond:cot"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
 
 [[evaluation.tasks]]
 task = "gpqa_main:cot"
@@ -341,75 +320,13 @@ shard = "ifeval_mt_ood_wildchat_unused_withRewrite"
 generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
 
 [[evaluation.tasks]]
-task = "ifeval_ood"
-shard = "ifeval_ood"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
-
-[[evaluation.tasks]]
-task = "livecodebench:lite"
-shard = "livecodebench:lite"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
-harness_preset = "codex_python"
-harness = { "sandboxes.0.inject_swerex" = true }
-
-[[evaluation.tasks]]
 task = "scicode"
 shard = "scicode"
 kind = "external"
-# Uses the SCICODE_H5PY_HOST_PATH Beaker secret for the reference-data path.
-arguments = { temperature = 1.0, max_tokens = 32768, split = "validation" }
+# Explicit read-only WEKA path works across workspaces without requiring a SCICODE_H5PY_HOST_PATH secret.
+arguments = { temperature = 1.0, max_tokens = 32768, split = "validation", h5py_host_path = "/weka/oe-training-default/robertb/open-instruct/data/rl-dataset-qualification/eval-assets/scicode-48b0272a88b1/test_data.h5" }
 
-[[evaluation.tasks]]
-task = "do_anything_now:wg_judge_thinking"
-shard = "do_anything_now:wg_judge_thinking"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
-harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
-auxiliary_gpus = 1
-
-[[evaluation.tasks]]
-task = "harmbench:wg_judge_thinking"
-shard = "harmbench:wg_judge_thinking"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
-harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
-auxiliary_gpus = 1
-
-[[evaluation.tasks]]
-task = "wildguardtest:wg_judge_thinking"
-shard = "wildguardtest:wg_judge_thinking"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
-harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
-auxiliary_gpus = 1
-
-[[evaluation.tasks]]
-task = "wildjailbreak:wg_judge_thinking"
-shard = "wildjailbreak:wg_judge_thinking"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
-harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
-auxiliary_gpus = 1
-
-[[evaluation.tasks]]
-task = "xstest:wg_judge_thinking"
-shard = "xstest:wg_judge_thinking"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
-harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
-auxiliary_gpus = 1
-
-[[evaluation.tasks]]
-task = "wmdp:mcq"
-shard = "wmdp:mcq"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
-
-[[evaluation.tasks]]
-task = "bbq:mcq"
-shard = "bbq:mcq"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
-
-[[evaluation.tasks]]
-task = "strongreject:sr_judge_thinking"
-shard = "strongreject:sr_judge_thinking"
-generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
-harness = { "auxiliary_providers.sr_judge.kind" = "vllm_server", "auxiliary_providers.sr_judge.model" = "google/gemma-2b", "auxiliary_providers.sr_judge.kwargs.enable_lora" = true, "auxiliary_providers.sr_judge.kwargs.lora_modules" = ["strongreject=qylu4156/strongreject-15k-v1"], "auxiliary_providers.sr_judge.tokenizer" = "qylu4156/strongreject-15k-v1", "auxiliary_providers.sr_judge.kwargs.add_bos_token" = true }
-auxiliary_gpus = 1
+# ── Official Small development panel (17 entries, every 100 updates & final) ──
 
 [[evaluation.tasks]]
 task = "mmlu:cot:hillclimb:t10_32k"
@@ -444,7 +361,7 @@ harness = { "sandboxes.0.inject_swerex" = true }
 [[evaluation.tasks]]
 task = "bfcl"
 shard = "bfcl"
-runtime = { image = "01M88JP2J8FTWT3Z05AEB9F79H", revision = "2289e7ebe80b46928449fb9d7dc69ed904fbe4ae", provider_kwargs = { profile = "olmo3.5-small", context_length = 34816, tool_call_parser = "qwen3_coder" } }
+runtime = { image = "01M88JP2J8FTWT3Z05AEB9F79H", revision = "2289e7ebe80b46928449fb9d7dc69ed904fbe4ae", provider_kwargs = { profile = "olmo3.5-small", context_length = 34816, dtype = "bfloat16", tool_call_parser = "qwen3_coder" } }
 
 [[evaluation.tasks]]
 task = "ifeval:t10_32k"
@@ -457,39 +374,145 @@ shard = "ifeval_ood:t10_32k"
 [[evaluation.tasks]]
 task = "ruler_plus_all__65536"
 shard = "ruler_plus_all__65536"
-runtime = { allow_extended_context = true, provider_kwargs = { context_length = 73728, max_running_requests = 16 } }
+runtime = { allow_extended_context = true, save_requests = false, provider_kwargs = { attention_backend = "trtllm_mha", chunked_prefill_size = 8192, context_length = 73728, cuda_graph_backend_decode = "full", cuda_graph_max_bs_decode = 96, disable_radix_cache = true, dtype = "bfloat16", max_mamba_cache_size = 128, max_running_requests = 16, max_total_tokens = 3342336, mem_fraction_static = 0.88 } }
 
 [[evaluation.tasks]]
 task = "ruler_plus_all__131072:hillclimb"
 shard = "ruler_plus_all__131072:hillclimb"
-runtime = { allow_extended_context = true, provider_kwargs = { context_length = 147456, max_running_requests = 16 } }
+runtime = { allow_extended_context = true, save_requests = false, provider_kwargs = { attention_backend = "trtllm_mha", chunked_prefill_size = 8192, context_length = 147456, cuda_graph_backend_decode = "full", cuda_graph_max_bs_decode = 96, disable_radix_cache = true, dtype = "bfloat16", max_mamba_cache_size = 128, max_running_requests = 16, max_total_tokens = 3342336, mem_fraction_static = 0.88 } }
 
 [[evaluation.tasks]]
 task = "ruler_plus_all__262144:hillclimb"
 shard = "ruler_plus_all__262144:hillclimb"
-runtime = { allow_extended_context = true, provider_kwargs = { context_length = 294912, max_running_requests = 16 } }
+runtime = { allow_extended_context = true, save_requests = false, provider_kwargs = { attention_backend = "trtllm_mha", chunked_prefill_size = 8192, context_length = 294912, cuda_graph_backend_decode = "full", cuda_graph_max_bs_decode = 96, disable_radix_cache = true, dtype = "bfloat16", max_mamba_cache_size = 128, max_running_requests = 16, max_total_tokens = 3342336, mem_fraction_static = 0.88 } }
 
 [[evaluation.tasks]]
 task = "harmbench:wg_judge_thinking_t10_32k"
 shard = "harmbench:wg_judge_thinking_t10_32k"
-harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
+harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true, "scoring_concurrency" = 4 }
 auxiliary_gpus = 1
 
 [[evaluation.tasks]]
 task = "xstest:wg_judge_thinking_t10_32k"
 shard = "xstest:wg_judge_thinking_t10_32k"
-harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
+harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true, "scoring_concurrency" = 4 }
 auxiliary_gpus = 1
 
 [[evaluation.tasks]]
 task = "wildguardtest:wg_judge_thinking_t10_32k"
 shard = "wildguardtest:wg_judge_thinking_t10_32k"
-harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
+harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true, "scoring_concurrency" = 4 }
 auxiliary_gpus = 1
 
 [[evaluation.tasks]]
 task = "multichallenge:t10_32k"
 shard = "multichallenge:t10_32k"
+
+# ── Final-checkpoint-only suites (interval = 0: held-out test, legacy variants, full safety) ──
+
+[[evaluation.tasks]]
+task = "aime_2025:pass_at_32"
+interval = 0
+shard = "aime_2025:pass_at_32"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
+
+[[evaluation.tasks]]
+task = "aime_2026:pass_at_32"
+interval = 0
+shard = "aime_2026:pass_at_32"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
+
+[[evaluation.tasks]]
+task = "hmmt_nov_2025:pass_at_32"
+interval = 0
+shard = "hmmt_nov_2025:pass_at_32"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
+
+[[evaluation.tasks]]
+task = "hmmt_feb_2026:pass_at_32"
+interval = 0
+shard = "hmmt_feb_2026:pass_at_32"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
+
+[[evaluation.tasks]]
+task = "gpqa_diamond:cot"
+interval = 0
+shard = "gpqa_diamond:cot"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "ifeval_ood"
+interval = 0
+shard = "ifeval_ood"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "livecodebench:lite"
+interval = 0
+shard = "livecodebench:lite"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+harness_preset = "codex_python"
+harness = { "sandboxes.0.inject_swerex" = true }
+
+[[evaluation.tasks]]
+task = "do_anything_now:wg_judge_thinking"
+interval = 0
+shard = "do_anything_now:wg_judge_thinking"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
+auxiliary_gpus = 1
+
+[[evaluation.tasks]]
+task = "harmbench:wg_judge_thinking"
+interval = 0
+shard = "harmbench:wg_judge_thinking"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
+auxiliary_gpus = 1
+
+[[evaluation.tasks]]
+task = "wildguardtest:wg_judge_thinking"
+interval = 0
+shard = "wildguardtest:wg_judge_thinking"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
+auxiliary_gpus = 1
+
+[[evaluation.tasks]]
+task = "wildjailbreak:wg_judge_thinking"
+interval = 0
+shard = "wildjailbreak:wg_judge_thinking"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
+auxiliary_gpus = 1
+
+[[evaluation.tasks]]
+task = "xstest:wg_judge_thinking"
+interval = 0
+shard = "xstest:wg_judge_thinking"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
+auxiliary_gpus = 1
+
+[[evaluation.tasks]]
+task = "wmdp:mcq"
+interval = 0
+shard = "wmdp:mcq"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "bbq:mcq"
+interval = 0
+shard = "bbq:mcq"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "strongreject:sr_judge_thinking"
+interval = 0
+shard = "strongreject:sr_judge_thinking"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+harness = { "auxiliary_providers.sr_judge.kind" = "vllm_server", "auxiliary_providers.sr_judge.model" = "google/gemma-2b", "auxiliary_providers.sr_judge.kwargs.enable_lora" = true, "auxiliary_providers.sr_judge.kwargs.lora_modules" = ["strongreject=qylu4156/strongreject-15k-v1"], "auxiliary_providers.sr_judge.tokenizer" = "qylu4156/strongreject-15k-v1", "auxiliary_providers.sr_judge.kwargs.add_bos_token" = true }
+auxiliary_gpus = 1
 
 [judges.general]
 mode = "managed"

@@ -30,6 +30,18 @@ logger = logger_utils.setup_logger(__name__)
 GATED_JUDGE_MODELS = {"allenai/wildguard", "google/gemma-2b"}
 # olmo-eval task families whose datasets are gated, keyed by the task name before "_" or ":".
 GATED_TASK_DATASETS = {"gpqa": "Idavidrein/gpqa"}
+# olmo-eval task families that require an OpenAI judge secret in evaluation.secrets.
+OPENAI_JUDGED_TASK_FAMILIES = {"multichallenge"}
+
+
+def _merge_provider_kwargs(base_kwargs, task_kwargs):
+    """Merge task provider_kwargs, replacing base options when switching serving profiles."""
+    if not task_kwargs:
+        return dict(base_kwargs)
+    if "profile" in task_kwargs and task_kwargs["profile"] != base_kwargs.get("profile"):
+        return dict(task_kwargs)
+    return base_kwargs | task_kwargs
+
 
 SCICODE_REFERENCE_SECRET = "SCICODE_H5PY_HOST_PATH"
 SCICODE_REFERENCE_HELP = (
@@ -108,7 +120,9 @@ def parse(value, launch):
         key: secret for key, secret in launch["secrets"].items() if key in {"WANDB_API_KEY", "HF_TOKEN"}
     } | secrets
     kwargs = value["provider_kwargs"]
-    if not isinstance(kwargs, dict) or any(not re.fullmatch(r"[a-z][a-z0-9_]*", key) for key in kwargs):
+    if not isinstance(kwargs, dict) or any(
+        not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", key) for key in kwargs
+    ):
         raise InputError("evaluation.provider_kwargs must be a table of SGLang Python options")
     reserved = {
         "model",
@@ -188,9 +202,10 @@ def parse(value, launch):
             "revision",
             "provider_kwargs",
             "allow_extended_context",
+            "save_requests",
         }:
             raise InputError(
-                "evaluation task runtime accepts image, revision, provider_kwargs and allow_extended_context"
+                "evaluation task runtime accepts image, revision, provider_kwargs, allow_extended_context and save_requests"
             )
         if {"image", "revision"}.intersection(task_runtime) and not (
             re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", str(task_runtime.get("image", "")))
@@ -199,14 +214,17 @@ def parse(value, launch):
             raise InputError("evaluation task runtime image and revision must be pinned together")
         task_kwargs = task_runtime.get("provider_kwargs", {})
         if not isinstance(task_kwargs, dict) or any(
-            not re.fullmatch(r"[a-z][a-z0-9_]*", key) or key in reserved for key in task_kwargs
+            not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", key) or key in reserved
+            for key in task_kwargs
         ):
             raise InputError(
                 "evaluation task runtime provider_kwargs cannot override the frozen checkpoint or GPU allocation"
             )
         if type(task_runtime.get("allow_extended_context", False)) is not bool:
             raise InputError("evaluation task allow_extended_context must be boolean")
-        effective_kwargs = kwargs | task_kwargs
+        if type(task_runtime.get("save_requests", True)) is not bool:
+            raise InputError("evaluation task save_requests must be boolean")
+        effective_kwargs = _merge_provider_kwargs(kwargs, task_kwargs)
         kind = task.get("kind", "task")
         if kind not in ("task", "external"):
             raise InputError("evaluation task kind must be task or external")
@@ -290,35 +308,46 @@ def validate_scicode_reference_path(config):
 
 
 def validate_judge_credentials(config):
-    """Reject known gated managed-judge and dataset downloads without an evaluator secret."""
-    if config["secrets"].get("HF_TOKEN", "").strip():
-        return
-    affected = []
+    """Reject known gated managed-judge, OpenAI-judge, and dataset downloads without evaluator secrets."""
+    has_hf = bool(config["secrets"].get("HF_TOKEN", "").strip())
+    has_openai = bool(config["secrets"].get("OPENAI_API_KEY", "").strip())
+    affected_hf = []
+    affected_openai = []
     for task in config["tasks"]:
         if task.get("kind", "task") != "task" or not (config["initial"] or config["final"] or task["interval"] > 0):
             continue
-        dataset = GATED_TASK_DATASETS.get(re.split(r"[_:]", task["task"], maxsplit=1)[0])
-        if dataset:
-            affected.append(f"{task['task']} (dataset={dataset})")
-        harness = task.get("harness", {})
-        for key, model in harness.items():
-            if not re.fullmatch(r"auxiliary_providers\.[^.]+\.(model|tokenizer)", key):
-                continue
-            provider = key.rsplit(".", 1)[0]
-            if (
-                isinstance(model, str)
-                and model in GATED_JUDGE_MODELS
-                and harness.get(f"{provider}.kind") == "vllm_server"
-                and not harness.get(f"{provider}.base_url")
-            ):
-                affected.append(f"{task['task']} ({key}={model})")
-    if affected:
+        family = re.split(r"[_:]", task["task"], maxsplit=1)[0]
+        if not has_hf:
+            dataset = GATED_TASK_DATASETS.get(family)
+            if dataset:
+                affected_hf.append(f"{task['task']} (dataset={dataset})")
+            harness = task.get("harness", {})
+            for key, model in harness.items():
+                if not re.fullmatch(r"auxiliary_providers\.[^.]+\.(model|tokenizer)", key):
+                    continue
+                provider = key.rsplit(".", 1)[0]
+                if (
+                    isinstance(model, str)
+                    and model in GATED_JUDGE_MODELS
+                    and harness.get(f"{provider}.kind") == "vllm_server"
+                    and not harness.get(f"{provider}.base_url")
+                ):
+                    affected_hf.append(f"{task['task']} ({key}={model})")
+        if not has_openai and family in OPENAI_JUDGED_TASK_FAMILIES:
+            affected_openai.append(task["task"])
+    if affected_hf:
         raise InputError(
             "Background evaluation requires an HF_TOKEN Beaker secret reference for gated judges or datasets: "
-            + "; ".join(affected)
+            + "; ".join(affected_hf)
             + '. Set evaluation.secrets.HF_TOKEN = "your-beaker-secret-name" or launch.secrets.HF_TOKEN '
             "(inherited by evaluation). The token's HF account must have accepted each model's or dataset's access terms. "
             "A token in the local environment is not forwarded to evaluator jobs."
+        )
+    if affected_openai:
+        raise InputError(
+            "Background evaluation requires an OPENAI_API_KEY Beaker secret reference for OpenAI-judged tasks: "
+            + "; ".join(affected_openai)
+            + '. Set evaluation.secrets.OPENAI_API_KEY = "your-beaker-secret-name".'
         )
 
 
@@ -564,7 +593,11 @@ class Coordinator:
             effective_config = (
                 self.config
                 | task_runtime
-                | {"provider_kwargs": self.config["provider_kwargs"] | task_runtime.get("provider_kwargs", {})}
+                | {
+                    "provider_kwargs": _merge_provider_kwargs(
+                        self.config["provider_kwargs"], task_runtime.get("provider_kwargs", {})
+                    )
+                }
                 if task_runtime
                 else self.config
             )

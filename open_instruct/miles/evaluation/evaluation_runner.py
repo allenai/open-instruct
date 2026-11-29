@@ -119,7 +119,10 @@ def command(receipt, output):
             args.extend(["-o", f"{key}={value if isinstance(value, str) else json.dumps(value)}"])
         for key, value in task["scoring"].items():
             args.extend(["-o", f"{key}={value if isinstance(value, str) else json.dumps(value)}"])
-    return [*args, "--output-dir", str(output), "--save-predictions", "--save-requests"]
+    save_requests_flag = (
+        "--save-requests" if receipt["evaluation"].get("save_requests", True) else "--no-save-requests"
+    )
+    return [*args, "--output-dir", str(output), "--save-predictions", save_requests_flag]
 
 
 def scicode_server_options(provider_kwargs):
@@ -301,7 +304,9 @@ def scores(output):
             for task in payload["tasks"]
         ):
             leaf_names = {task["task"] for task in payload["tasks"]}
-            for name, result in payload.get("summary", {}).items():
+            for name, result in (payload.get("summary") or {}).items():
+                if not isinstance(result, dict):
+                    continue
                 score = result.get("score")
                 metric = result.get("metric")
                 if (
@@ -412,7 +417,16 @@ def resume_identity(receipt):
         **{key: receipt[key] for key in ("checkpoint", "update", "group_id", "tasks")},
         "evaluator": {
             key: config.get(key)
-            for key in ("revision", "image", "gpus", "provider_kwargs", "external_server_args", "worker")
+            for key in (
+                "revision",
+                "image",
+                "gpus",
+                "provider_kwargs",
+                "external_server_args",
+                "allow_extended_context",
+                "save_requests",
+                "worker",
+            )
         },
     }
 

@@ -824,36 +824,91 @@ def test_all_writers_define_training_and_background_axes():
 
 def test_explicit_shard_uses_pinned_runtime(run):
     document = run.to_dict()
-    runtime = {
+    document["evaluation"]["provider_kwargs"] = {
+        "profile": "generic",
+        "context_length": 65536,
+        "cuda_graph_backend_prefill": "disabled",
+    }
+    long_runtime = {
         "image": "01M88JP2J8FTWT3Z05AEB9F79H",
         "revision": "b" * 40,
         "provider_kwargs": {"context_length": 147456, "max_running_requests": 16},
         "allow_extended_context": True,
+        "save_requests": False,
     }
-    document["evaluation"]["tasks"][1].update(shard="long-context", runtime=runtime)
+    profile_runtime = {
+        "image": "01M88JP2J8FTWT3Z05AEB9F79H",
+        "revision": "c" * 40,
+        "provider_kwargs": {"profile": "olmo3.5-small", "context_length": 34816, "tool_call_parser": "qwen3_coder"},
+    }
+    document["evaluation"]["tasks"][1].update(shard="long-context", runtime=long_runtime)
+    document["evaluation"]["tasks"].append({"task": "bfcl", "shard": "bfcl", "runtime": profile_runtime})
     run = RunSpec.from_dict(document)
     config = evaluation.runtime(run, run.compile().miles)
     receipts = evaluation.Coordinator(config, {"name": run.name})._receipts(6, "/hf", busy=False)
-    assert len(receipts) == 2
-    receipt, _ = receipts[1]
-    assert receipt["evaluation"]["provider_kwargs"] == {**config["provider_kwargs"], **runtime["provider_kwargs"]}
-    task = evaluation.specification(receipt)["tasks"][0]
-    assert task["image"]["beaker"] == runtime["image"]
-    assert {"name": "SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN", "value": "1"} in task["envVars"]
+    assert len(receipts) == 3
+
+    default_receipt, _ = receipts[0]
+    assert "--save-requests" in evaluation_runner.command(default_receipt, "/out")
+
+    long_receipt, _ = receipts[1]
+    assert long_receipt["evaluation"]["provider_kwargs"] == {
+        **config["provider_kwargs"],
+        **long_runtime["provider_kwargs"],
+    }
+    long_task = evaluation.specification(long_receipt)["tasks"][0]
+    assert long_task["image"]["beaker"] == long_runtime["image"]
+    assert {"name": "SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN", "value": "1"} in long_task["envVars"]
+    long_cmd = evaluation_runner.command(long_receipt, "/out")
+    assert "--no-save-requests" in long_cmd and "--save-requests" not in long_cmd
+    assert evaluation_runner.resume_identity(long_receipt)["evaluator"]["allow_extended_context"] is True
+    assert evaluation_runner.resume_identity(long_receipt)["evaluator"]["save_requests"] is False
+
+    profile_receipt, _ = receipts[2]
+    # Switching profiles replaces top-level generic kwargs instead of leaking them into a named profile.
+    assert profile_receipt["evaluation"]["provider_kwargs"] == profile_runtime["provider_kwargs"]
+    assert "cuda_graph_backend_prefill" not in profile_receipt["evaluation"]["provider_kwargs"]
+
+
+def test_multichallenge_requires_openai_api_key_secret(run):
+    document = run.to_dict()
+    document["evaluation"]["tasks"].append({"task": "multichallenge:t10_32k", "shard": "multichallenge:t10_32k"})
+    with pytest.raises(InputError, match="OPENAI_API_KEY"):
+        RunSpec.from_dict(document)
+    document["evaluation"]["secrets"] = {"OPENAI_API_KEY": "test_openai_secret"}
+    spec = RunSpec.from_dict(document)
+    assert spec.evaluation["secrets"]["OPENAI_API_KEY"] == "test_openai_secret"
 
 
 def test_grouped_benchmark_publishes_headline_and_leaf(tmp_path):
-    leaf = {"task": "mmlu_philosophy", "metrics": {"exact_match": {"multiple_choice": 0.75}}}
+    leaf_a = {"task": "mmlu_philosophy", "metrics": {"exact_match": {"multiple_choice": 0.75}}}
+    leaf_b = {"task": "mmlu_physics", "metrics": {"exact_match": {"multiple_choice": 0.50}}}
     payload = {
-        "tasks": [leaf],
-        "summary": {"mmlu:cot:hillclimb:t10_32k": {"metric": "primary_score:average", "score": 0.75}},
+        "tasks": [leaf_a, leaf_b],
+        "summary": {"mmlu:cot:hillclimb:t10_32k": {"metric": "primary_score:average", "score": 0.625}},
     }
     (tmp_path / "metrics.json").write_text(json.dumps(payload))
     assert evaluation_runner.scores(tmp_path) == {
         "eval/mmlu_philosophy/exact_match/multiple_choice": 0.75,
-        "eval/mmlu:cot:hillclimb:t10_32k/primary_score/average": 0.75,
+        "eval/mmlu_physics/exact_match/multiple_choice": 0.50,
+        "eval/mmlu:cot:hillclimb:t10_32k/primary_score/average": 0.625,
     }
-    leaf["instances_failed"] = 1
+
+    # Partial failure: one leaf passes and one fails -> headline summary must be suppressed
+    # and completed_scores must reject the incomplete grouped benchmark.
+    leaf_b["instances_failed"] = 1
     (tmp_path / "metrics.json").write_text(json.dumps(payload))
-    with pytest.raises(ValueError, match="No successful numeric evaluation scores"):
-        evaluation_runner.scores(tmp_path)
+    partial = evaluation_runner.scores(tmp_path)
+    assert partial == {"eval/mmlu_philosophy/exact_match/multiple_choice": 0.75}
+    (tmp_path / "mmlu_philosophy-predictions.jsonl").write_text('{"model_output": ["A"]}\n')
+    with pytest.raises(ValueError, match="no successful scores for requested tasks"):
+        evaluation_runner.completed_scores(tmp_path, [{"task": "mmlu:cot:hillclimb:t10_32k"}])
+
+    # Null or non-dict summary values are safely ignored.
+    leaf_b.pop("instances_failed")
+    payload["summary"] = None
+    (tmp_path / "metrics.json").write_text(json.dumps(payload))
+    assert evaluation_runner.scores(tmp_path) == {
+        "eval/mmlu_philosophy/exact_match/multiple_choice": 0.75,
+        "eval/mmlu_physics/exact_match/multiple_choice": 0.50,
+    }

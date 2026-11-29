@@ -124,9 +124,13 @@ Tasks with the same generation overrides, harness preset, harness overrides and
 execution kind, auxiliary GPU count, shard, and runtime overrides share a job.
 Give an entry a distinct `shard` name to submit and publish it independently.
 A task's `runtime` table can override SGLang options with `provider_kwargs`
-and select an evaluator by supplying both `image` and `revision`.
+(switching `profile` replaces top-level `provider_kwargs` so `generic` flags do not
+leak into named profiles) and select an evaluator by supplying both `image` and `revision`.
 Long-context tasks can set `allow_extended_context = true` when their qualified
-serving configuration needs a context beyond the model's default.
+serving configuration needs a context beyond the model's default, and `save_requests = false`
+to pass `--no-save-requests` and avoid writing multi-gigabyte request logs.
+OpenAI-judged tasks such as `multichallenge*` require an `OPENAI_API_KEY` secret
+reference in `[evaluation.secrets]`.
 Empty generation overrides preserve each task's own defaults. Each unfinished task starts its own native SGLang engine; completed
 tasks remain reusable after preemption. Model loading repeats between tasks.
 The three-node panel creates six groups: seven 32-draw math tasks, ten other native tasks, LiveCodeBench, SciCode,
