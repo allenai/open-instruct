@@ -40,7 +40,7 @@ export_hf = false
 
 [launch]
 # Select a workspace with an allocation on the chosen cluster before submitting.
-workspace = "ai2/olmo-instruct"
+workspace = "ai2/olmo-rl"
 budget = "ai2/oe-other"
 cluster = "ai2/holmes"
 priority = "high"
@@ -100,8 +100,7 @@ SGLANG_MOE_CONFIG_DIR = "/opt/core-rl/configs/miles/moe_configs"
 BEAKER_TOKEN = "YOUR_USERNAME_BEAKER_TOKEN"
 HF_TOKEN = "YOUR_USERNAME_HF_TOKEN"
 WANDB_API_KEY = "YOUR_USERNAME_WANDB_API_KEY"
-# Beaker secret name, not the token value; required by the code verifier. This is the shared
-# code-service token in ai2/olmo-instruct; in another workspace, substitute that workspace's secret.
+# Beaker secret name, not the token value. For another workspace, substitute its code-service secret.
 CODE_EXECUTION_TOKEN = "robertb_MILES_PR2178_CODE_EXECUTION_TOKEN"
 
 [data]
@@ -252,22 +251,22 @@ shared_root = "/weka/oe-training-default/open-instruct-compiler-cache/tmp-7d"
 # legacy Tiny comparison variants including standalone Omega-500, and full text-safety suite via
 # interval = 0) at the initial (u0, reusing the start HF checkpoint) and final updates.
 # Each entry runs in its own shard so slow benchmarks never delay or block W&B publication.
-# Prefill CUDA graphs must stay disabled for Small generic serving (KDA prefill-graph padding bug).
-# Note: the pinned evaluator images (01M8JJW9TY2XFV44WGTFM40ZEY, 01M88JP2J8FTWT3Z05AEB9F79H) live
-# in ai2/olmo-rl; verify cross-workspace image access and baked tree-sitter/antlr4 packages before launch.
+# The named Small profile owns the B300 settings through 64K, with prefill graphs disabled.
+# RULER+ retains the separate measured settings for 72K–288K serving contexts. The pinned
+# evaluator images live in ai2/olmo-rl. Verify image access when using a different workspace.
 # See docs/miles/background-evaluation.md.
 [evaluation]
 mode = "background"
 interval = 100
 initial = true
 final = true
-image = "01M8JJW9TY2XFV44WGTFM40ZEY"
-revision = "e25e5ec4cf00a4a8b9387bb22f8c7854267247ff"
+image = "01M8M8PQGGQ0KDSYQ0YH72EFNM"
+revision = "cec0363a155d32c2e41d022b947ebeaf1befbbd2"
 gpus = 1
 cluster = "ai2/holmes"
 submit_timeout = 120
 timeout = "12h"
-provider_kwargs = { profile = "generic", context_length = 65536, cuda_graph_backend_prefill = "disabled" }
+provider_kwargs = { profile = "olmo3.5-small", context_length = 65536 }
 
 [evaluation.secrets]
 # MultiChallenge uses an OpenAI judge. Set this to a Beaker secret in the launch workspace.
@@ -371,17 +370,17 @@ shard = "ifeval_ood:t10_32k"
 [[evaluation.tasks]]
 task = "ruler_plus_all__65536"
 shard = "ruler_plus_all__65536"
-runtime = { allow_extended_context = true, save_requests = false, provider_kwargs = { attention_backend = "trtllm_mha", chunked_prefill_size = 8192, context_length = 73728, cuda_graph_backend_decode = "full", cuda_graph_max_bs_decode = 96, disable_radix_cache = true, dtype = "bfloat16", max_mamba_cache_size = 128, max_running_requests = 16, max_total_tokens = 3342336, mem_fraction_static = 0.88 } }
+runtime = { allow_extended_context = true, save_requests = false, provider_kwargs = { profile = "generic", cuda_graph_backend_prefill = "disabled", attention_backend = "trtllm_mha", chunked_prefill_size = 8192, context_length = 73728, cuda_graph_backend_decode = "full", cuda_graph_max_bs_decode = 96, disable_radix_cache = true, dtype = "bfloat16", max_mamba_cache_size = 128, max_running_requests = 16, max_total_tokens = 3342336, mem_fraction_static = 0.88 } }
 
 [[evaluation.tasks]]
 task = "ruler_plus_all__131072:hillclimb"
 shard = "ruler_plus_all__131072:hillclimb"
-runtime = { allow_extended_context = true, save_requests = false, provider_kwargs = { attention_backend = "trtllm_mha", chunked_prefill_size = 8192, context_length = 147456, cuda_graph_backend_decode = "full", cuda_graph_max_bs_decode = 96, disable_radix_cache = true, dtype = "bfloat16", max_mamba_cache_size = 128, max_running_requests = 16, max_total_tokens = 3342336, mem_fraction_static = 0.88 } }
+runtime = { allow_extended_context = true, save_requests = false, provider_kwargs = { profile = "generic", cuda_graph_backend_prefill = "disabled", attention_backend = "trtllm_mha", chunked_prefill_size = 8192, context_length = 147456, cuda_graph_backend_decode = "full", cuda_graph_max_bs_decode = 96, disable_radix_cache = true, dtype = "bfloat16", max_mamba_cache_size = 128, max_running_requests = 16, max_total_tokens = 3342336, mem_fraction_static = 0.88 } }
 
 [[evaluation.tasks]]
 task = "ruler_plus_all__262144:hillclimb"
 shard = "ruler_plus_all__262144:hillclimb"
-runtime = { allow_extended_context = true, save_requests = false, provider_kwargs = { attention_backend = "trtllm_mha", chunked_prefill_size = 8192, context_length = 294912, cuda_graph_backend_decode = "full", cuda_graph_max_bs_decode = 96, disable_radix_cache = true, dtype = "bfloat16", max_mamba_cache_size = 128, max_running_requests = 16, max_total_tokens = 3342336, mem_fraction_static = 0.88 } }
+runtime = { allow_extended_context = true, save_requests = false, provider_kwargs = { profile = "generic", cuda_graph_backend_prefill = "disabled", attention_backend = "trtllm_mha", chunked_prefill_size = 8192, context_length = 294912, cuda_graph_backend_decode = "full", cuda_graph_max_bs_decode = 96, disable_radix_cache = true, dtype = "bfloat16", max_mamba_cache_size = 128, max_running_requests = 16, max_total_tokens = 3342336, mem_fraction_static = 0.88 } }
 
 [[evaluation.tasks]]
 task = "harmbench:wg_judge_thinking_t10_32k"
