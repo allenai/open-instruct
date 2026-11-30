@@ -82,6 +82,20 @@ class NumpyDirIsPopulatedTest(unittest.TestCase):
             self.assertFalse(olmo_core_finetune._numpy_dir_is_populated(tmp))
 
 
+class ExpectedNumpyCacheTest(unittest.TestCase):
+    def test_unset_or_matching_passes(self):
+        numpy_dir = "/cache/numpy_sft/1edd51f3e3-6068a350-rowaligned"
+        olmo_core_finetune._check_expected_numpy_cache(numpy_dir, None)
+        olmo_core_finetune._check_expected_numpy_cache(numpy_dir, "")
+        olmo_core_finetune._check_expected_numpy_cache(numpy_dir, "1edd51f3e3-6068a350-rowaligned")
+
+    def test_other_cache_raises(self):
+        with self.assertRaisesRegex(RuntimeError, "EXPECTED_NUMPY_CACHE=bf82a8fab8-6068a350-rowaligned"):
+            olmo_core_finetune._check_expected_numpy_cache(
+                "/cache/numpy_sft/1edd51f3e3-6068a350-rowaligned", "bf82a8fab8-6068a350-rowaligned"
+            )
+
+
 class DocumentBoundariesFromMetadataTest(unittest.TestCase):
     def test_legacy_layout_cache_dir_is_unchanged(self) -> None:
         # The Dolci-Think cache that H038 and H045 trained on.
@@ -205,6 +219,7 @@ class MissingCacheCommandTest(unittest.TestCase):
             ("defaults", [], True),
             ("eos_scan", ["--no_document_boundaries_from_metadata"], True),
             ("legacy_layout", ["--no_row_aligned_parts", "--no_document_boundaries_from_metadata"], False),
+            ("pinned_revision", ["--tokenizer_revision", "8b9717061fae09d5be814373d189919a62a9a00d"], True),
         ]
     )
     def test_recovery_command_reaches_tokenization(self, _name: str, flags: list[str], row_aligned: bool) -> None:
@@ -243,6 +258,11 @@ class MissingCacheCommandTest(unittest.TestCase):
                 olmo_core_finetune._numpy_cache_dir(cache_dir, "1edd51f3e3", 123, 1024, row_aligned),
             )
             self.assertTrue(tokenize.call_args.args[1].dataset.cache_dataset_only)
+            # The revision is part of the cache hash, so the command must carry it.
+            expected_revision = (
+                flags[flags.index("--tokenizer_revision") + 1] if "--tokenizer_revision" in flags else None
+            )
+            self.assertEqual(tokenize.call_args.args[2].tokenizer_revision, expected_revision)
 
 
 _EXTRA_EOS = 2
