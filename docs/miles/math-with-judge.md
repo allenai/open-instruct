@@ -1,6 +1,6 @@
 # Math with LLM judge fallback (`nvidia/math-with-judge-v1`)
 
-Symbolic grading with `MathVerifier` covers bare numerical and algebraic answers, but rejects valid equivalent answers for open-ended, conditional, or multi-clause math problems (for example `nvidia/Nemotron-RL-Math-v2`, where many references express parameterized families or equivalence conditions). The `nvidia/math-with-judge-v1` rubric adds a per-instance opt-in path that runs MILES's symbolic `MathVerifier` first and falls back to a symmetric LLM equivalence judge only on symbolic mismatches.
+Symbolic grading with `MathVerifier` covers bare numerical and algebraic answers, but rejects valid equivalent answers for open-ended, conditional, or multi-clause math problems (for example `nvidia/Nemotron-RL-Math-v2`, where many references express parameterized families or equivalence conditions). The `nvidia/math-with-judge-v1` rubric adds a per-instance opt-in path that runs MILES's symbolic `BoxedLatexMathVerifier` first and falls back to a symmetric LLM equivalence judge only on symbolic mismatches.
 
 ## Contract and provenance
 
@@ -36,6 +36,10 @@ Replace `math_with_judge` with the verifier name exported in `verifiers.json` (W
 
 ## Observability
 
-Rollout logging aggregates per-batch `rollout/math_with_judge/*` diagnostics: `samples`, `symbolic_match_fraction`, `no_boxed_fraction`, `judge_called_fraction`, `judge_rescued_fraction`, `asymmetric_disagreement_fraction`, `judge_calls_mean`, and `judge_error_fraction`.
+Rollout logging aggregates per-batch `rollout/math_with_judge/*` diagnostics: `samples`, `symbolic_match_fraction`, `no_boxed_fraction`, `judge_called_fraction`, `judge_rescued_fraction`, `asymmetric_disagreement_fraction`, `judge_calls_mean`, and `judge_error_fraction`. Per-sample `verifier_diagnostics` also record `judge_attempts` (total HTTP judge requests across retries and orders), `symbolic_status` (surfacing isolated symbolic worker timeouts), and forward-order context (`forward_verdict`, `forward_raw_reply`, and combined `attempts`) when a reverse-order call fails.
+
+## Prompt-injection and delimiter-spoofing exposure
+
+Because the extracted `\boxed{...}` candidate is interpolated verbatim into the pinned upstream `<|Start of Assistant ...|>` / `<|End of Assistant ...|>` prompt template, a policy can attempt to reward-hack the fallback judge by placing spoofed end/start delimiters or judge instructions inside `\boxed{...}`. Symmetric `(A, B)` / `(B, A)` order swapping guards against positional bias, not prompt injection, because the candidate appears in both orders. Keep `nvidia/math-with-judge-v1` scoped to instances that need LLM equivalence grading, monitor `rollout/math_with_judge/judge_rescued_fraction` and `verifier_diagnostics.extracted_answer` for anomalous spikes or unusually long boxed spans, and audit rescued answers during RL runs.
 
 Upstream implementation: <https://github.com/NVIDIA-NeMo/Gym/blob/002793c92278e73869fbba9e1eac18ee3d6214aa/resources_servers/math_with_judge/app.py>.

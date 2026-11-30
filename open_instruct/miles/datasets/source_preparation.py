@@ -361,7 +361,9 @@ def adapt(raw, kind, options=None):
         answer = (
             raw[options["reference_field"]]
             if "reference_field" in options
-            else raw.get("expected_answer", raw.get("answer"))
+            else raw["expected_answer"]
+            if raw.get("expected_answer") is not None
+            else raw.get("answer")
         )
         if type(answer) not in (str, int, float) or not str(answer).strip():
             raise ValueError("missing_math_reference")

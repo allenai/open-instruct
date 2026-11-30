@@ -323,8 +323,10 @@ async def _score_math_with_judge(
             "score": 0.0,
             "judge_called": False,
             "judge_calls": 0,
+            "judge_attempts": 0,
             "extracted_answer": None,
             "symbolic_timeouts": 0,
+            "symbolic_status": None,
             "binding": binding,
             "rubric_sha256": rubric_sha256,
             "rubric_profile": math_with_judge.PROFILE,
@@ -336,6 +338,7 @@ async def _score_math_with_judge(
     boxed_candidate = f"\\boxed{{{answer_candidate}}}"
     library_reward, symbolic_diagnostics = await math_with_judge.symbolic_score(boxed_candidate, expected_answer)
     symbolic_timeouts = int(symbolic_diagnostics.get("symbolic_timeouts", 0))
+    symbolic_status = symbolic_diagnostics.get("status")
     if library_reward > 0.5:
         metadata.setdefault("verifier_diagnostics", {})[name] = {
             "kind": math_with_judge.KIND,
@@ -345,8 +348,10 @@ async def _score_math_with_judge(
             "score": float(library_reward),
             "judge_called": False,
             "judge_calls": 0,
+            "judge_attempts": 0,
             "extracted_answer": answer_candidate,
             "symbolic_timeouts": symbolic_timeouts,
+            "symbolic_status": symbolic_status,
             "binding": binding,
             "rubric_sha256": rubric_sha256,
             "rubric_profile": math_with_judge.PROFILE,
@@ -356,13 +361,21 @@ async def _score_math_with_judge(
     started = time.monotonic()
 
     async def _judge_order(
-        order_label: str, first_answer: str, second_answer: str
-    ) -> tuple[str | None, bool, str | None, list[dict[str, Any]], str]:
+        order_label: str,
+        first_answer: str,
+        second_answer: str,
+        *,
+        prior_attempts: int = 0,
+        prior_failed: list[dict[str, Any]] | None = None,
+        forward_verdict: str | None = None,
+        forward_raw_reply: str | None = None,
+    ) -> tuple[str | None, bool, str | None, list[dict[str, Any]], str, int]:
         system_msg, user_prompt, digest = math_with_judge.build_prompt(question, first_answer, second_answer)
         prompt_hash = hashlib.sha256((system_msg + "\n" + user_prompt).encode()).hexdigest()
         failed_attempts: list[dict[str, Any]] = []
         last_error: RuntimeError | None = None
         for attempt in range(3):
+            total_attempts = prior_attempts + attempt + 1
             content = None
             attempt_config = config if attempt == 0 else replace(config, seed=config.seed + attempt)
             try:
@@ -374,7 +387,7 @@ async def _score_math_with_judge(
                     verdict_label, is_equal = math_with_judge.parse_verdict(content)
                 except ValueError as error:
                     raise JudgeResponseError(str(error)) from error
-                return verdict_label, is_equal, content, failed_attempts, prompt_hash
+                return verdict_label, is_equal, content, failed_attempts, prompt_hash, total_attempts
             except RuntimeError as error:
                 last_error = error
                 evidence = {
@@ -386,7 +399,7 @@ async def _score_math_with_judge(
                 if isinstance(content, str):
                     evidence["raw_reply"] = content[:65536]
                 failed_attempts.append(evidence)
-                metadata.setdefault("verifier_diagnostics", {})[name] = {
+                diagnostics_record: dict[str, Any] = {
                     "kind": "general_judge",
                     "rubric_profile": math_with_judge.PROFILE,
                     "binding": binding,
@@ -401,11 +414,17 @@ async def _score_math_with_judge(
                     "library_reward": float(library_reward),
                     "extracted_answer": answer_candidate,
                     "symbolic_timeouts": symbolic_timeouts,
+                    "symbolic_status": symbolic_status,
                     "judge_called": True,
                     "judge_calls": 1 if order_label == "forward" else 2,
+                    "judge_attempts": total_attempts,
                     "failure_policy": policy,
-                    "attempts": list(failed_attempts),
+                    "attempts": [*(prior_failed or ()), *failed_attempts],
                 }
+                if order_label == "reverse":
+                    diagnostics_record["forward_verdict"] = forward_verdict
+                    diagnostics_record["forward_raw_reply"] = forward_raw_reply if binding is not None else None
+                metadata.setdefault("verifier_diagnostics", {})[name] = diagnostics_record
                 if attempt == 2 or isinstance(error, JudgeContextOverflow):
                     diagnostics = metadata["verifier_diagnostics"][name]
                     if policy == "zero" and isinstance(error, JudgeResponseError):
@@ -413,14 +432,14 @@ async def _score_math_with_judge(
                         logger.warning(
                             "Math judge failed; assigning zero reward and continuing: %s", json.dumps(diagnostics)
                         )
-                        return None, False, content, failed_attempts, prompt_hash
+                        return None, False, content, failed_attempts, prompt_hash, total_attempts
                     logger.error("Math judge failed: %s", json.dumps(diagnostics))
                     raise
                 await asyncio.sleep(2**attempt)
         assert last_error is not None
         raise last_error
 
-    fwd_label, fwd_equal, fwd_reply, fwd_failed, fwd_hash = await _judge_order(
+    fwd_label, fwd_equal, fwd_reply, fwd_failed, fwd_hash, total_attempts = await _judge_order(
         "forward", expected_answer, answer_candidate
     )
     if fwd_label is None:
@@ -435,8 +454,14 @@ async def _score_math_with_judge(
         verdict = "judge_not_equal_forward"
         judge_calls = 1
     else:
-        rev_label, rev_equal, rev_reply, rev_failed, _ = await _judge_order(
-            "reverse", answer_candidate, expected_answer
+        rev_label, rev_equal, rev_reply, rev_failed, _, total_attempts = await _judge_order(
+            "reverse",
+            answer_candidate,
+            expected_answer,
+            prior_attempts=total_attempts,
+            prior_failed=fwd_failed,
+            forward_verdict=fwd_label,
+            forward_raw_reply=fwd_reply,
         )
         if rev_label is None:
             return 0.0
@@ -453,8 +478,10 @@ async def _score_math_with_judge(
         "library_reward": float(library_reward),
         "extracted_answer": answer_candidate,
         "symbolic_timeouts": symbolic_timeouts,
+        "symbolic_status": symbolic_status,
         "judge_called": True,
         "judge_calls": judge_calls,
+        "judge_attempts": total_attempts,
         "forward_verdict": fwd_label,
         "reverse_verdict": rev_label,
         "forward_raw_reply": fwd_reply if binding is not None else None,

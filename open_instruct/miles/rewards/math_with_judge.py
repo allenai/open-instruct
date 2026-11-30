@@ -84,6 +84,9 @@ def extract_last_boxed_answer(response: str) -> str | None:
             index += marker_len
             continue
         char = visible[index]
+        if char == "\\" and index + 1 < length and visible[index + 1] in ("\\", "{", "}"):
+            index += 2
+            continue
         if char == "{":
             depth += 1
         elif char == "}":
