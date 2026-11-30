@@ -655,10 +655,23 @@ class Coordinator:
                 snapshot(self.config["root"], 0).parent / "reference.json",
                 {"checkpoint": str(checkpoint), "update": 0, "reuse_initial_hf": True},
             )
+        eval_dir = Path(self.config["root"]) / "evaluation"
+        claimed_tasks = set()
+        if eval_dir.is_dir():
+            for existing_path in eval_dir.glob(f"update-{update:08d}-*.json"):
+                try:
+                    existing = json.loads(existing_path.read_text())
+                except (OSError, ValueError):
+                    continue
+                if existing.get("status") != "skipped_busy":
+                    claimed_tasks.update(task["task"] for task in existing.get("tasks", []) if isinstance(task, dict))
         receipts = []
         for tasks in groups(self.config, update, update if final else self.config["total_updates"], force=force):
+            tasks = [task for task in tasks if task["task"] not in claimed_tasks]
+            if not tasks:
+                continue
             key = hashlib.sha256(json.dumps(tasks, sort_keys=True).encode()).hexdigest()[:16]
-            path = Path(self.config["root"]) / "evaluation" / f"update-{update:08d}-{key}.json"
+            path = eval_dir / f"update-{update:08d}-{key}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             # Exclusive claim also protects against a duplicate coordinator call.
             try:

@@ -1067,6 +1067,29 @@ def test_stage_end_priority_dispatch_reclaims_skipped_busy_and_scopes_to_exact_u
     assert len(final_update4) == 1 and final_update4[0]["status"] == "submitted"
 
 
+def test_stage_end_deduplicates_tasks_already_submitted_periodically_at_same_update(run, monkeypatch):
+    document = run.to_dict()
+    document["evaluation"]["final"] = False
+    # Both tasks share harness settings; task_a runs periodically at update 2, task_b only at stage end.
+    document["evaluation"]["tasks"] = [{"task": "task_a", "interval": 2}, {"task": "task_b", "interval": 0}]
+    run = RunSpec.from_dict(document)
+    submitted_tasks = []
+
+    def fake_submit(receipt, path):
+        submitted_tasks.append([t["task"] for t in receipt["tasks"]])
+        receipt.update(status="submitted", experiment_id=f"exp-{receipt['update']}-{receipt['group_id']}")
+        evaluation.state.atomic_json(path, receipt)
+
+    monkeypatch.setattr(evaluation, "submit", fake_submit)
+    manager = coordinator(run)
+    manager.dispatch(2, "snapshot-2")
+    assert manager.drain(timeout=5.0) is True
+    # Subsequent stage-end dispatch at update 2 must submit only task_b without re-running task_a.
+    manager.dispatch_batch([(2, "snapshot-2")], stage_end=True, stage_end_update=2)
+    assert manager.drain(timeout=5.0) is True
+    assert submitted_tasks == [["task_a"], ["task_b"]]
+
+
 def test_evaluation_submit_retries_transient_workspace_409_and_rejects_real_conflict(monkeypatch):
     sleeps = []
     monkeypatch.setattr(evaluation_submit.time, "sleep", sleeps.append)

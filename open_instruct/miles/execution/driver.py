@@ -5,6 +5,7 @@ that must be recoverable. It supports barrier, refresh and engine-drain publicat
 while leaving model execution and weight transport to the pinned runtime.
 """
 
+import json
 import os
 import time
 from functools import partial
@@ -35,6 +36,17 @@ from open_instruct.miles.rewards import rewards
 from open_instruct.miles.rollout import pool_metrics
 
 logger = logger_utils.setup_logger(__name__)
+
+
+def _has_named_stages(args) -> bool:
+    mixture = getattr(getattr(args, "olmo_core", None), "prompt_mixture", None)
+    if not mixture or not Path(mixture).is_file():
+        return False
+    try:
+        manifest = json.loads(Path(mixture).read_text())
+    except (OSError, ValueError):
+        return False
+    return bool((manifest.get("sampling") or {}).get("stages"))
 
 
 def close_tracking(failed):
@@ -89,7 +101,7 @@ async def train(args, *, export_hf=None):
     completed = []
     last_saved_rollout = args.start_rollout_id - 1 if getattr(args, "load", None) else None
     last_eval_rollout = None
-    staged_pools = False
+    staged_pools = pooled and _has_named_stages(args)
     rolling = None
     coordinator = None
     refresh = args.olmo_core.publication_mode == "refresh"
@@ -413,17 +425,20 @@ async def train(args, *, export_hf=None):
         if prefetched:
             await manager.core_cancel_prepared()
             prefetched = False
+        last_completed = (
+            completed[-1] if completed else (args.start_rollout_id - 1 if args.start_rollout_id > 0 else None)
+        )
         if evaluation is not None:
             if (
                 exhausted
                 and staged_pools
-                and completed
+                and last_completed is not None
                 and args.eval_interval is not None
-                and last_eval_rollout != completed[-1]
+                and last_eval_rollout != last_completed
             ):
-                with evaluation_stage(args, completed[-1]):
-                    await evaluation.dispatch(completed[-1], force=True)
-                    last_eval_rollout = completed[-1]
+                with evaluation_stage(args, last_completed):
+                    await evaluation.dispatch(last_completed, force=True)
+                    last_eval_rollout = last_completed
             await evaluation.drain()
         # A deliberate debug stop leaves a resumable workflow, not a final export.
         # Otherwise the first process creates the final directory and the resumed
@@ -431,28 +446,29 @@ async def train(args, *, export_hf=None):
         reached_end = (completed[-1] + 1 if completed else args.start_rollout_id) == args.num_rollout
         # Finite exhaustion is successful even before the first update, but there
         # are no trained weights to export in that case. A resumed run has them.
-        untrained_exhaustion = exhausted and not completed and args.start_rollout_id == 0
+        untrained_exhaustion = exhausted and last_completed is None
         if export_hf is not None and (reached_end or final_stop) and not untrained_exhaustion:
             if args.fully_async:
                 await manager.core_publication_boundary(True)
             with stage(args, "final_hf_export"):
-                await learner.export_hf(completed[-1] if completed else args.start_rollout_id - 1, export_hf)
+                await learner.export_hf(last_completed, export_hf)
         if (
             final_stop
-            and completed
+            and last_completed is not None
             and coordinator is not None
             and background is not None
             and (background["final"] or (exhausted and staged_pools))
         ):
-            last = completed[-1]
-            update = (last + 1) * args.rollout_batch_size * args.n_samples_per_prompt // args.global_batch_size
+            update = (
+                (last_completed + 1) * args.rollout_batch_size * args.n_samples_per_prompt // args.global_batch_size
+            )
             target = export_hf or str(background_eval.snapshot(background["root"], update))
             if (
                 export_hf is None
                 and not (background_eval.snapshot(background["root"], update) / HF_EXPORT_COMPLETE_MARKER).is_file()
             ):
                 with stage(args, "final_evaluation_export"):
-                    await learner.export_hf(last, target)
+                    await learner.export_hf(last_completed, target)
             # Merge the periodic and final task sets at this update before claiming receipts.
             collection_snapshots = [(step, path) for step, path in collection_snapshots if step != update]
             collection_snapshots.append((update, target))
