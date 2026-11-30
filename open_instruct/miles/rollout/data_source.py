@@ -112,6 +112,7 @@ class DashboardDrainingRolloutDataSource:
                                 "pool_selection_id",
                                 "pool_id",
                                 "sampling_pool",
+                                "sampling_stage",
                                 "mixture_source",
                                 "mixture_source_epoch",
                                 "origin_id",

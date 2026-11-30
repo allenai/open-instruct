@@ -111,3 +111,14 @@ def test_dashboard_groups_metrics_by_measurement_and_uses_completed_update():
         },
         12,
     ) == {"pool/update": 12, "pool/trained/math": 3, "pool/trained/if": 7}
+
+
+def test_dashboard_exposes_stage_index_and_stage_weights():
+    assert pool_metrics.dashboard(
+        {
+            "rollout/pool_stage/index": 1,
+            "rollout/pool/math/stage_weight": 0.0,
+            "rollout/pool/hard_math/stage_weight": 30.0,
+        },
+        5,
+    ) == {"pool/update": 5, "pool/stage_index": 1, "pool/stage_weight/math": 0.0, "pool/stage_weight/hard_math": 30.0}

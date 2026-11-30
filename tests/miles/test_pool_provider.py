@@ -379,3 +379,95 @@ def test_collection_file_preserves_origins_and_release_in_receipts(args, tmp_pat
     finally:
         recorder.close()
         source.close()
+
+
+def test_staged_pools_transition_on_exhaustion_and_survive_boundary_restart(args, tmp_path):
+    """Exhausting stage1 must not report pool_exhausted while stage2 still has rows."""
+    setup(args, tmp_path, "weighted")
+    path = Path(args.olmo_core.prompt_mixture)
+    manifest = json.loads(path.read_text())
+    manifest["sampling"] = {
+        "policy": "weighted",
+        "stages": [
+            {"name": "stage1", "weights": {"math": 1.0, "if": 0.0, "empty": 0.0}, "transition": "on_exhaustion"},
+            {"name": "stage2", "weights": {"math": 0.0, "if": 1.0, "empty": 0.0}},
+        ],
+    }
+    path.write_text(json.dumps(manifest))
+    math_rows = manifest["sources"][0]["rows"]
+    if_rows = manifest["sources"][1]["rows"]
+    args.rollout_batch_size = 2
+
+    source = DashboardDrainingRolloutDataSource(args)
+    buffer = HomogeneousPolicyDataBuffer(DataBufferConstructorInput(args, source.add_samples))
+    recorder = buffer._delegate._records
+    try:
+        # Exhaust every row in stage1 except the last one, keeping 1 group pending across the boundary.
+        drawn_stage1 = source.get_samples(math_rows)
+        assert all(g[0].metadata["sampling_pool"] == "math" for g in drawn_stage1)
+        assert all(g[0].metadata["sampling_stage"] == "stage1" for g in drawn_stage1)
+        # Stage 1 is now empty, yet stage 2 still has rows: pool_exhausted() MUST remain False!
+        assert not source.pool_exhausted()
+
+        # Train full stage1 batches, leaving the final incomplete remainder pending at the boundary.
+        update = 0
+        idx = 0
+        while idx + 2 <= len(drawn_stage1):
+            pair = drawn_stage1[idx : idx + 2]
+            for g in pair:
+                assert asyncio.run(buffer.put(test_remind_provider.scored(g, [0, 1]))) is True
+            source.acknowledge_groups(pair)
+            source.stage_training_batch(update, [s for g in pair for s in g])
+            source.commit_training_batch(update)
+            update += 1
+            idx += 2
+
+        remainder = drawn_stage1[idx:]
+        assert len(remainder) == 1
+        source.save(update - 1)
+        recorder.close()
+        source.close()
+
+        # Resume right at the stage1 exhaustion boundary!
+        args.load, args.start_rollout_id = args.save, update
+        restored = DashboardDrainingRolloutDataSource(args)
+        restored_buffer = HomogeneousPolicyDataBuffer(DataBufferConstructorInput(args, restored.add_samples))
+        restored_recorder = restored_buffer._delegate._records
+        try:
+            restored.load(update - 1)
+            assert not restored.pool_exhausted()
+            # Drawing 2 pulls any pending stage1 remainder from the restored buffer and opens stage2.
+            boundary_groups = restored.get_samples(2)
+            assert len(boundary_groups) == 2
+            expected_pools = ["math"] * len(remainder) + ["if"] * (2 - len(remainder))
+            expected_stages = ["stage1"] * len(remainder) + ["stage2"] * (2 - len(remainder))
+            assert [g[0].metadata["sampling_pool"] for g in boundary_groups] == expected_pools
+            assert [g[0].metadata["sampling_stage"] for g in boundary_groups] == expected_stages
+            for g in boundary_groups:
+                assert asyncio.run(restored_buffer.put(test_remind_provider.scored(g, [0, 1]))) is True
+            restored.acknowledge_groups(boundary_groups)
+            restored.stage_training_batch(update, [s for g in boundary_groups for s in g])
+            metrics = restored.commit_training_batch(update)
+            assert metrics["rollout/pool_stage/index"] == 1
+
+            receipts = [
+                json.loads(line)
+                for p in sorted((tmp_path / "records").glob("pool-exposure-*.jsonl"))
+                for line in p.read_text().splitlines()
+            ]
+            boundary_receipt = next(r for r in receipts if r["update"] == update + 1)
+            assert [s["sampling_stage"] for s in boundary_receipt["selections"]] == expected_stages
+
+            # Drain the rest of stage2 and confirm pool_exhausted() flips True only when all stages empty.
+            left = if_rows - (2 - len(remainder))
+            if left > 0:
+                tail = restored.get_samples(left)
+                assert all(g[0].metadata["sampling_pool"] == "if" for g in tail)
+                assert all(g[0].metadata["sampling_stage"] == "stage2" for g in tail)
+            assert restored.pool_exhausted()
+        finally:
+            restored_recorder.close()
+            restored.close()
+    finally:
+        recorder.close()
+        source.close()

@@ -59,6 +59,8 @@ def dashboard(metrics, update):
     update axis, including the final update. Recorder metrics may precede training.
     """
     result = {"pool/update": update}
+    if "rollout/pool_stage/index" in metrics:
+        result["pool/stage_index"] = metrics["rollout/pool_stage/index"]
     for key, value in metrics.items():
         if key.startswith("rollout/pool/"):
             pool, metric = key.removeprefix("rollout/pool/").split("/", 1)

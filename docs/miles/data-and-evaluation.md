@@ -929,7 +929,7 @@ in pool mode; fixed pool weights belong in `data.sampling.weights`.
 |---|---|
 | `shuffle` (default) | One global permutation of all fresh rows, regardless of pool sizes. Replay inserts retries without changing the relative order of fresh rows. |
 | `uniform` | Choose uniformly among currently available pools, then draw the next row from that pool. |
-| `weighted` | Choose available pools with positive current weight, renormalizing as pools empty. Individual pools may have weight `0` (omitted from sampling) as long as total weight is positive; optional `data.sampling.weight_schedule` linearly interpolates weights by completed optimizer step (`committed_update + 1`). |
+| `weighted` | Choose available pools with positive current weight, renormalizing as pools empty. Individual pools may have weight `0` (omitted from sampling) as long as total weight is positive; alternatively define ordered named stages in `data.sampling.stages` with `transition = "on_exhaustion"` to advance to the next stage's pool weights once the current stage's positive-weight pools are exhausted. |
 | `exposure` | Adjust proposals toward uniform trained prompt-group exposure, compensating for delivery rate, accumulated deficits and outstanding work. |
 
 All policies consume each fresh row once and allow pools to empty. With replay
@@ -1023,7 +1023,8 @@ unchanged by the sampler; an eight-response recipe remains eight-response.
 | Contract | Behavior |
 |---|---|
 | Membership | A source-level `pool` assigns the whole source; otherwise rows need a configured top-level `pool_id`. Missing/unknown labels, duplicate label definitions and conflicting runtime annotations fail preparation. |
-| Source fractions | Rejected in pool mode, rather than silently ignored. Use `data.sampling.weights` (and optional `data.sampling.weight_schedule`) for weighted pool sampling; weights must be finite nonnegative numbers with positive total weight, and zero-weight pools are skipped. Weights and schedules are rejected for other policies. |
+| Source fractions | Rejected in pool mode, rather than silently ignored. Use `data.sampling.weights` or ordered named `data.sampling.stages` for weighted pool sampling; weights must be finite nonnegative numbers with positive total weight, and zero-weight pools are skipped. Weights and stages are rejected for other policies. |
+| Staged transitions | With `data.sampling.stages`, each non-final stage requires `transition = "on_exhaustion"` (and the final stage omits `transition`). Once every positive-weight pool in the current stage is exhausted, the next draw monotonically advances `stage_index` to the first subsequent stage with an available positive-weight pool; the run terminates only when no remaining stage has available prompts. To avoid dropping prompts or deadlocking full-batch collection, the single boundary batch may combine remaining prompts from the exhausting stage with initial prompts from the next stage, and already-pending prompts from the earlier stage still commit normally with their original `sampling_stage` metadata. `stage_index` is checkpointed and rolled back atomically with pool cursors, and reported as `rollout/pool_stage/index` (`pool/stage_index`) alongside `rollout/pool/<pool>/stage_weight`. |
 | Finite fresh data | Each row is drawn once; there are no automatic epochs. Empty pools are skipped. |
 | Exposure credit | One group per completed optimizer update that used it. Scored, queued, filtered, or stale groups earn no credit. |
 | Exposure reservations only | Outstanding draws reserve estimated delivery, reducing over-correction during asynchronous generation. |
