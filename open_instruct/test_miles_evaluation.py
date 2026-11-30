@@ -978,6 +978,118 @@ def test_final_dispatch_queues_behind_slow_prior_worker_and_drains(run, monkeypa
     assert concurrency["peak"] == 1
 
 
+def test_stage_end_dispatch_runs_all_tasks_even_when_final_false_and_queues_behind_busy(run, monkeypatch):
+    document = run.to_dict()
+    document["evaluation"]["final"] = False
+    document["evaluation"]["tasks"] = [
+        {"task": f"task_{i}", "shard": f"shard_{i}", "interval": 2 if i == 0 else 0} for i in range(4)
+    ]
+    run = RunSpec.from_dict(document)
+
+    prior_started = threading.Event()
+    prior_release = threading.Event()
+
+    def fake_submit(receipt, path):
+        if receipt["update"] == 2:
+            prior_started.set()
+            assert prior_release.wait(5)
+        receipt.update(status="submitted", experiment_id=f"exp-{receipt['update']}-{receipt['group_id']}")
+        evaluation.state.atomic_json(path, receipt)
+
+    monkeypatch.setattr(evaluation, "submit", fake_submit)
+    manager = coordinator(run)
+    try:
+        manager.dispatch(2, "snapshot-2")
+        assert prior_started.wait(1)
+        # Update 3 is off-interval and evaluation.final is False, yet stage_end queues all 4 tasks.
+        manager.dispatch(3, "snapshot-3", stage_end=True)
+        pending_stage = [
+            json.loads(p.read_text())
+            for p in (Path(run.output["root"]) / "evaluation").glob("*.json")
+            if json.loads(p.read_text())["update"] == 3
+        ]
+        assert len(pending_stage) == 4
+        assert all(r["status"] == "pending" for r in pending_stage)
+    finally:
+        prior_release.set()
+
+    assert manager.drain(timeout=5.0) is True
+    receipts = [json.loads(p.read_text()) for p in (Path(run.output["root"]) / "evaluation").glob("*.json")]
+    stage_receipts = [r for r in receipts if r["update"] == 3]
+    assert len(stage_receipts) == 4
+    assert all(r["status"] == "submitted" for r in stage_receipts)
+
+
+def test_stage_end_priority_dispatch_reclaims_skipped_busy_and_scopes_to_exact_update(run, monkeypatch):
+    document = run.to_dict()
+    document["evaluation"]["final"] = False
+    document["evaluation"]["tasks"] = [{"task": "task_0", "shard": "shard_0", "interval": 2}]
+    run = RunSpec.from_dict(document)
+
+    prior_started = threading.Event()
+    prior_release = threading.Event()
+    submitted_updates = []
+
+    def fake_submit(receipt, path):
+        if receipt["update"] == 2:
+            prior_started.set()
+            assert prior_release.wait(5)
+        submitted_updates.append(receipt["update"])
+        receipt.update(status="submitted", experiment_id=f"exp-{receipt['update']}-{receipt['group_id']}")
+        evaluation.state.atomic_json(path, receipt)
+
+    monkeypatch.setattr(evaluation, "submit", fake_submit)
+    manager = coordinator(run)
+    try:
+        # Start a slow periodic submission at update 2.
+        manager.dispatch(2, "snapshot-2")
+        assert prior_started.wait(1)
+        # Periodic dispatch at update 4 collides with the busy worker and records skipped_busy.
+        manager.dispatch(4, "snapshot-4")
+        eval_dir = Path(run.output["root"]) / "evaluation"
+        update4 = [json.loads(p.read_text()) for p in eval_dir.glob("update-00000004-*.json")]
+        assert len(update4) == 1 and update4[0]["status"] == "skipped_busy"
+        # Exhaustion/stage-end priority dispatch for update 4 must reclaim skipped_busy and queue it.
+        manager.dispatch_batch([(4, "snapshot-4")], stage_end=True, stage_end_update=4)
+        update4_after = [json.loads(p.read_text()) for p in eval_dir.glob("update-00000004-*.json")]
+        assert len(update4_after) == 1 and update4_after[0]["status"] == "pending"
+        # A stage_end_update that is absent from milestones must NOT force an earlier off-interval update.
+        manager.dispatch_batch([(3, "snapshot-3")], stage_end=True, stage_end_update=5)
+        assert list(eval_dir.glob("update-00000003-*.json")) == []
+    finally:
+        prior_release.set()
+
+    assert manager.drain(timeout=5.0) is True
+    assert submitted_updates == [2, 4]
+    final_update4 = [
+        json.loads(p.read_text()) for p in (Path(run.output["root"]) / "evaluation").glob("update-00000004-*.json")
+    ]
+    assert len(final_update4) == 1 and final_update4[0]["status"] == "submitted"
+
+
+def test_stage_end_deduplicates_tasks_already_submitted_periodically_at_same_update(run, monkeypatch):
+    document = run.to_dict()
+    document["evaluation"]["final"] = False
+    # Both tasks share harness settings; task_a runs periodically at update 2, task_b only at stage end.
+    document["evaluation"]["tasks"] = [{"task": "task_a", "interval": 2}, {"task": "task_b", "interval": 0}]
+    run = RunSpec.from_dict(document)
+    submitted_tasks = []
+
+    def fake_submit(receipt, path):
+        submitted_tasks.append([t["task"] for t in receipt["tasks"]])
+        receipt.update(status="submitted", experiment_id=f"exp-{receipt['update']}-{receipt['group_id']}")
+        evaluation.state.atomic_json(path, receipt)
+
+    monkeypatch.setattr(evaluation, "submit", fake_submit)
+    manager = coordinator(run)
+    manager.dispatch(2, "snapshot-2")
+    assert manager.drain(timeout=5.0) is True
+    # Subsequent stage-end dispatch at update 2 must submit only task_b without re-running task_a.
+    manager.dispatch_batch([(2, "snapshot-2")], stage_end=True, stage_end_update=2)
+    assert manager.drain(timeout=5.0) is True
+    assert submitted_tasks == [["task_a"], ["task_b"]]
+
+
 def test_evaluation_submit_retries_transient_workspace_409_and_rejects_real_conflict(monkeypatch):
     sleeps = []
     monkeypatch.setattr(evaluation_submit.time, "sleep", sleeps.append)

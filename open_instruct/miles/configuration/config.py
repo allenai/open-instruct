@@ -92,6 +92,8 @@ class CoreConfig:
     checkpoint_compact_storage: bool = True
     checkpoint_dedup_save_to_lowest_rank: bool = False
     checkpoint_constant_memory_planning: bool = True
+    # The save directory also holds diagnostics and does not enable native checkpoints.
+    save_checkpoints: bool = True
     # Driver policy for epoch-derived budgets without a periodic save cadence.
     save_final_checkpoint: bool = False
     # Committed native checkpoints to retain after each commit: the newest
@@ -253,6 +255,7 @@ class CoreConfig:
             "reward_final_answer_only",
             "exclude_ungraded",
             "filter_zero_std_groups",
+            "save_checkpoints",
             "save_final_checkpoint",
             "compiler_cache",
             "compiler_cache_restore",

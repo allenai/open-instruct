@@ -386,6 +386,8 @@ def test_disabled_checkpoint_cadence_and_empty_heldout(tmp_path):
     assert "save_interval" not in config.miles
     assert "eval_interval" not in config.miles
     assert "save" in config.miles  # Root remains available to cursor/diagnostics.
+    assert config.core.save_checkpoints is False
+    assert spec(tmp_path).compile().core.save_checkpoints is True
 
 
 def test_model_context_and_multiple_optimizer_steps_need_consistent_contracts(tmp_path):
