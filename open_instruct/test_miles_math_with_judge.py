@@ -111,6 +111,25 @@ def test_real_symbolic_verifier_grades_only_extracted_box_on_conflict(monkeypatc
     assert diag2["judge_called"] is False and diag2["judge_calls"] == 0
     no_judge.assert_not_called()
 
+    # Prose phrase inside \boxed{...} must not get partial symbolic credit via ExprExtractionConfig.
+    prose_judge = Mock(side_effect=["Different: includes 5. [[A!=B]]"])
+    monkeypatch.setattr(general_judge, "_request", prose_judge)
+    reward3, diag3 = _score(r"\boxed{The answer is 4 or 5.}", target="4", query="Compute 2 + 2.")
+    assert reward3 == 0.0
+    assert diag3["extracted_answer"] == "The answer is 4 or 5."
+    assert diag3["library_reward"] == 0.0
+    assert diag3["verdict"] == "judge_not_equal_forward"
+    assert diag3["judge_called"] is True and diag3["judge_calls"] == 1
+    prose_judge.assert_called_once()
+
+    # Units normalization (units=True) remains enabled for clean LaTeX boxed answers.
+    monkeypatch.setattr(general_judge, "_request", no_judge)
+    reward4, diag4 = _score(r"\boxed{4 \text{ meters}}", target="4", query="Compute 2 + 2.")
+    assert reward4 == 1.0
+    assert diag4["verdict"] == "symbolic_match"
+    assert diag4["judge_called"] is False and diag4["judge_calls"] == 0
+    no_judge.assert_not_called()
+
 
 def test_extract_last_boxed_answer_skips_unfinished_trailing_box():
     assert math_with_judge.extract_last_boxed_answer(r"\boxed{4}. \boxed{") == "4"
@@ -119,8 +138,13 @@ def test_extract_last_boxed_answer_skips_unfinished_trailing_box():
         == r"\frac{1}{2}"
     )
     assert math_with_judge.extract_last_boxed_answer(r"<think>\boxed{1}</think> \boxed{4}. \boxed{") == "4"
+    assert math_with_judge.extract_last_boxed_answer(r"\boxed{\boxed{4}}") == "4"
+    assert math_with_judge.extract_last_boxed_answer(r"\boxed{4} } \boxed{5}") == "5"
     assert math_with_judge.extract_last_boxed_answer(r"\boxed{4}. \boxed{}") == ""
     assert math_with_judge.extract_last_boxed_answer(r"\boxed{unclosed") is None
+    # Single-pass O(n) scan handles thousands of unclosed openers without quadratic blowup.
+    assert math_with_judge.extract_last_boxed_answer(r"\boxed{4} " + r"\boxed{" * 4096) == "4"
+    assert math_with_judge.extract_last_boxed_answer(r"\boxed{" * 4096) is None
 
 
 def test_symmetric_judge_rescues_equivalent_answer_in_both_orders(monkeypatch, binding):

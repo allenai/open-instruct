@@ -7,7 +7,7 @@ Symbolic grading with `MathVerifier` covers bare numerical and algebraic answers
 The rubric ports NVIDIA-NeMo/Gym's `resources_servers/math_with_judge/app.py` and `nemo_gym/verification/judge.py` at commit `002793c92278e73869fbba9e1eac18ee3d6214aa`:
 
 1. **Boxed extraction:** Strip `<think>...</think>` and `<thinking>...</thinking>` traces and extract the last complete balanced `\boxed{...}` span (ignoring any trailing unclosed `\boxed{`). Responses without a complete non-empty `\boxed{...}` return `0.0` without calling the symbolic grader or judge.
-2. **Symbolic fast path:** Run MILES's subprocess-isolated `open_instruct.miles.rewards.math_verifier.MathVerifier` on the same extracted `\boxed{...}` answer (never unboxed prose elsewhere in the response). When it scores `1.0`, return `1.0` immediately with zero judge calls.
+2. **Symbolic fast path:** Run MILES's subprocess-isolated `open_instruct.miles.rewards.math_verifier.BoxedLatexMathVerifier` (LaTeX-only extraction with default unit normalization, omitting prose-phrase expression extraction) on the same extracted `\boxed{...}` answer. When it scores `1.0`, return `1.0` immediately with zero judge calls.
 3. **Symmetric equivalence judge fallback:** On symbolic mismatch (`0.0`), query the bound judge model with the pinned Arena-Hard-style system/user prompt in order `(expected_answer, extracted_answer)`.
    - If the forward verdict is `[[A!=B]]`, short-circuit and return `0.0` (1 judge call).
    - If the forward verdict is `[[A=B]]`, query the reversed order `(extracted_answer, expected_answer)` to guard against positional bias and return `1.0` iff both orders return `[[A=B]]` (2 judge calls).

@@ -67,23 +67,35 @@ def strip_thinking_traces(text: str) -> str:
 
 
 def extract_last_boxed_answer(response: str) -> str | None:
-    """Extract the exact contents of the last complete ``\\boxed{...}`` after stripping thinking traces."""
+    """Extract the exact contents of the last complete ``\\boxed{...}`` in a single O(n) pass."""
     visible = strip_thinking_traces(response)
-    search_end = len(visible)
-    while True:
-        boxed_start = visible.rfind("\\boxed{", 0, search_end)
-        if boxed_start < 0:
-            return None
-        content_start = boxed_start + len("\\boxed{")
-        brace_depth = 1
-        for index in range(content_start, len(visible)):
-            if visible[index] == "{":
-                brace_depth += 1
-            elif visible[index] == "}":
-                brace_depth -= 1
-                if brace_depth == 0:
-                    return visible[content_start:index]
-        search_end = boxed_start
+    marker = "\\boxed{"
+    marker_len = len(marker)
+    open_boxes: list[tuple[int, int, int]] = []
+    last_opener = -1
+    last_complete: str | None = None
+    depth = 0
+    index = 0
+    length = len(visible)
+    while index < length:
+        if visible.startswith(marker, index):
+            depth += 1
+            open_boxes.append((index, index + marker_len, depth))
+            index += marker_len
+            continue
+        char = visible[index]
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            if open_boxes and open_boxes[-1][2] == depth:
+                opener, content_start, _ = open_boxes.pop()
+                if opener > last_opener:
+                    last_opener = opener
+                    last_complete = visible[content_start:index]
+            if depth > 0:
+                depth -= 1
+        index += 1
+    return last_complete
 
 
 def validate_structured_target(target: Any) -> dict[str, str]:
@@ -172,9 +184,9 @@ def parse_verdict(content: str) -> tuple[str, bool]:
 
 
 async def symbolic_score(prediction: str, expected_answer: str) -> tuple[float, dict[str, Any]]:
-    """Run MILES's subprocess-isolated Math-Verify grader before falling back to the LLM judge."""
+    """Run MILES's subprocess-isolated LaTeX-only Math-Verify grader before falling back to the LLM judge."""
     verifier_module = importlib.import_module("open_instruct.miles.rewards.math_verifier")
-    result = await verifier_module.MathVerifier().async_call([], prediction, expected_answer)
+    result = await verifier_module.BoxedLatexMathVerifier().async_call([], prediction, expected_answer)
     return float(result.score), dict(result.diagnostics or {})
 
 
