@@ -84,9 +84,9 @@ async def train(args, *, export_hf=None):
     budget = getattr(args.olmo_core, "max_run_seconds", None)
     deadline = time.monotonic() + budget if budget is not None else None
     # A time stop saves and leaves the run open, like a debug exit: no final export
-    # or final evaluation at the stopped update. max_run_final, or no save path,
-    # makes it final.
-    resumable = not getattr(args.olmo_core, "max_run_final", False) and bool(getattr(args, "save", None))
+    # or final evaluation at the stopped update. Without checkpointing, the stop is final.
+    can_save = getattr(args.olmo_core, "save_checkpoints", True) and bool(getattr(args, "save", None))
+    resumable = can_save and not getattr(args.olmo_core, "max_run_final", False)
     stopped_for_time = final_stop = exhausted = False
     for warning in throughput.report(vars(args), args.olmo_core)["warnings"]:
         logger.warning("Throughput [%s]: %s", warning["code"], warning["message"])
@@ -282,7 +282,7 @@ async def train(args, *, export_hf=None):
                     raise
                 logger.info("Named prompt pools exhausted after %s completed collections", len(completed))
                 exhausted = final_stop = True
-                if completed and getattr(args, "save", None) and last_saved_rollout != completed[-1]:
+                if completed and can_save and last_saved_rollout != completed[-1]:
                     with stage(args, "checkpoint", completed[-1]):
                         await manager.save(completed[-1])
                         await learner.save_model(completed[-1], force_sync=True)
@@ -331,9 +331,9 @@ async def train(args, *, export_hf=None):
                     await publish(rollout_id)
             sentinel = args.save_trigger_sentinel and os.path.exists(args.save_trigger_sentinel)
             stopped_for_time = deadline is not None and time.monotonic() >= deadline
-            if (
-                (stopped_for_time and getattr(args, "save", None))
-                or (stage_ended and getattr(args, "save", None))
+            if can_save and (
+                stopped_for_time
+                or stage_ended
                 or sentinel
                 or (getattr(args.olmo_core, "save_final_checkpoint", False) and rollout_id == args.num_rollout - 1)
                 or should_run_periodic_action(rollout_id, args.save_interval, rollouts_per_epoch, args.num_rollout)

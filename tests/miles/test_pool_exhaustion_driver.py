@@ -144,7 +144,10 @@ def _patch_driver_runtime(monkeypatch, *, inference, manager, learner, eval_disp
     monkeypatch.setattr(driver, "should_run_periodic_action", lambda *_: False)
 
 
-def test_named_stage_end_checkpoints_and_dispatches_full_background_eval_mid_run(monkeypatch, tmp_path):
+@pytest.mark.parametrize("save_checkpoints", [True, False])
+def test_named_stage_end_checkpoints_and_dispatches_full_background_eval_mid_run(
+    monkeypatch, tmp_path, save_checkpoints
+):
     """Completing stage1 mid-run checkpoints and dispatches all background eval tasks without stopping stage2."""
     exported = []
 
@@ -182,6 +185,7 @@ def test_named_stage_end_checkpoints_and_dispatches_full_background_eval_mid_run
     args = SimpleNamespace(
         olmo_core=SimpleNamespace(
             prompt_provider="pools",
+            save_checkpoints=save_checkpoints,
             publication_mode="barrier",
             max_run_seconds=None,
             diagnostic_interval=0,
@@ -247,9 +251,14 @@ def test_named_stage_end_checkpoints_and_dispatches_full_background_eval_mid_run
     result = asyncio.run(driver.train(args))
     assert result["completed_rollout_ids"] == [0, 1, 2]
     # Checkpoint saved exclusively at rollout 1 (the end of stage1).
-    manager.save.assert_awaited_once_with(1)
-    learner.save_model.assert_awaited_once_with(1, force_sync=True)
-    learner.finalize_checkpoint.assert_awaited_once_with(1)
+    if save_checkpoints:
+        manager.save.assert_awaited_once_with(1)
+        learner.save_model.assert_awaited_once_with(1, force_sync=True)
+        learner.finalize_checkpoint.assert_awaited_once_with(1)
+    else:
+        manager.save.assert_not_awaited()
+        learner.save_model.assert_not_awaited()
+        learner.finalize_checkpoint.assert_not_awaited()
     # Permanent HF eval snapshot exported and full stage_end eval dispatched at update 2 (rollout 1).
     expected_snapshot = str(driver.background_eval.snapshot(tmp_path, 2))
     assert exported == [(1, expected_snapshot)]
@@ -257,7 +266,10 @@ def test_named_stage_end_checkpoints_and_dispatches_full_background_eval_mid_run
 
 
 @pytest.mark.parametrize("exact_boundary", [True, False])
-def test_single_named_stage_exhaustion_checkpoints_and_evals_once(monkeypatch, tmp_path, exact_boundary):
+@pytest.mark.parametrize("save_checkpoints", [True, False])
+def test_single_named_stage_exhaustion_checkpoints_and_evals_once(
+    monkeypatch, tmp_path, exact_boundary, save_checkpoints
+):
     """A single named stage checkpoints and runs full evaluation once on exhaustion (exact or remainder)."""
     exported = []
 
@@ -295,6 +307,7 @@ def test_single_named_stage_exhaustion_checkpoints_and_evals_once(monkeypatch, t
     args = SimpleNamespace(
         olmo_core=SimpleNamespace(
             prompt_provider="pools",
+            save_checkpoints=save_checkpoints,
             publication_mode="barrier",
             max_run_seconds=None,
             diagnostic_interval=0,
@@ -349,9 +362,14 @@ def test_single_named_stage_exhaustion_checkpoints_and_evals_once(monkeypatch, t
     result = asyncio.run(driver.train(args))
     assert result["pools_exhausted"] and result["completed_rollout_ids"] == [0]
     # Native checkpoint saved exactly once at rollout 0 in both exact and remainder cases.
-    manager.save.assert_awaited_once_with(0)
-    learner.save_model.assert_awaited_once_with(0, force_sync=True)
-    learner.finalize_checkpoint.assert_awaited_once_with(0)
+    if save_checkpoints:
+        manager.save.assert_awaited_once_with(0)
+        learner.save_model.assert_awaited_once_with(0, force_sync=True)
+        learner.finalize_checkpoint.assert_awaited_once_with(0)
+    else:
+        manager.save.assert_not_awaited()
+        learner.save_model.assert_not_awaited()
+        learner.finalize_checkpoint.assert_not_awaited()
     # HF eval snapshot exported exactly once at update 1 (rollout 0), and stage_end eval dispatched.
     expected_snapshot = str(driver.background_eval.snapshot(tmp_path, 1))
     assert exported == [(0, expected_snapshot)]
