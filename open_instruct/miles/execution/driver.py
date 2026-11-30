@@ -356,8 +356,14 @@ async def train(args, *, export_hf=None):
                 if prefetched:
                     await manager.core_cancel_prepared()
                     prefetched = False
+                force_eval = stage_ended or rollout_id == args.num_rollout - 1
                 with evaluation_stage(args, rollout_id):
-                    await evaluation.dispatch(rollout_id, force=stage_ended or rollout_id == args.num_rollout - 1)
+                    await evaluation.dispatch(rollout_id, force=force_eval)
+                if (
+                    force_eval
+                    or not getattr(args, "eval_uses_snapshots", False)
+                    or any(item[0] == rollout_id for item in getattr(evaluation, "pending", ()))
+                ):
                     last_eval_rollout = rollout_id
             if stopped_for_time:
                 logger.info("Graceful wall-clock stop after completed rollout %s (budget=%ss)", rollout_id, budget)

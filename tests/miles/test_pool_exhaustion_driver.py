@@ -474,3 +474,76 @@ def test_unstaged_pool_exhaustion_does_not_force_inline_eval(monkeypatch):
     assert result["pools_exhausted"] and result["completed_rollout_ids"] == [0]
     eval_dispatcher.dispatch.assert_not_awaited()
     eval_dispatcher.drain.assert_awaited_once()
+
+
+def test_saturated_periodic_inline_eval_still_forces_stage_end_eval_on_exhaustion(monkeypatch):
+    """If a periodic snapshot inline eval was skipped as busy, final-stage exhaustion still forces it."""
+    calls = []
+
+    class FakeEvalDispatcher:
+        def __init__(self):
+            self.pending = [(99, object(), None)]
+            self.drain = AsyncMock()
+
+        async def dispatch(self, rollout_id, hf_dir=None, force=False):
+            calls.append((rollout_id, force))
+            if not force:
+                # Simulate eval_overflow_policy="skip" dropping the periodic dispatch when pending is full.
+                return
+            self.pending = [(rollout_id, object(), None)]
+
+    eval_dispatcher = FakeEvalDispatcher()
+    args = SimpleNamespace(
+        olmo_core=SimpleNamespace(
+            prompt_provider="pools",
+            publication_mode="barrier",
+            max_run_seconds=None,
+            diagnostic_interval=0,
+            engine_update_timeout=1,
+            engine_drain_timeout=1,
+        ),
+        fully_async=True,
+        offload_rollout=False,
+        check_weight_update_equal=False,
+        start_rollout_id=0,
+        num_rollout=5,
+        eval_interval=1,
+        eval_uses_snapshots=True,
+        skip_eval_before_train=True,
+        save_interval=None,
+        save=None,
+        save_trigger_sentinel=None,
+        update_weights_interval=1,
+        debug_exit_after_rollout=None,
+    )
+    manager = SimpleNamespace(
+        get=AsyncMock(side_effect=[{}, PromptPoolExhausted("final stage remainder")]),
+        core_publication_boundary=AsyncMock(),
+        core_commit_exposure=AsyncMock(
+            return_value={
+                "rollout/pool_stage/index": 0,
+                "rollout/pool_stage/completed": 0,
+                "rollout/pool_stage/completed_in_update": 0,
+            }
+        ),
+        save=AsyncMock(),
+        dispose=AsyncMock(),
+    )
+    learner = SimpleNamespace(
+        train=AsyncMock(),
+        execute_workers=AsyncMock(),
+        dispose=AsyncMock(),
+        save_model=AsyncMock(),
+        finalize_checkpoint=AsyncMock(),
+        export_hf=AsyncMock(),
+    )
+    inference = SimpleNamespace(prepare_rollout=AsyncMock(), dispose=AsyncMock())
+    _patch_driver_runtime(
+        monkeypatch, inference=inference, manager=manager, learner=learner, eval_dispatcher=eval_dispatcher
+    )
+    monkeypatch.setattr(driver, "should_run_periodic_action", lambda _i, interval, *_: interval is not None)
+
+    result = asyncio.run(driver.train(args))
+    assert result["pools_exhausted"] and result["completed_rollout_ids"] == [0]
+    assert calls == [(0, False), (0, True)]
+    eval_dispatcher.drain.assert_awaited_once()
