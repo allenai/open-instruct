@@ -790,7 +790,10 @@ class RunSpec:
             miles.setdefault("use_kl_loss", True)
         if miles.get("use_kl_loss"):
             miles.setdefault("ref_load", prepared.get("hf_checkpoint", self.conversion["hf_output"]))
-        save_enabled = _boolean(controls.get("save_checkpoints", (True, ""))[0], "training.save_checkpoints")
+        if "save_checkpoints" in controls:
+            value, origin = controls["save_checkpoints"]
+            put("core.save_checkpoints", _boolean(value, origin), origin)
+        save_enabled = core.get("save_checkpoints", True)
         if save_enabled:
             if miles.get("num_rollout") is not None:
                 miles.setdefault("save_interval", miles["num_rollout"])

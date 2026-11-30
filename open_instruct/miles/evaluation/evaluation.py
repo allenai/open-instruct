@@ -351,12 +351,12 @@ def validate_judge_credentials(config):
         )
 
 
-def groups(config, update, total):
-    """Merge coincident initial/periodic/final milestones, grouped by harness settings."""
+def groups(config, update, total, *, force=False):
+    """Merge coincident initial/periodic/final/stage-end milestones, grouped by harness settings."""
     selected = {}
     for task in config["tasks"]:
         due = config["initial"] if update == 0 else task["interval"] > 0 and update % task["interval"] == 0
-        due = due or (update == total and config["final"])
+        due = due or force or (update == total and config["final"])
         if due:
             key = json.dumps(
                 {
@@ -547,16 +547,18 @@ class Coordinator:
         self.training = training
         self._lock = threading.Lock()
         self._worker_running = False
-        self._pending_final = []
+        self._pending_priority = []
         self.worker = None
 
-    def dispatch(self, update, checkpoint, *, final=False):
-        self.dispatch_batch([(update, checkpoint)], final=final)
+    def dispatch(self, update, checkpoint, *, final=False, stage_end=False):
+        self.dispatch_batch(
+            [(update, checkpoint)], final=final, stage_end=stage_end, stage_end_update=update if stage_end else None
+        )
 
-    def dispatch_batch(self, milestones, *, final=False):
-        """Accept one collection together; final includes all tasks at its last update."""
+    def dispatch_batch(self, milestones, *, final=False, stage_end=False, stage_end_update=None):
+        """Accept one collection together; final/stage_end includes all tasks at the milestone update."""
         try:
-            self._dispatch_batch(milestones, final=final)
+            self._dispatch_batch(milestones, final=final, stage_end=stage_end, stage_end_update=stage_end_update)
         except Exception as error:
             # Local receipt/submission preparation is independent of trainer health.
             logger.warning("BACKGROUND EVALUATION GAP: cannot record/submit collection (%s)", type(error).__name__)
@@ -579,22 +581,35 @@ class Coordinator:
             return False
         return True
 
-    def _dispatch_batch(self, milestones, *, final=False):
-        is_final = final or (
-            self.config.get("final", False)
-            and any(update == self.config.get("total_updates") for update, _ in milestones)
+    def _dispatch_batch(self, milestones, *, final=False, stage_end=False, stage_end_update=None):
+        is_priority = (
+            final
+            or stage_end
+            or (
+                self.config.get("final", False)
+                and any(update == self.config.get("total_updates") for update, _ in milestones)
+            )
         )
         with self._lock:
             worker_active = self._worker_running
         # Periodic milestones stay best-effort and drop when the submitter is busy.
-        # Final milestones never drop: they queue behind the active worker so the
+        # Final and stage-end milestones never drop: they queue behind the active worker so the
         # bounded shutdown drain submits them without blocking the training loop.
-        busy = worker_active and not is_final
+        busy = worker_active and not is_priority
         receipts = []
         for index, (update, checkpoint) in enumerate(milestones):
+            is_last = index == len(milestones) - 1
+            force_milestone = stage_end and (is_last if stage_end_update is None else update == stage_end_update)
             try:
                 receipts.extend(
-                    self._receipts(update, checkpoint, busy=busy, final=final and index == len(milestones) - 1)
+                    self._receipts(
+                        update,
+                        checkpoint,
+                        busy=busy,
+                        final=final and is_last,
+                        force=force_milestone,
+                        reclaim_skipped_busy=is_priority,
+                    )
                 )
             except Exception as error:
                 logger.warning(
@@ -604,8 +619,8 @@ class Coordinator:
             return
         with self._lock:
             if self._worker_running:
-                if is_final:
-                    self._pending_final.extend(receipts)
+                if is_priority:
+                    self._pending_priority.extend(receipts)
                     return
                 for receipt, path in receipts:
                     receipt.update(status="skipped_busy", diagnostic="Submission worker busy; milestone dropped")
@@ -623,9 +638,9 @@ class Coordinator:
             while batch:
                 self._submit(batch)
                 with self._lock:
-                    if self._pending_final:
-                        batch = self._pending_final
-                        self._pending_final = []
+                    if self._pending_priority:
+                        batch = self._pending_priority
+                        self._pending_priority = []
                     else:
                         self._worker_running = False
                         return
@@ -634,23 +649,44 @@ class Coordinator:
                 self._worker_running = False
             raise
 
-    def _receipts(self, update, checkpoint, *, busy, final=False):
+    def _receipts(self, update, checkpoint, *, busy, final=False, force=False, reclaim_skipped_busy=False):
         if update == 0:
             state.atomic_json(
                 snapshot(self.config["root"], 0).parent / "reference.json",
                 {"checkpoint": str(checkpoint), "update": 0, "reuse_initial_hf": True},
             )
+        eval_dir = Path(self.config["root"]) / "evaluation"
+        claimed_tasks = set()
+        if eval_dir.is_dir():
+            for existing_path in eval_dir.glob(f"update-{update:08d}-*.json"):
+                try:
+                    existing = json.loads(existing_path.read_text())
+                except (OSError, ValueError):
+                    continue
+                if existing.get("status") != "skipped_busy":
+                    claimed_tasks.update(task["task"] for task in existing.get("tasks", []) if isinstance(task, dict))
         receipts = []
-        for tasks in groups(self.config, update, update if final else self.config["total_updates"]):
+        for tasks in groups(self.config, update, update if final else self.config["total_updates"], force=force):
+            tasks = [task for task in tasks if task["task"] not in claimed_tasks]
+            if not tasks:
+                continue
             key = hashlib.sha256(json.dumps(tasks, sort_keys=True).encode()).hexdigest()[:16]
-            path = Path(self.config["root"]) / "evaluation" / f"update-{update:08d}-{key}.json"
+            path = eval_dir / f"update-{update:08d}-{key}.json"
             path.parent.mkdir(parents=True, exist_ok=True)
             # Exclusive claim also protects against a duplicate coordinator call.
             try:
                 with path.open("x") as stream:
                     json.dump({"status": "claimed", "update": update}, stream)
             except FileExistsError:
-                continue  # Including ambiguous/failed attempts: never retry automatically.
+                if not reclaim_skipped_busy:
+                    continue  # Including ambiguous/failed attempts: never retry automatically.
+                try:
+                    existing = json.loads(path.read_text())
+                except (OSError, ValueError):
+                    continue
+                # Only reclaim skipped_busy receipts, which never invoked Beaker submission.
+                if existing.get("status") != "skipped_busy":
+                    continue
             task_runtime = tasks[0].get("runtime", {})
             effective_config = (
                 self.config
