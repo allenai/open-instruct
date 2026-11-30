@@ -45,9 +45,9 @@ Checkpoints trained with Elastic MoE (EMo) carry non-null `emo_*` fields in
 `prepared/hf/config.json` copy (leaving the source checkpoint untouched) and
 run standard full-expert RL. When any EMo pool field is set, `model.ignore_emo = true`
 fails closed unless `emo_eval_document_expert_pool` is explicitly set and equals
-`n_routed_experts`. Because `model.ignore_emo` is part of the recorded run and
-model identity, resume existing runs with their original run spec rather than
-toggling it in place.
+`n_routed_experts`. On checkpoints without EMo metadata, enabling
+`model.ignore_emo = true` is a no-op and remains compatible with resuming
+existing runs.
 
 ## Save, resume and export
 

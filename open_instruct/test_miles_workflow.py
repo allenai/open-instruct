@@ -177,6 +177,12 @@ def test_ignore_emo_clears_prepared_config_without_mutating_source(spec, caplog)
             "emo_min_document_expert_pool": 2,
             "emo_max_document_expert_pool": 4,
         },
+        {
+            "model_type": "olmo3moe",
+            "emo_min_document_expert_pool": 8,
+            "emo_max_document_expert_pool": 32,
+            "emo_eval_document_expert_pool": 32,
+        },
     ],
 )
 def test_ignore_emo_rejects_reduced_or_omitted_eval_expert_pool(spec, config_data):
@@ -187,12 +193,22 @@ def test_ignore_emo_rejects_reduced_or_omitted_eval_expert_pool(spec, config_dat
         workflow.prepare_model(spec)
 
 
-def test_ignore_emo_on_non_emo_checkpoint_is_noop(spec):
+def test_ignore_emo_on_non_emo_checkpoint_is_noop_and_resume_compatible(spec):
     source = Path(spec.model["source"])
     raw = '{"model_type":"toy"}'
     (source / "config.json").write_text(raw)
+    # Simulate an existing pre-change run created without model.ignore_emo.
+    with pytest.raises(RuntimeError, match="interrupted"), workflow.run_directory(spec):
+        target = Path(workflow.prepare_model(spec))
+        raise RuntimeError("interrupted")
+    assert (target / "config.json").read_text() == raw
+    assert "ignore_emo" not in json.loads((target / "workflow-model.json").read_text())["identity"]
+
+    # Resuming the same non-EMo run with ignore_emo=True succeeds and reuses prepared/hf.
     spec.model["ignore_emo"] = True
-    target = Path(workflow.prepare_model(spec))
+    with workflow.run_directory(spec) as (_, state):
+        assert state["status"] == "preparing"
+        assert workflow.prepare_model(spec) == str(target)
     assert (target / "config.json").read_text() == raw
 
 

@@ -374,6 +374,8 @@ def test_native_source_template_and_final_export_are_explicit(tmp_path):
 def test_model_ignore_emo_is_opt_in_and_omitted_by_default(tmp_path):
     default_run = spec(tmp_path)
     assert "ignore_emo" not in default_run.model
+    explicit_false = spec(tmp_path, model={"source": "model", "ignore_emo": False})
+    assert "ignore_emo" not in explicit_false.model
     opt_in_run = spec(tmp_path, model={"source": "model", "ignore_emo": True})
     assert opt_in_run.model["ignore_emo"] is True
 

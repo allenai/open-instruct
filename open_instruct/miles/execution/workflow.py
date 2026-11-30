@@ -97,6 +97,14 @@ def recovery_configuration_matches(root, previous, document):
         # Serving-failure patience is operational, like heartbeat patience: a run
         # stopped by the isolated group retry limit can resume with a higher one.
         adopt_keys(recorded["core"], document["core"], ("max_group_retries",))
+    # Enabling model.ignore_emo on resume is a no-op for non-EMo checkpoints;
+    # prepare_model still checks EMo identity against the staged checkpoint.
+    if (
+        isinstance(recorded.get("model"), dict)
+        and isinstance(document.get("model"), dict)
+        and document["model"].get("ignore_emo") is True
+    ):
+        recorded["model"]["ignore_emo"] = True
     # Checkpoint/evaluation cadence changes only future artifact production.
     # Keep training horizon, evaluation tasks/scorers, and all recipe fields strict.
     if isinstance(recorded.get("training"), dict) and isinstance(document.get("training"), dict):
@@ -167,6 +175,15 @@ EMO_POOL_FIELDS = ("emo_min_document_expert_pool", "emo_max_document_expert_pool
 EMO_FIELDS = (*EMO_POOL_FIELDS, "emo_eos_token_id")
 
 
+def _has_emo_metadata(checkpoint_dir: Path) -> bool:
+    """Return whether an HF checkpoint directory carries any non-null EMo config fields."""
+    config_path = checkpoint_dir / "config.json"
+    if not config_path.is_file():
+        return False
+    config = json.loads(config_path.read_text())
+    return isinstance(config, dict) and any(config.get(key) is not None for key in EMO_FIELDS)
+
+
 def _apply_emo_policy(staging: Path, *, ignore_emo: bool) -> None:
     """Validate or clear EMo config metadata in the staged HF checkpoint."""
     config_path = staging / "config.json"
@@ -214,7 +231,7 @@ def prepare_model(spec):
     template = spec.model.get("hf_template")
     ignore_emo = bool(spec.model.get("ignore_emo", False))
     identity = dict(source=model_identity(source), format=spec.model["format"], conversion=spec.conversion)
-    if ignore_emo:
+    if ignore_emo and _has_emo_metadata(source):
         identity["ignore_emo"] = True
     if template:
         template_path = Path(template)
