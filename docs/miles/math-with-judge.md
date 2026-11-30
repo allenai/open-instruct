@@ -22,13 +22,15 @@ Reuse the existing `judges.general` `Qwen/Qwen3-32B` service without allocating 
 ```toml
 [rubrics.math_with_judge]
 profile = "nvidia/math-with-judge-v1"
-max_response_tokens = 256
+max_response_tokens = 2048
 temperature = 0.0
 
 [judging.bindings.math_with_judge]
 judge = "general"
 rubric = "math_with_judge"
 ```
+
+Keep `max_response_tokens = 2048` (matching MILES's other general-judge rubrics): `Qwen/Qwen3-32B` explains multi-step algebraic equivalence before emitting `[[A=B]]` / `[[A!=B]]`, and smaller caps such as `256` truncate non-trivial derivations with `finish_reason = "length"`.
 
 Replace `math_with_judge` with the verifier name exported in `verifiers.json` (Workbench namespaces verifier keys by contract hash). The startup probe verifies four controls — asserting score, verdict route, and judge call count (`symbolic match -> 1.0 / 0 calls`, `non-symbolic equivalent -> 1.0 / 2 calls`, `wrong boxed answer -> 0.0 / 1–2 calls`, `unboxed answer -> 0.0 / 0 calls`) — before training starts.
 
