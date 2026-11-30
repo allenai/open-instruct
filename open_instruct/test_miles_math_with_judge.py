@@ -164,6 +164,11 @@ def test_extract_last_boxed_answer_skips_unfinished_trailing_box():
     assert math_with_judge.extract_last_boxed_answer("<think>" * 8000 + r"</think>\boxed{4}") is None
     assert math_with_judge.extract_last_boxed_answer("<think>x</think>" * 4000 + r"\boxed{4}") == "4"
     assert math_with_judge.extract_last_boxed_answer(r"<think>outer <think>inner</think> scratch \boxed{4}") is None
+    assert math_with_judge.extract_last_boxed_answer(r"<think><thinking></think> scratch \boxed{4}") is None
+    assert (
+        math_with_judge.extract_last_boxed_answer(r"<think>outer <thinking>inner</thinking> scratch</think>\boxed{4}")
+        == "4"
+    )
     assert (
         math_with_judge.extract_last_boxed_answer(r"<think>outer <think>inner</think> scratch</think>\boxed{4}") == "4"
     )
@@ -172,6 +177,10 @@ def test_extract_last_boxed_answer_skips_unfinished_trailing_box():
         math_with_judge.extract_last_boxed_answer(
             r"outer <think>inner</think> scratch \boxed{4}", prompt_opens_reasoning=True
         )
+        is None
+    )
+    assert (
+        math_with_judge.extract_last_boxed_answer(r"<thinking></think> scratch \boxed{4}", prompt_opens_reasoning=True)
         is None
     )
     assert (
@@ -194,8 +203,12 @@ def test_prompt_prefilled_think_honored_in_full_response_and_selected_input_mode
     monkeypatch.setattr(math_with_judge, "symbolic_score", symbolic)
     monkeypatch.setattr(general_judge, "_request", request)
 
-    # Full-response mode (extract_answer=True) with prompt-prefilled <think>: unclosed/nested reasoning scores 0.0.
-    for raw_response in (r"I considered \boxed{4}", r"outer <think>inner</think> scratch \boxed{4}"):
+    # Full-response mode (extract_answer=True) with prompt-prefilled <think>: unclosed/nested/mismatched scores 0.0.
+    for raw_response in (
+        r"I considered \boxed{4}",
+        r"outer <think>inner</think> scratch \boxed{4}",
+        r"<thinking></think> scratch \boxed{4}",
+    ):
         unclosed = SimpleNamespace(
             prompt="Solve 2+2.\n<think>", response=raw_response, metadata={"judge_query": "Compute 2+2."}
         )

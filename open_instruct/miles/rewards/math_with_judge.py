@@ -53,44 +53,42 @@ JUDGE_PROMPT_TEMPLATE = (
 )
 
 _VERDICT_RE = re.compile(r"\[\[\s*A\s*(!\s*)?=\s*B\s*\]\]")
+_REASONING_TAG_RE = re.compile(r"</?think(?:ing)?>")
 
 
 def strip_thinking_traces(text: str, *, prompt_opens_reasoning: bool = False) -> str:
-    """Strip <think>/<thinking> blocks in O(n) time and reject unclosed reasoning.
+    """Strip <think>/<thinking> blocks in one O(n) stack pass and reject unclosed or mismatched reasoning.
 
     When ``prompt_opens_reasoning`` is True (the rendered prompt ended with ``<think>``),
-    the response starts at ``<think>`` nesting depth 1 until matching ``</think>`` tags
-    close it. Any unmatched opening tag (including nested blocks) returns empty text so
-    unfinished scratchpad content is never graded as a final answer.
+    the stack starts with ``["think"]``. Unmatched openers and mismatched closers (such as
+    ``<think><thinking></think>``) return empty text so unfinished scratchpad content is
+    never graded as a final answer.
     """
-    for open_tag, close_tag in (("<think>", "</think>"), ("<thinking>", "</thinking>")):
-        out: list[str] = []
-        pos = 0
-        depth = 1 if (open_tag == "<think>" and prompt_opens_reasoning) else 0
-        open_len = len(open_tag)
-        close_len = len(close_tag)
-        while True:
-            next_open = text.find(open_tag, pos)
-            next_close = text.find(close_tag, pos)
-            if next_open == -1 and next_close == -1:
-                if depth > 0:
-                    return ""
-                out.append(text[pos:])
-                break
-            if next_open != -1 and (next_close == -1 or next_open < next_close):
-                if depth == 0:
-                    out.append(text[pos:next_open])
-                depth += 1
-                pos = next_open + open_len
-            else:
-                if depth > 0:
-                    depth -= 1
-                else:
-                    # Unpaired closing tag: discard everything up through the closer.
-                    out.clear()
-                pos = next_close + close_len
-        text = "".join(out)
-    return text.strip()
+    stack: list[str] = ["think"] if prompt_opens_reasoning else []
+    out: list[str] = []
+    pos = 0
+    for match in _REASONING_TAG_RE.finditer(text):
+        token = match.group(0)
+        start, end = match.span()
+        is_close = token.startswith("</")
+        kind = token[2:-1] if is_close else token[1:-1]
+        if not is_close:
+            if not stack:
+                out.append(text[pos:start])
+            stack.append(kind)
+        elif not stack:
+            # Unpaired closing tag at top level: discard everything up through the closer.
+            out.clear()
+        elif stack[-1] == kind:
+            stack.pop()
+        else:
+            # Mismatched closing tag (e.g. <think><thinking></think>) -> malformed/unfinished reasoning.
+            return ""
+        pos = end
+    if stack:
+        return ""
+    out.append(text[pos:])
+    return "".join(out).strip()
 
 
 def extract_last_boxed_answer(response: str, *, prompt_opens_reasoning: bool = False) -> str | None:
