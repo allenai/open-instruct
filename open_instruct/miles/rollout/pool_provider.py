@@ -127,8 +127,15 @@ class PoolPromptProvider:
         if self.catalog is not None:
             self.catalog.close()
 
+    def current_step(self):
+        return max(0, self.committed_update + 1)
+
     def active(self):
-        return [name for name, provider in self.providers.items() if provider.available()]
+        available = [name for name, provider in self.providers.items() if provider.available()]
+        if self.sampling["policy"] == "weighted":
+            weights = pool_sampling.effective_weights(self.sampling, self.current_step())
+            available = [name for name in available if weights[name] > 0]
+        return available
 
     def available(self):
         return bool(self.active())
@@ -145,6 +152,7 @@ class PoolPromptProvider:
             targets=self.targets,
             terminal=self.terminal,
             pending=self.pending,
+            step=self.current_step(),
         )
         return self.rng.choices(active, weights=weights, k=1)[0]
 
@@ -337,6 +345,9 @@ class PoolPromptProvider:
         }
         if self.sampling["policy"] == "exposure":
             result.update({f"rollout/pool/{p}/target": self.targets[p] for p in self.providers})
+        if self.sampling["policy"] == "weighted" and "weight_schedule" in self.sampling:
+            current = pool_sampling.effective_weights(self.sampling, self.current_step())
+            result.update({f"rollout/pool/{p}/scheduled_weight": current[p] for p in self.providers})
         result.update({f"rollout/pool/{k}": v for k, v in self.tokens.items()})
         proposed, trained = sum(self.proposed.values()), sum(self.trained.values())
         attempted = sum(self.observations[f"{p}/attempted"] for p in self.providers)

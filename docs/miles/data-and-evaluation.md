@@ -929,7 +929,7 @@ in pool mode; fixed pool weights belong in `data.sampling.weights`.
 |---|---|
 | `shuffle` (default) | One global permutation of all fresh rows, regardless of pool sizes. Replay inserts retries without changing the relative order of fresh rows. |
 | `uniform` | Choose uniformly among currently available pools, then draw the next row from that pool. |
-| `weighted` | Choose available pools by the configured positive weights, renormalizing as pools empty. |
+| `weighted` | Choose available pools with positive current weight, renormalizing as pools empty. Individual pools may have weight `0` (omitted from sampling) as long as total weight is positive; optional `data.sampling.weight_schedule` linearly interpolates weights by completed optimizer step (`committed_update + 1`). |
 | `exposure` | Adjust proposals toward uniform trained prompt-group exposure, compensating for delivery rate, accumulated deficits and outstanding work. |
 
 All policies consume each fresh row once and allow pools to empty. With replay
@@ -1023,7 +1023,7 @@ unchanged by the sampler; an eight-response recipe remains eight-response.
 | Contract | Behavior |
 |---|---|
 | Membership | A source-level `pool` assigns the whole source; otherwise rows need a configured top-level `pool_id`. Missing/unknown labels, duplicate label definitions and conflicting runtime annotations fail preparation. |
-| Source fractions | Rejected in pool mode, rather than silently ignored. Use `data.sampling.weights` for fixed pool weights; every configured pool requires a finite positive weight. Weights are rejected for other policies. |
+| Source fractions | Rejected in pool mode, rather than silently ignored. Use `data.sampling.weights` (and optional `data.sampling.weight_schedule`) for weighted pool sampling; weights must be finite nonnegative numbers with positive total weight, and zero-weight pools are skipped. Weights and schedules are rejected for other policies. |
 | Finite fresh data | Each row is drawn once; there are no automatic epochs. Empty pools are skipped. |
 | Exposure credit | One group per completed optimizer update that used it. Scored, queued, filtered, or stale groups earn no credit. |
 | Exposure reservations only | Outstanding draws reserve estimated delivery, reducing over-correction during asynchronous generation. |

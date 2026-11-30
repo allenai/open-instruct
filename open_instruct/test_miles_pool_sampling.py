@@ -164,11 +164,128 @@ def test_replay_is_optional_and_preserves_fresh_inventory(policy):
         {"policy": "weighted", "weights": {"other": 1}},
         *[{"policy": "weighted", "weights": {"math": x}} for x in [0, -1, True, float("nan"), float("inf")]],
         {"policy": "shuffle", "typo": 1},
+        {"policy": "uniform", "weight_schedule": [{"step": 0, "weights": {"math": 1}}]},
+        {"policy": "weighted", "weights": {"math": 1}, "weight_schedule": []},
+        {
+            "policy": "weighted",
+            "weights": {"math": 1},
+            "weight_schedule": [{"step": 10, "weights": {"math": 1}}, {"step": 10, "weights": {"math": 1}}],
+        },
+        {"policy": "weighted", "weights": {"math": 1}, "weight_schedule": [{"step": -1, "weights": {"math": 1}}]},
+        {"policy": "weighted", "weights": {"math": 1}, "weight_schedule": [{"step": 0, "weights": {"math": 0}}]},
+        {"policy": "weighted", "weights": {"math": 1}, "weight_schedule": [{"step": 0, "weights": {"other": 1}}]},
+        {"policy": "weighted", "weights": {"math": 1}, "weight_schedule": [{"step": 0, "weights": {"math": 2}}]},
     ],
 )
 def test_invalid_sampling_is_rejected(sampling):
     with pytest.raises(ValueError):
         pool_sampling.validate(sampling, {"math": {"label": "math"}})
+
+
+def test_zero_weight_pool_is_never_sampled_or_leaked():
+    samples = [
+        SimpleNamespace(prompt=f"{name}-{i}", metadata={"sampling_pool": name, "pool_id": name})
+        for name, count in (("math", 12), ("hard_math", 20))
+        for i in range(count)
+    ]
+    provider = pool_provider.PoolPromptProvider(
+        samples,
+        pools={"math": {"label": "math"}, "hard_math": {"label": "hard_math"}},
+        seed=7,
+        shuffle=True,
+        identity="zero-weight",
+        sampling={"policy": "weighted", "weights": {"math": 30.0, "hard_math": 0.0}},
+    )
+    drawn = provider.next_samples(12)
+    assert all(s.metadata["sampling_pool"] == "math" for s in drawn)
+    assert provider.proposed["hard_math"] == 0
+    assert not provider.available()
+    with pytest.raises(StopIteration):
+        provider.next_samples(1)
+
+
+def test_weight_schedule_interpolates_and_restores_deterministically():
+    samples = [
+        SimpleNamespace(prompt=f"{name}-{i}", metadata={"sampling_pool": name, "pool_id": name})
+        for name, count in (("math", 500), ("hard_math", 500))
+        for i in range(count)
+    ]
+    sampling = {
+        "policy": "weighted",
+        "weights": {"math": 30.0, "hard_math": 0.0},
+        "weight_schedule": [
+            {"step": 5, "weights": {"math": 30.0, "hard_math": 0.0}},
+            {"step": 15, "weights": {"math": 0.0, "hard_math": 30.0}},
+        ],
+    }
+
+    def make_scheduled():
+        return pool_provider.PoolPromptProvider(
+            samples,
+            pools={"math": {"label": "math"}, "hard_math": {"label": "hard_math"}},
+            seed=11,
+            shuffle=True,
+            identity="scheduled",
+            sampling=sampling,
+        )
+
+    assert pool_sampling.effective_weights(sampling, 0) == {"math": 30.0, "hard_math": 0.0}
+    assert pool_sampling.effective_weights(sampling, 5) == {"math": 30.0, "hard_math": 0.0}
+    assert pool_sampling.effective_weights(sampling, 10) == {"math": 15.0, "hard_math": 15.0}
+    assert pool_sampling.effective_weights(sampling, 15) == {"math": 0.0, "hard_math": 30.0}
+    assert pool_sampling.effective_weights(sampling, 99) == {"math": 0.0, "hard_math": 30.0}
+
+    provider = make_scheduled()
+    # Steps 0..4 (before knot 5): hard_math has weight 0 -> 0 draws
+    for update in range(5):
+        batch = provider.next_samples(10)
+        assert all(s.metadata["sampling_pool"] == "math" for s in batch)
+        provider.commit(update, [s.metadata["pool_selection_id"] for s in batch])
+    assert provider.metrics()["rollout/pool/hard_math/scheduled_weight"] == 0.0
+
+    # Advance to step 10 (midpoint: 15/15) and verify checkpoint restore matches exactly
+    for update in range(5, 10):
+        batch = provider.next_samples(4)
+        provider.commit(update, [s.metadata["pool_selection_id"] for s in batch])
+    assert provider.metrics()["rollout/pool/hard_math/scheduled_weight"] == 15.0
+    restored = make_scheduled()
+    restored.load_state_dict(provider.state_dict())
+    mid_a = provider.next_samples(40)
+    mid_b = restored.next_samples(40)
+    assert mid_a == mid_b
+    assert any(s.metadata["sampling_pool"] == "hard_math" for s in mid_a)
+    assert any(s.metadata["sampling_pool"] == "math" for s in mid_a)
+
+    # Jump to step 15 (Stage 2: math=0, hard_math=30) -> 100% hard_math
+    provider.commit(14, [s.metadata["pool_selection_id"] for s in mid_a])
+    assert provider.metrics()["rollout/pool/math/scheduled_weight"] == 0.0
+    assert provider.metrics()["rollout/pool/hard_math/scheduled_weight"] == 30.0
+    stage2 = provider.next_samples(25)
+    assert all(s.metadata["sampling_pool"] == "hard_math" for s in stage2)
+
+
+def test_zero_weight_and_schedule_compile_through_run_spec(tmp_path):
+    data = {
+        "sources": [{"name": "one", "prompt_data": "/p.jsonl", "reward_config": "/r.json"}],
+        "pools": {"math": {"label": "math"}, "hard_math": {"label": "hard_math"}},
+        "sampling": {
+            "policy": "weighted",
+            "weights": {"math": 30.0, "hard_math": 0.0},
+            "weight_schedule": [
+                {"step": 350, "weights": {"math": 30.0, "hard_math": 0.0}},
+                {"step": 500, "weights": {"math": 5.0, "hard_math": 25.0}},
+            ],
+        },
+    }
+    spec = test_miles_run_spec.spec(
+        tmp_path,
+        data=data,
+        records={"enabled": True, "root": "/records"},
+        core={"prepared_batch_overlap": False},
+        **{"async": {"fully_async": True}},
+    )
+    assert spec.compile().core.prompt_provider == "pools"
+    assert spec.data["sampling"]["weight_schedule"][1]["weights"]["hard_math"] == 25.0
 
 
 @pytest.mark.parametrize("policy", POLICIES)
