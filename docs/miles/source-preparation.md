@@ -60,6 +60,7 @@ and are recorded as omissions rather than moved across conversation turns.
 | `reasoning_gym_v1` | Saved entries for 104 pinned task families, including state-based graders; no regeneration or difficulty reset |
 | `mcqa_v1` | Displayed options and expected answer, final-choice parser with the row's own answer regex when present; no science-only filtering |
 | `math_v1` | Explicit symbolic-math source contract; proof requests are reported as requiring judged support |
+| `nemo_math_with_judge_v1` | Symbolic-first math with symmetric LLM equivalence judge fallback (`nvidia/math-with-judge-v1`, see [math-with-judge.md](math-with-judge.md)) |
 | `deterministic_v1` | Existing numeric, exact-text/JSON, countdown and knights contracts in `target` |
 | `toolrl_v1` | Canonical ToolRL messages, tools and reference calls; original partial-credit reward (mapped onto 0 to 1 for training) and format-only answer rows |
 | `single_step_tool_v1` | NeMo offline next-action routes with native conversational, function-calling or SWE-pivot comparison rules |

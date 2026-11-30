@@ -23,6 +23,7 @@ from open_instruct.miles.rewards import (
     abstention,
     complete_code,
     litmus,
+    math_with_judge,
     nemo_tool_calls,
     nvidia_constraints,
     reasoning_gym,
@@ -32,6 +33,7 @@ from open_instruct.miles.rewards import deterministic_verifiers as local
 
 FACTORIES = {
     "abstention": "open_instruct.miles.rewards.judge_registry.NamedJudgeVerifier",
+    "math_with_judge": "open_instruct.miles.rewards.judge_registry.NamedJudgeVerifier",
     "long_context": "open_instruct.miles.rewards.long_context.LongContextVerifier",
     "toolrl": "open_instruct.miles.rewards.toolrl.ToolRLVerifier",
     "single_step_tool": "open_instruct.miles.rewards.nemo_tool_calls.SingleStepToolVerifier",
@@ -355,6 +357,17 @@ def adapt(raw, kind, options=None):
             raise ValueError("proof_requires_judged_contract")
         target = str(target).strip()
         name, stratum = "math", kind
+    elif kind == "nemo_math_with_judge_v1":
+        answer = (
+            raw[options["reference_field"]]
+            if "reference_field" in options
+            else raw.get("expected_answer", raw.get("answer"))
+        )
+        if type(answer) not in (str, int, float) or not str(answer).strip():
+            raise ValueError("missing_math_reference")
+        target = {"kind": math_with_judge.KIND, "question": ms[-1]["content"], "answer": str(answer).strip()}
+        math_with_judge.validate_structured_target(target)
+        name, stratum = "math_with_judge", kind
     elif kind == "nemo_abstention_v1":
         target = {"kind": abstention.KIND, "question": raw["question"], "answer": raw["answer"]}
         abstention.validate_target(target)
@@ -464,7 +477,7 @@ def prepare(plan_path, output, tokenizer):
                         except (TypeError, ValueError) as error:
                             raise PlanError(f"Invalid code_service plan configuration: {error}") from error
                         registry[verifier]["config"] = dataclasses.asdict(config)
-                    if verifier in {"reference_judge", "abstention"}:
+                    if verifier in {"reference_judge", "abstention", "math_with_judge"}:
                         registry[verifier]["config"] = {"name": verifier}
                     row = {
                         "input": text,
@@ -510,7 +523,7 @@ def prepare(plan_path, output, tokenizer):
                         counts["transformed_constraints"] += len(changes)
                     if template_options:
                         row["metadata"]["tools"] = template_options["tools"]
-                    if verifier in {"reference_judge", "abstention"}:
+                    if verifier in {"reference_judge", "abstention", "math_with_judge"}:
                         row["metadata"]["judge_query"] = json.dumps(ms, ensure_ascii=False)
                     rows.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
                     counts["prepared_rows"] += 1

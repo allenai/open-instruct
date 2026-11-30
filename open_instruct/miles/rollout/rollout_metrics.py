@@ -16,7 +16,7 @@ from miles.ray.rollout.metrics import compute_rollout_step
 from miles.utils.tracking_utils import tracking
 
 from open_instruct import logger_utils
-from open_instruct.miles.rewards import rewards
+from open_instruct.miles.rewards import math_with_judge, rewards
 
 logger = logger_utils.setup_logger(__name__)
 
@@ -85,6 +85,10 @@ def math_verifier_metrics(samples) -> dict[str, float]:
     }
 
 
+def math_with_judge_metrics(samples) -> dict[str, float]:
+    return math_with_judge.summarize_metrics(samples)
+
+
 def general_judge_metrics(samples) -> dict[str, float]:
     records = [
         record
@@ -131,6 +135,10 @@ def log_rollout_data(rollout_id, args, samples, rollout_extra_metrics, rollout_t
     if judge_metrics:
         logger.info("general_judge %d: %s", rollout_id, judge_metrics)
         metrics.update(judge_metrics)
+    mwj_metrics = math_with_judge_metrics(samples)
+    if mwj_metrics:
+        logger.info("math_with_judge %d: %s", rollout_id, mwj_metrics)
+        metrics.update(mwj_metrics)
     timing_metrics = sibling_timing.consumed_metrics(samples)
     if timing_metrics:
         logger.info("sibling_timing %d: %s", rollout_id, timing_metrics)

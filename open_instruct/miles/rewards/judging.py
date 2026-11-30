@@ -19,6 +19,7 @@ PROFILES = {
     for name in ("general-quality", "general-quality_ref", "general-web_instruct_general_verifier")
 }
 PROFILES["nvidia/qa-abstention-v1"] = "nemo_abstention_v1"
+PROFILES["nvidia/math-with-judge-v1"] = "nemo_math_with_judge_v1"
 
 
 def require_binding(name, bindings, verifier_spec=None):
