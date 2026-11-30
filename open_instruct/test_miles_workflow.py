@@ -109,6 +109,109 @@ def test_incomplete_model_is_not_adopted(spec):
         workflow.prepare_model(spec)
 
 
+def test_emo_checkpoint_requires_explicit_ignore_emo(spec):
+    source = Path(spec.model["source"])
+    (source / "config.json").write_text(
+        json.dumps(
+            {
+                "model_type": "olmo3moe",
+                "n_routed_experts": 256,
+                "emo_min_document_expert_pool": 8,
+                "emo_max_document_expert_pool": 256,
+                "emo_eval_document_expert_pool": 256,
+                "emo_eos_token_id": 100257,
+            }
+        )
+    )
+    with pytest.raises(InputError, match=r"model\.ignore_emo"):
+        workflow.prepare_model(spec)
+
+
+def test_ignore_emo_clears_prepared_config_without_mutating_source(spec, caplog):
+    source = Path(spec.model["source"])
+    original = {
+        "model_type": "olmo3moe",
+        "n_routed_experts": 256,
+        "emo_min_document_expert_pool": 8,
+        "emo_max_document_expert_pool": 256,
+        "emo_eval_document_expert_pool": 256,
+        "emo_eos_token_id": 100257,
+    }
+    (source / "config.json").write_text(json.dumps(original))
+    spec.model["ignore_emo"] = True
+
+    with caplog.at_level("WARNING"):
+        target = Path(workflow.prepare_model(spec))
+
+    assert json.loads((source / "config.json").read_text()) == original
+    prepared = json.loads((target / "config.json").read_text())
+    assert prepared["model_type"] == "olmo3moe"
+    assert prepared["n_routed_experts"] == 256
+    for field in workflow.EMO_FIELDS:
+        assert prepared[field] is None
+    marker = json.loads((target / "workflow-model.json").read_text())
+    assert marker["identity"]["ignore_emo"] is True
+    assert "Cleared EMo metadata" in caplog.text
+    # Repeat preparation reuses the prepared directory cleanly.
+    assert workflow.prepare_model(spec) == str(target)
+    # Toggling ignore_emo on an existing prepared root fails identity validation.
+    spec.model["ignore_emo"] = False
+    with pytest.raises(InputError, match="identity changed"):
+        workflow.prepare_model(spec)
+
+
+@pytest.mark.parametrize(
+    "config_data",
+    [
+        {
+            "model_type": "olmo3moe",
+            "n_routed_experts": 256,
+            "emo_min_document_expert_pool": 8,
+            "emo_max_document_expert_pool": 256,
+            "emo_eval_document_expert_pool": 64,
+            "emo_eos_token_id": 100257,
+        },
+        {
+            "model_type": "olmo3moe",
+            "n_routed_experts": 4,
+            "emo_min_document_expert_pool": 2,
+            "emo_max_document_expert_pool": 4,
+        },
+        {
+            "model_type": "olmo3moe",
+            "emo_min_document_expert_pool": 8,
+            "emo_max_document_expert_pool": 32,
+            "emo_eval_document_expert_pool": 32,
+        },
+    ],
+)
+def test_ignore_emo_rejects_reduced_or_omitted_eval_expert_pool(spec, config_data):
+    source = Path(spec.model["source"])
+    (source / "config.json").write_text(json.dumps(config_data))
+    spec.model["ignore_emo"] = True
+    with pytest.raises(InputError, match="emo_eval_document_expert_pool"):
+        workflow.prepare_model(spec)
+
+
+def test_ignore_emo_on_non_emo_checkpoint_is_noop_and_resume_compatible(spec):
+    source = Path(spec.model["source"])
+    raw = '{"model_type":"toy"}'
+    (source / "config.json").write_text(raw)
+    # Simulate an existing pre-change run created without model.ignore_emo.
+    with pytest.raises(RuntimeError, match="interrupted"), workflow.run_directory(spec):
+        target = Path(workflow.prepare_model(spec))
+        raise RuntimeError("interrupted")
+    assert (target / "config.json").read_text() == raw
+    assert "ignore_emo" not in json.loads((target / "workflow-model.json").read_text())["identity"]
+
+    # Resuming the same non-EMo run with ignore_emo=True succeeds and reuses prepared/hf.
+    spec.model["ignore_emo"] = True
+    with workflow.run_directory(spec) as (_, state):
+        assert state["status"] == "preparing"
+        assert workflow.prepare_model(spec) == str(target)
+    assert (target / "config.json").read_text() == raw
+
+
 def test_run_directory_exclusive_and_failure_recorded(spec):
     with pytest.raises(RuntimeError, match="deliberate"), workflow.run_directory(spec):
         with (
