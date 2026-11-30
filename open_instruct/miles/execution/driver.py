@@ -88,6 +88,8 @@ async def train(args, *, export_hf=None):
     failure = None
     completed = []
     last_saved_rollout = args.start_rollout_id - 1 if getattr(args, "load", None) else None
+    last_eval_rollout = None
+    staged_pools = False
     rolling = None
     coordinator = None
     refresh = args.olmo_core.publication_mode == "refresh"
@@ -269,9 +271,11 @@ async def train(args, *, export_hf=None):
                 logger.info("Named prompt pools exhausted after %s completed collections", len(completed))
                 exhausted = final_stop = True
                 if completed and getattr(args, "save", None) and last_saved_rollout != completed[-1]:
-                    await manager.save(completed[-1])
-                    await learner.save_model(completed[-1], force_sync=True)
-                    await learner.finalize_checkpoint(completed[-1])
+                    with stage(args, "checkpoint", completed[-1]):
+                        await manager.save(completed[-1])
+                        await learner.save_model(completed[-1], force_sync=True)
+                        await learner.finalize_checkpoint(completed[-1])
+                        last_saved_rollout = completed[-1]
                 break
             if args.offload_rollout:
                 await inference.offload()
@@ -291,8 +295,12 @@ async def train(args, *, export_hf=None):
                     prefetched = True
                 with stage(args, "training", rollout_id):
                     await learner.train(rollout_id, batch)
+                stage_ended = False
                 if pooled:
                     exposure = await manager.core_commit_exposure(rollout_id)
+                    if "rollout/pool_stage/index" in exposure:
+                        staged_pools = True
+                        stage_ended = bool(exposure.get("rollout/pool_stage/completed_in_update", 0))
                     log(args, pool_metrics.dashboard(exposure, rollout_id + 1), step_key="pool/update")
                 completed.append(rollout_id)
                 # Persist newly compiled kernels even when model checkpointing is
@@ -313,6 +321,7 @@ async def train(args, *, export_hf=None):
             stopped_for_time = deadline is not None and time.monotonic() >= deadline
             if (
                 (stopped_for_time and getattr(args, "save", None))
+                or (stage_ended and getattr(args, "save", None))
                 or sentinel
                 or (getattr(args.olmo_core, "save_final_checkpoint", False) and rollout_id == args.num_rollout - 1)
                 or should_run_periodic_action(rollout_id, args.save_interval, rollouts_per_epoch, args.num_rollout)
@@ -331,11 +340,20 @@ async def train(args, *, export_hf=None):
             if rolling is None and not refresh and (rollout_id + 1) % args.update_weights_interval == 0:
                 with stage(args, "publication", rollout_id):
                     await publish(rollout_id)
-            if evaluation is not None and should_run_periodic_action(
-                rollout_id, args.eval_interval, rollouts_per_epoch, args.num_rollout
+            if (
+                evaluation is not None
+                and args.eval_interval is not None
+                and (
+                    stage_ended
+                    or should_run_periodic_action(rollout_id, args.eval_interval, rollouts_per_epoch, args.num_rollout)
+                )
             ):
+                if prefetched:
+                    await manager.core_cancel_prepared()
+                    prefetched = False
                 with evaluation_stage(args, rollout_id):
-                    await evaluation.dispatch(rollout_id, force=rollout_id == args.num_rollout - 1)
+                    await evaluation.dispatch(rollout_id, force=stage_ended or rollout_id == args.num_rollout - 1)
+                    last_eval_rollout = rollout_id
             if stopped_for_time:
                 logger.info("Graceful wall-clock stop after completed rollout %s (budget=%ss)", rollout_id, budget)
             final_stop = stopped_for_time and not resumable
@@ -344,7 +362,11 @@ async def train(args, *, export_hf=None):
                 end_update = (rollout_id + 1) * per_rollout
                 # The optimizer hook handles mid-rollout snapshots. At the boundary
                 # the native checkpoint has already committed if a save was due.
-                boundary = background_eval.training_snapshot(args, end_update)
+                boundary = (
+                    str(background_eval.snapshot(background["root"], end_update))
+                    if stage_ended
+                    else background_eval.training_snapshot(args, end_update)
+                )
                 if boundary and not (final_stop and background["final"] and export_hf):
                     target = Path(boundary)
                     if not target.exists():
@@ -364,7 +386,7 @@ async def train(args, *, export_hf=None):
                     if (target / HF_EXPORT_COMPLETE_MARKER).is_file():
                         collection_snapshots.append((update, target))
                 if not (final_stop and background["final"]):
-                    coordinator.dispatch_batch(collection_snapshots)
+                    coordinator.dispatch_batch(collection_snapshots, stage_end=stage_ended)
                     collection_snapshots = []
             if stopped_for_time:
                 break
@@ -377,6 +399,10 @@ async def train(args, *, export_hf=None):
             await manager.core_cancel_prepared()
             prefetched = False
         if evaluation is not None:
+            if exhausted and completed and args.eval_interval is not None and last_eval_rollout != completed[-1]:
+                with evaluation_stage(args, completed[-1]):
+                    await evaluation.dispatch(completed[-1], force=True)
+                    last_eval_rollout = completed[-1]
             await evaluation.drain()
         # A deliberate debug stop leaves a resumable workflow, not a final export.
         # Otherwise the first process creates the final directory and the resumed
@@ -390,7 +416,13 @@ async def train(args, *, export_hf=None):
                 await manager.core_publication_boundary(True)
             with stage(args, "final_hf_export"):
                 await learner.export_hf(completed[-1] if completed else args.start_rollout_id - 1, export_hf)
-        if final_stop and completed and coordinator is not None and background is not None and background["final"]:
+        if (
+            final_stop
+            and completed
+            and coordinator is not None
+            and background is not None
+            and (background["final"] or (exhausted and staged_pools))
+        ):
             last = completed[-1]
             update = (last + 1) * args.rollout_batch_size * args.n_samples_per_prompt // args.global_batch_size
             target = export_hf or str(background_eval.snapshot(background["root"], update))
@@ -403,7 +435,9 @@ async def train(args, *, export_hf=None):
             # Merge the periodic and final task sets at this update before claiming receipts.
             collection_snapshots = [(step, path) for step, path in collection_snapshots if step != update]
             collection_snapshots.append((update, target))
-            coordinator.dispatch_batch(collection_snapshots, final=True)
+            coordinator.dispatch_batch(
+                collection_snapshots, final=background["final"], stage_end=exhausted and staged_pools
+            )
     except BaseException as error:
         failure = error
         raise

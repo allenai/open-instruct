@@ -2,6 +2,7 @@
 
 import asyncio
 from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -107,3 +108,319 @@ def test_exhaustion_preserves_last_complete_checkpoint_without_duplicate_save(
     learner.save_model.assert_awaited_once_with(0, force_sync=True)
     learner.finalize_checkpoint.assert_awaited_once_with(0)
     learner.export_hf.assert_awaited_once_with(0, "final")
+
+
+def _patch_driver_runtime(monkeypatch, *, inference, manager, learner, eval_dispatcher=None):
+    monkeypatch.setattr(driver.prepared_batch, "enabled", lambda _: False)
+    monkeypatch.setattr(driver.ray, "is_initialized", lambda: True)
+    monkeypatch.setattr(driver.throughput, "report", lambda *_: {"warnings": []})
+    monkeypatch.setattr(driver, "stage", lambda *_a, **_k: nullcontext())
+    monkeypatch.setattr(driver, "evaluation_stage", lambda *_a, **_k: nullcontext())
+    for name in (
+        "init_tracking",
+        "finish_tracking",
+        "define_step_key_metric_group",
+        "remove_rollout_data_refs",
+        "log",
+    ):
+        monkeypatch.setattr(driver, name, Mock())
+    monkeypatch.setattr(driver.wandb, "run", None)
+    monkeypatch.setattr(driver.object_store, "init_instance", Mock())
+    monkeypatch.setattr(driver.startup_cache, "prepare", Mock())
+    monkeypatch.setattr(driver.startup_cache, "publish_progress", Mock())
+    monkeypatch.setattr(driver.startup_cache, "finish", AsyncMock())
+    monkeypatch.setattr(driver.wiring, "launch_worker_manager", Mock(return_value=object()))
+    monkeypatch.setattr(driver.wiring, "shutdown_worker_manager", AsyncMock())
+    monkeypatch.setattr(
+        driver.placement_group, "create_rollout_components", AsyncMock(return_value=(inference, manager, 1))
+    )
+    monkeypatch.setattr(driver.placement_group, "create_training_models", AsyncMock(return_value=(learner, None)))
+    monkeypatch.setattr(driver.placement_group, "update_weights", AsyncMock())
+    monkeypatch.setattr(
+        driver,
+        "EvalDispatcher",
+        lambda *_: eval_dispatcher or SimpleNamespace(drain=AsyncMock(), dispatch=AsyncMock()),
+    )
+    monkeypatch.setattr(driver, "should_run_periodic_action", lambda *_: False)
+
+
+def test_named_stage_end_checkpoints_and_dispatches_full_background_eval_mid_run(monkeypatch, tmp_path):
+    """Completing stage1 mid-run checkpoints and dispatches all background eval tasks without stopping stage2."""
+    exported = []
+
+    async def fake_export(rollout_id, target):
+        path = Path(target)
+        path.mkdir(parents=True, exist_ok=True)
+        (path / driver.HF_EXPORT_COMPLETE_MARKER).write_text("ok")
+        exported.append((rollout_id, str(path)))
+
+    dispatched = []
+
+    class FakeCoordinator:
+        def __init__(self, *_a):
+            pass
+
+        def dispatch(self, *_a, **_k):
+            pass
+
+        def dispatch_batch(self, milestones, *, final=False, stage_end=False):
+            if milestones:
+                dispatched.append(([(u, str(p)) for u, p in milestones], final, stage_end))
+
+        def drain(self):
+            return True
+
+    monkeypatch.setattr(driver.background_eval, "Coordinator", FakeCoordinator)
+    bg = {
+        "name": "staged-test",
+        "root": str(tmp_path),
+        "initial": False,
+        "final": False,
+        "total_updates": 10,
+        "tasks": [{"task": "gsm8k", "interval": 0}],
+    }
+    args = SimpleNamespace(
+        olmo_core=SimpleNamespace(
+            prompt_provider="pools",
+            publication_mode="barrier",
+            max_run_seconds=None,
+            diagnostic_interval=0,
+            engine_update_timeout=1,
+            engine_drain_timeout=1,
+        ),
+        background_evaluation=bg,
+        fully_async=True,
+        offload_rollout=False,
+        check_weight_update_equal=False,
+        use_wandb=False,
+        wandb_team="team",
+        wandb_project="proj",
+        wandb_mode="offline",
+        start_rollout_id=0,
+        num_rollout=3,
+        rollout_batch_size=2,
+        n_samples_per_prompt=4,
+        global_batch_size=8,
+        eval_interval=None,
+        save_interval=None,
+        save="checkpoint",
+        save_trigger_sentinel=None,
+        update_weights_interval=1,
+        debug_exit_after_rollout=None,
+    )
+    # Rollout 0: stage1 in progress; Rollout 1: stage1 finishes; Rollout 2: stage2 in progress.
+    exposures = [
+        {
+            "rollout/pool_stage/index": 0,
+            "rollout/pool_stage/completed": 0,
+            "rollout/pool_stage/completed_in_update": 0,
+        },
+        {
+            "rollout/pool_stage/index": 1,
+            "rollout/pool_stage/completed": 1,
+            "rollout/pool_stage/completed_in_update": 1,
+        },
+        {
+            "rollout/pool_stage/index": 1,
+            "rollout/pool_stage/completed": 1,
+            "rollout/pool_stage/completed_in_update": 0,
+        },
+    ]
+    manager = SimpleNamespace(
+        get=AsyncMock(side_effect=[{}, {}, {}]),
+        core_publication_boundary=AsyncMock(),
+        core_commit_exposure=AsyncMock(side_effect=exposures),
+        save=AsyncMock(),
+        dispose=AsyncMock(),
+    )
+    learner = SimpleNamespace(
+        train=AsyncMock(),
+        execute_workers=AsyncMock(),
+        dispose=AsyncMock(),
+        save_model=AsyncMock(),
+        finalize_checkpoint=AsyncMock(),
+        export_hf=AsyncMock(side_effect=fake_export),
+    )
+    inference = SimpleNamespace(prepare_rollout=AsyncMock(), dispose=AsyncMock())
+    _patch_driver_runtime(monkeypatch, inference=inference, manager=manager, learner=learner)
+
+    result = asyncio.run(driver.train(args))
+    assert result["completed_rollout_ids"] == [0, 1, 2]
+    # Checkpoint saved exclusively at rollout 1 (the end of stage1).
+    manager.save.assert_awaited_once_with(1)
+    learner.save_model.assert_awaited_once_with(1, force_sync=True)
+    learner.finalize_checkpoint.assert_awaited_once_with(1)
+    # Permanent HF eval snapshot exported and full stage_end eval dispatched at update 2 (rollout 1).
+    expected_snapshot = str(driver.background_eval.snapshot(tmp_path, 2))
+    assert exported == [(1, expected_snapshot)]
+    assert dispatched == [([(2, expected_snapshot)], False, True)]
+
+
+@pytest.mark.parametrize("exact_boundary", [True, False])
+def test_single_named_stage_exhaustion_checkpoints_and_evals_once(monkeypatch, tmp_path, exact_boundary):
+    """A single named stage checkpoints and runs full evaluation once on exhaustion (exact or remainder)."""
+    exported = []
+
+    async def fake_export(rollout_id, target):
+        path = Path(target)
+        path.mkdir(parents=True, exist_ok=True)
+        (path / driver.HF_EXPORT_COMPLETE_MARKER).write_text("ok")
+        exported.append((rollout_id, str(path)))
+
+    dispatched = []
+
+    class FakeCoordinator:
+        def __init__(self, *_a):
+            pass
+
+        def dispatch(self, *_a, **_k):
+            pass
+
+        def dispatch_batch(self, milestones, *, final=False, stage_end=False):
+            if milestones:
+                dispatched.append(([(u, str(p)) for u, p in milestones], final, stage_end))
+
+        def drain(self):
+            return True
+
+    monkeypatch.setattr(driver.background_eval, "Coordinator", FakeCoordinator)
+    bg = {
+        "name": "single-stage",
+        "root": str(tmp_path),
+        "initial": False,
+        "final": False,
+        "total_updates": 10,
+        "tasks": [{"task": "gsm8k", "interval": 0}],
+    }
+    args = SimpleNamespace(
+        olmo_core=SimpleNamespace(
+            prompt_provider="pools",
+            publication_mode="barrier",
+            max_run_seconds=None,
+            diagnostic_interval=0,
+            engine_update_timeout=1,
+            engine_drain_timeout=1,
+        ),
+        background_evaluation=bg,
+        fully_async=True,
+        offload_rollout=False,
+        check_weight_update_equal=False,
+        use_wandb=False,
+        wandb_team="team",
+        wandb_project="proj",
+        wandb_mode="offline",
+        start_rollout_id=0,
+        num_rollout=10,
+        rollout_batch_size=2,
+        n_samples_per_prompt=4,
+        global_batch_size=8,
+        eval_interval=None,
+        save_interval=None,
+        save="checkpoint",
+        save_trigger_sentinel=None,
+        update_weights_interval=1,
+        debug_exit_after_rollout=None,
+    )
+    exposures = [
+        {
+            "rollout/pool_stage/index": 0,
+            "rollout/pool_stage/completed": int(exact_boundary),
+            "rollout/pool_stage/completed_in_update": int(exact_boundary),
+        }
+    ]
+    manager = SimpleNamespace(
+        get=AsyncMock(side_effect=[{}, PromptPoolExhausted("single stage done")]),
+        core_publication_boundary=AsyncMock(),
+        core_commit_exposure=AsyncMock(side_effect=exposures),
+        save=AsyncMock(),
+        dispose=AsyncMock(),
+    )
+    learner = SimpleNamespace(
+        train=AsyncMock(),
+        execute_workers=AsyncMock(),
+        dispose=AsyncMock(),
+        save_model=AsyncMock(),
+        finalize_checkpoint=AsyncMock(),
+        export_hf=AsyncMock(side_effect=fake_export),
+    )
+    inference = SimpleNamespace(prepare_rollout=AsyncMock(), dispose=AsyncMock())
+    _patch_driver_runtime(monkeypatch, inference=inference, manager=manager, learner=learner)
+
+    result = asyncio.run(driver.train(args))
+    assert result["pools_exhausted"] and result["completed_rollout_ids"] == [0]
+    # Native checkpoint saved exactly once at rollout 0 in both exact and remainder cases.
+    manager.save.assert_awaited_once_with(0)
+    learner.save_model.assert_awaited_once_with(0, force_sync=True)
+    learner.finalize_checkpoint.assert_awaited_once_with(0)
+    # HF eval snapshot exported exactly once at update 1 (rollout 0), and stage_end eval dispatched.
+    expected_snapshot = str(driver.background_eval.snapshot(tmp_path, 1))
+    assert exported == [(0, expected_snapshot)]
+    assert any(call == ([(1, expected_snapshot)], False, True) for call in dispatched)
+
+
+def test_named_stage_end_triggers_inline_eval_and_cancels_prefetch(monkeypatch):
+    eval_dispatcher = SimpleNamespace(dispatch=AsyncMock(), drain=AsyncMock())
+    args = SimpleNamespace(
+        olmo_core=SimpleNamespace(
+            prompt_provider="pools",
+            publication_mode="barrier",
+            max_run_seconds=None,
+            diagnostic_interval=0,
+            engine_update_timeout=1,
+            engine_drain_timeout=1,
+        ),
+        fully_async=True,
+        offload_rollout=False,
+        check_weight_update_equal=False,
+        start_rollout_id=0,
+        num_rollout=2,
+        eval_interval=50,
+        skip_eval_before_train=True,
+        save_interval=None,
+        save=None,
+        save_trigger_sentinel=None,
+        update_weights_interval=1,
+        debug_exit_after_rollout=None,
+    )
+    exposures = [
+        {
+            "rollout/pool_stage/index": 1,
+            "rollout/pool_stage/completed": 1,
+            "rollout/pool_stage/completed_in_update": 1,
+        },
+        {
+            "rollout/pool_stage/index": 1,
+            "rollout/pool_stage/completed": 1,
+            "rollout/pool_stage/completed_in_update": 0,
+        },
+    ]
+    manager = SimpleNamespace(
+        get=AsyncMock(side_effect=[{}, {}]),
+        core_get_prepared=AsyncMock(return_value={}),
+        core_prefetch=AsyncMock(),
+        core_cancel_prepared=AsyncMock(),
+        core_publication_boundary=AsyncMock(),
+        core_commit_exposure=AsyncMock(side_effect=exposures),
+        save=AsyncMock(),
+        dispose=AsyncMock(),
+    )
+    learner = SimpleNamespace(
+        train=AsyncMock(),
+        execute_workers=AsyncMock(),
+        dispose=AsyncMock(),
+        save_model=AsyncMock(),
+        finalize_checkpoint=AsyncMock(),
+        export_hf=AsyncMock(),
+    )
+    inference = SimpleNamespace(prepare_rollout=AsyncMock(), dispose=AsyncMock())
+    _patch_driver_runtime(
+        monkeypatch, inference=inference, manager=manager, learner=learner, eval_dispatcher=eval_dispatcher
+    )
+    monkeypatch.setattr(driver.prepared_batch, "enabled", lambda _: True)
+
+    result = asyncio.run(driver.train(args))
+    assert result["completed_rollout_ids"] == [0, 1]
+    # Prefetch started before train on rollout 0 must be cancelled before inline stage-end eval runs.
+    manager.core_prefetch.assert_awaited_once_with(1)
+    assert manager.core_cancel_prepared.await_count >= 1
+    eval_dispatcher.dispatch.assert_awaited_once_with(0, force=True)

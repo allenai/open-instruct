@@ -410,15 +410,22 @@ def test_staged_pools_transition_on_exhaustion_and_survive_boundary_restart(args
         assert not source.pool_exhausted()
 
         # Train full stage1 batches, leaving the final incomplete remainder pending at the boundary.
+        # Drain each group from the bounded buffer before putting the next batch.
+        async def _put_and_drain(buf, groups):
+            for g in groups:
+                assert await buf.put(test_remind_provider.scored(g, [0, 1])) is True
+                assert await buf.get_ready(current_version=1) is not None
+
         update = 0
         idx = 0
         while idx + 2 <= len(drawn_stage1):
             pair = drawn_stage1[idx : idx + 2]
-            for g in pair:
-                assert asyncio.run(buffer.put(test_remind_provider.scored(g, [0, 1]))) is True
+            asyncio.run(_put_and_drain(buffer, pair))
             source.acknowledge_groups(pair)
             source.stage_training_batch(update, [s for g in pair for s in g])
-            source.commit_training_batch(update)
+            metrics = source.commit_training_batch(update)
+            assert metrics["rollout/pool_stage/completed"] == 0
+            assert metrics["rollout/pool_stage/completed_in_update"] == 0
             update += 1
             idx += 2
 
@@ -443,12 +450,16 @@ def test_staged_pools_transition_on_exhaustion_and_survive_boundary_restart(args
             expected_stages = ["stage1"] * len(remainder) + ["stage2"] * (2 - len(remainder))
             assert [g[0].metadata["sampling_pool"] for g in boundary_groups] == expected_pools
             assert [g[0].metadata["sampling_stage"] for g in boundary_groups] == expected_stages
-            for g in boundary_groups:
-                assert asyncio.run(restored_buffer.put(test_remind_provider.scored(g, [0, 1]))) is True
+            asyncio.run(_put_and_drain(restored_buffer, boundary_groups))
             restored.acknowledge_groups(boundary_groups)
             restored.stage_training_batch(update, [s for g in boundary_groups for s in g])
             metrics = restored.commit_training_batch(update)
             assert metrics["rollout/pool_stage/index"] == 1
+            assert metrics["rollout/pool_stage/completed"] == 1
+            assert metrics["rollout/pool_stage/completed_in_update"] == 1
+            # Idempotent retry of the boundary commit preserves completed_in_update.
+            retry_metrics = restored.commit_training_batch(update)
+            assert retry_metrics["rollout/pool_stage/completed_in_update"] == 1
 
             receipts = [
                 json.loads(line)

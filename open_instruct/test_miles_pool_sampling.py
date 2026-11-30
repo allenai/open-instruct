@@ -357,12 +357,17 @@ def test_stages_selection_rollback_and_corrupt_stage_index():
     assert provider.next_samples(5)[0].metadata["sampling_stage"] == "stage1"
     assert provider.stage_index == 1
 
-    # Corrupt stage_index must fail load_state_dict without mutating provider state.
+    # Corrupt stage_index or completed_stages must fail load_state_dict without mutating provider state.
     good = provider.state_dict()
     for bad_index in (-1, 2, True, "1", None):
         broken = copy.deepcopy(good)
         broken["stage_index"] = bad_index
         with pytest.raises(ValueError, match="stage index"):
+            provider.load_state_dict(broken)
+    for bad_completed in (-1, 3, True, "1", None):
+        broken = copy.deepcopy(good)
+        broken["completed_stages"] = bad_completed
+        with pytest.raises(ValueError, match="completed stages"):
             provider.load_state_dict(broken)
     assert provider.state_dict() == good
 
@@ -375,11 +380,58 @@ def test_stages_do_not_revert_after_late_stage1_feedback():
     assert provider.active_stage() == "stage2"
     # Deliver feedback that would otherwise unlock a replay candidate inside stage1's pool.
     provider.feedback([test_miles_prompt_replay.record(s1_a, rewards=(0, 0), caps=2, tokens=100)])
-    provider.feedback([test_miles_prompt_replay.record(s1_b, rewards=(1, 1), caps=0, tokens=20)])
+    provider.feedback(
+        [test_miles_prompt_replay.record(s1_b, rewards=(0, 1), caps=0, tokens=20, filter_decision="passed")]
+    )
     # Stage progression is monotonic: stage2 continues drawing from hard_math, never reverting to stage1.
     next_batch = provider.next_samples(3)
     assert all(s.metadata["sampling_pool"] == "hard_math" for s in next_batch)
     assert all(s.metadata["sampling_stage"] == "stage2" for s in next_batch)
+    assert provider.completed_stages == 0
+    # Once stage1's pending selections commit, stage1 completes despite the late replay candidate.
+    provider.commit(0, [s1_b.metadata["pool_selection_id"], s2_a.metadata["pool_selection_id"]])
+    assert provider.completed_stages == 1
+    assert provider.last_commit_completed_stages == 1
+
+
+def test_single_named_stage_samples_and_completes_cleanly(tmp_path):
+    stages = [{"name": "stage1", "weights": {"math": 30.0, "hard_math": 0.0}}]
+    provider = _staged_provider(sizes=(4, 6), stages=stages)
+    assert provider.active_stage() == "stage1"
+    assert provider.metrics()["rollout/pool_stage/index"] == 0
+    assert provider.metrics()["rollout/pool_stage/completed"] == 0
+
+    first = provider.next_samples(2)
+    assert all(s.metadata["sampling_pool"] == "math" for s in first)
+    assert all(s.metadata["sampling_stage"] == "stage1" for s in first)
+    provider.commit(0, [s.metadata["pool_selection_id"] for s in first])
+    assert provider.completed_stages == 0
+    assert provider.last_commit_completed_stages == 0
+
+    second = provider.next_samples(2)
+    assert not provider.available()
+    provider.commit(1, [s.metadata["pool_selection_id"] for s in second])
+    assert provider.completed_stages == 1
+    assert provider.last_commit_completed_stages == 1
+    assert provider.proposed["hard_math"] == 0
+    with pytest.raises(StopIteration, match="All named pools exhausted"):
+        provider.next_samples(1)
+
+    # Single named stage also compiles through RunSpec with no transition key.
+    data = {
+        "sources": [{"name": "one", "prompt_data": "/p.jsonl", "reward_config": "/r.json"}],
+        "pools": {"math": {"label": "math"}, "hard_math": {"label": "hard_math"}},
+        "sampling": {"policy": "weighted", "stages": stages},
+    }
+    spec = test_miles_run_spec.spec(
+        tmp_path,
+        data=data,
+        records={"enabled": True, "root": "/records"},
+        core={"prepared_batch_overlap": False},
+        **{"async": {"fully_async": True}},
+    )
+    assert spec.compile().core.prompt_provider == "pools"
+    assert spec.data["sampling"]["stages"] == stages
 
 
 def test_zero_weight_and_stages_compile_through_run_spec(tmp_path):
@@ -390,7 +442,7 @@ def test_zero_weight_and_stages_compile_through_run_spec(tmp_path):
             "policy": "weighted",
             "stages": [
                 {"name": "stage1", "weights": {"math": 30.0, "hard_math": 0.0}, "transition": "on_exhaustion"},
-                {"name": "stage2", "weights": {"math": 5.0, "hard_math": 25.0}},
+                {"name": "stage2", "weights": {"math": 0.0, "hard_math": 30.0}},
             ],
         },
     }
@@ -402,7 +454,7 @@ def test_zero_weight_and_stages_compile_through_run_spec(tmp_path):
         **{"async": {"fully_async": True}},
     )
     assert spec.compile().core.prompt_provider == "pools"
-    assert spec.data["sampling"]["stages"][1]["weights"]["hard_math"] == 25.0
+    assert spec.data["sampling"]["stages"][1]["weights"]["hard_math"] == 30.0
 
 
 @pytest.mark.parametrize("policy", POLICIES)

@@ -351,12 +351,12 @@ def validate_judge_credentials(config):
         )
 
 
-def groups(config, update, total):
-    """Merge coincident initial/periodic/final milestones, grouped by harness settings."""
+def groups(config, update, total, *, force=False):
+    """Merge coincident initial/periodic/final/stage-end milestones, grouped by harness settings."""
     selected = {}
     for task in config["tasks"]:
         due = config["initial"] if update == 0 else task["interval"] > 0 and update % task["interval"] == 0
-        due = due or (update == total and config["final"])
+        due = due or force or (update == total and config["final"])
         if due:
             key = json.dumps(
                 {
@@ -550,13 +550,13 @@ class Coordinator:
         self._pending_final = []
         self.worker = None
 
-    def dispatch(self, update, checkpoint, *, final=False):
-        self.dispatch_batch([(update, checkpoint)], final=final)
+    def dispatch(self, update, checkpoint, *, final=False, stage_end=False):
+        self.dispatch_batch([(update, checkpoint)], final=final, stage_end=stage_end)
 
-    def dispatch_batch(self, milestones, *, final=False):
-        """Accept one collection together; final includes all tasks at its last update."""
+    def dispatch_batch(self, milestones, *, final=False, stage_end=False):
+        """Accept one collection together; final/stage_end includes all tasks at its last update."""
         try:
-            self._dispatch_batch(milestones, final=final)
+            self._dispatch_batch(milestones, final=final, stage_end=stage_end)
         except Exception as error:
             # Local receipt/submission preparation is independent of trainer health.
             logger.warning("BACKGROUND EVALUATION GAP: cannot record/submit collection (%s)", type(error).__name__)
@@ -579,22 +579,27 @@ class Coordinator:
             return False
         return True
 
-    def _dispatch_batch(self, milestones, *, final=False):
-        is_final = final or (
-            self.config.get("final", False)
-            and any(update == self.config.get("total_updates") for update, _ in milestones)
+    def _dispatch_batch(self, milestones, *, final=False, stage_end=False):
+        is_priority = (
+            final
+            or stage_end
+            or (
+                self.config.get("final", False)
+                and any(update == self.config.get("total_updates") for update, _ in milestones)
+            )
         )
         with self._lock:
             worker_active = self._worker_running
         # Periodic milestones stay best-effort and drop when the submitter is busy.
-        # Final milestones never drop: they queue behind the active worker so the
+        # Final and stage-end milestones never drop: they queue behind the active worker so the
         # bounded shutdown drain submits them without blocking the training loop.
-        busy = worker_active and not is_final
+        busy = worker_active and not is_priority
         receipts = []
         for index, (update, checkpoint) in enumerate(milestones):
+            is_last = index == len(milestones) - 1
             try:
                 receipts.extend(
-                    self._receipts(update, checkpoint, busy=busy, final=final and index == len(milestones) - 1)
+                    self._receipts(update, checkpoint, busy=busy, final=final and is_last, force=stage_end and is_last)
                 )
             except Exception as error:
                 logger.warning(
@@ -604,7 +609,7 @@ class Coordinator:
             return
         with self._lock:
             if self._worker_running:
-                if is_final:
+                if is_priority:
                     self._pending_final.extend(receipts)
                     return
                 for receipt, path in receipts:
@@ -634,14 +639,14 @@ class Coordinator:
                 self._worker_running = False
             raise
 
-    def _receipts(self, update, checkpoint, *, busy, final=False):
+    def _receipts(self, update, checkpoint, *, busy, final=False, force=False):
         if update == 0:
             state.atomic_json(
                 snapshot(self.config["root"], 0).parent / "reference.json",
                 {"checkpoint": str(checkpoint), "update": 0, "reuse_initial_hf": True},
             )
         receipts = []
-        for tasks in groups(self.config, update, update if final else self.config["total_updates"]):
+        for tasks in groups(self.config, update, update if final else self.config["total_updates"], force=force):
             key = hashlib.sha256(json.dumps(tasks, sort_keys=True).encode()).hexdigest()[:16]
             path = Path(self.config["root"]) / "evaluation" / f"update-{update:08d}-{key}.json"
             path.parent.mkdir(parents=True, exist_ok=True)

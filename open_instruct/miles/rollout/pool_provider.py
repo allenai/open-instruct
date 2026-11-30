@@ -124,6 +124,13 @@ class PoolPromptProvider:
         self.tokens = Counter()
         self.committed_update = -1
         self.stage_index = 0
+        self.completed_stages = 0
+        self.last_commit_completed_stages = 0
+        if "stages" in self.sampling:
+            while self.completed_stages < len(self.sampling["stages"]) and not self._stage_active(
+                self.completed_stages
+            ):
+                self.completed_stages += 1
 
     def close(self):
         if self.catalog is not None:
@@ -135,6 +142,14 @@ class PoolPromptProvider:
             weights = pool_sampling.stage_weights(self.sampling, stage_index)
             available = [name for name in available if weights[name] > 0]
         return available
+
+    def _stage_drained(self, stage_index):
+        # Once stage_index has monotonically advanced past a stage, late replay feedback
+        # cannot reopen it; only remaining pending selections can keep it incomplete.
+        if stage_index >= self.stage_index and self._stage_active(stage_index):
+            return False
+        name = pool_sampling.stage_name(self.sampling, stage_index)
+        return not any(entry["metadata"].get("sampling_stage") == name for entry in self.pending.values())
 
     def _resolve_stage(self):
         stages = self.sampling.get("stages")
@@ -269,6 +284,14 @@ class PoolPromptProvider:
                     self.targets[active] += 1 / len(entry["active"])
         self.committed_update = update
         self.last_commit = list(selections)
+        if "stages" in self.sampling:
+            previous = self.completed_stages
+            stages = self.sampling["stages"]
+            while self.completed_stages < len(stages) and self._stage_drained(self.completed_stages):
+                self.completed_stages += 1
+            self.last_commit_completed_stages = self.completed_stages - previous
+        else:
+            self.last_commit_completed_stages = 0
 
     def state_dict(self):
         state = {
@@ -290,6 +313,7 @@ class PoolPromptProvider:
         }
         if "stages" in self.sampling:
             state["stage_index"] = self.stage_index
+            state["completed_stages"] = self.completed_stages
         return state
 
     def load_state_dict(self, state):
@@ -298,10 +322,14 @@ class PoolPromptProvider:
         if set(state["providers"]) != set(self.providers):
             raise ValueError("Pool checkpoint membership mismatch")
         stage_index = 0
+        completed_stages = 0
         if "stages" in self.sampling:
             stage_index = state.get("stage_index")
             if type(stage_index) is not int or not 0 <= stage_index < len(self.sampling["stages"]):
                 raise ValueError("Invalid pool checkpoint stage index")
+            completed_stages = state.get("completed_stages")
+            if type(completed_stages) is not int or not 0 <= completed_stages <= len(self.sampling["stages"]):
+                raise ValueError("Invalid pool checkpoint completed stages")
         draws = state["draws"]
         if (
             type(draws) is not int
@@ -343,6 +371,8 @@ class PoolPromptProvider:
             setattr(self, name, Counter(state[name]))
         self.committed_update, self.last_commit = state["committed_update"], state["last_commit"]
         self.stage_index = stage_index
+        self.completed_stages = completed_stages
+        self.last_commit_completed_stages = 0
 
     def selection_state_dict(self):
         # The caller holds the selection/feedback lock through delivery. Selection
@@ -391,6 +421,7 @@ class PoolPromptProvider:
             current = pool_sampling.stage_weights(self.sampling, self.stage_index)
             result.update({f"rollout/pool/{p}/stage_weight": current[p] for p in self.providers})
             result["rollout/pool_stage/index"] = self.stage_index
+            result["rollout/pool_stage/completed"] = self.completed_stages
         result.update({f"rollout/pool/{k}": v for k, v in self.tokens.items()})
         proposed, trained = sum(self.proposed.values()), sum(self.trained.values())
         attempted = sum(self.observations[f"{p}/attempted"] for p in self.providers)

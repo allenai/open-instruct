@@ -978,6 +978,48 @@ def test_final_dispatch_queues_behind_slow_prior_worker_and_drains(run, monkeypa
     assert concurrency["peak"] == 1
 
 
+def test_stage_end_dispatch_runs_all_tasks_even_when_final_false_and_queues_behind_busy(run, monkeypatch):
+    document = run.to_dict()
+    document["evaluation"]["final"] = False
+    document["evaluation"]["tasks"] = [
+        {"task": f"task_{i}", "shard": f"shard_{i}", "interval": 2 if i == 0 else 0} for i in range(4)
+    ]
+    run = RunSpec.from_dict(document)
+
+    prior_started = threading.Event()
+    prior_release = threading.Event()
+
+    def fake_submit(receipt, path):
+        if receipt["update"] == 2:
+            prior_started.set()
+            assert prior_release.wait(5)
+        receipt.update(status="submitted", experiment_id=f"exp-{receipt['update']}-{receipt['group_id']}")
+        evaluation.state.atomic_json(path, receipt)
+
+    monkeypatch.setattr(evaluation, "submit", fake_submit)
+    manager = coordinator(run)
+    try:
+        manager.dispatch(2, "snapshot-2")
+        assert prior_started.wait(1)
+        # Update 3 is off-interval and evaluation.final is False, yet stage_end queues all 4 tasks.
+        manager.dispatch(3, "snapshot-3", stage_end=True)
+        pending_stage = [
+            json.loads(p.read_text())
+            for p in (Path(run.output["root"]) / "evaluation").glob("*.json")
+            if json.loads(p.read_text())["update"] == 3
+        ]
+        assert len(pending_stage) == 4
+        assert all(r["status"] == "pending" for r in pending_stage)
+    finally:
+        prior_release.set()
+
+    assert manager.drain(timeout=5.0) is True
+    receipts = [json.loads(p.read_text()) for p in (Path(run.output["root"]) / "evaluation").glob("*.json")]
+    stage_receipts = [r for r in receipts if r["update"] == 3]
+    assert len(stage_receipts) == 4
+    assert all(r["status"] == "submitted" for r in stage_receipts)
+
+
 def test_evaluation_submit_retries_transient_workspace_409_and_rejects_real_conflict(monkeypatch):
     sleeps = []
     monkeypatch.setattr(evaluation_submit.time, "sleep", sleeps.append)
