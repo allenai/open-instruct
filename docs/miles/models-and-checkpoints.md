@@ -43,8 +43,11 @@ Checkpoints trained with Elastic MoE (EMo) carry non-null `emo_*` fields in
 `config.json`, which the OLMo-core RL builder rejects by default. Set
 `model.ignore_emo = true` to clear those metadata fields in the staged
 `prepared/hf/config.json` copy (leaving the source checkpoint untouched) and
-run standard full-expert RL. `model.ignore_emo = true` fails closed if
-`emo_eval_document_expert_pool` is set and does not equal `n_routed_experts`.
+run standard full-expert RL. When any EMo pool field is set, `model.ignore_emo = true`
+fails closed unless `emo_eval_document_expert_pool` is explicitly set and equals
+`n_routed_experts`. Because `model.ignore_emo` is part of the recorded run and
+model identity, resume existing runs with their original run spec rather than
+toggling it in place.
 
 ## Save, resume and export
 

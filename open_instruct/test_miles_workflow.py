@@ -160,20 +160,28 @@ def test_ignore_emo_clears_prepared_config_without_mutating_source(spec, caplog)
         workflow.prepare_model(spec)
 
 
-def test_ignore_emo_rejects_reduced_eval_expert_pool(spec):
+@pytest.mark.parametrize(
+    "config_data",
+    [
+        {
+            "model_type": "olmo3moe",
+            "n_routed_experts": 256,
+            "emo_min_document_expert_pool": 8,
+            "emo_max_document_expert_pool": 256,
+            "emo_eval_document_expert_pool": 64,
+            "emo_eos_token_id": 100257,
+        },
+        {
+            "model_type": "olmo3moe",
+            "n_routed_experts": 4,
+            "emo_min_document_expert_pool": 2,
+            "emo_max_document_expert_pool": 4,
+        },
+    ],
+)
+def test_ignore_emo_rejects_reduced_or_omitted_eval_expert_pool(spec, config_data):
     source = Path(spec.model["source"])
-    (source / "config.json").write_text(
-        json.dumps(
-            {
-                "model_type": "olmo3moe",
-                "n_routed_experts": 256,
-                "emo_min_document_expert_pool": 8,
-                "emo_max_document_expert_pool": 256,
-                "emo_eval_document_expert_pool": 64,
-                "emo_eos_token_id": 100257,
-            }
-        )
-    )
+    (source / "config.json").write_text(json.dumps(config_data))
     spec.model["ignore_emo"] = True
     with pytest.raises(InputError, match="emo_eval_document_expert_pool"):
         workflow.prepare_model(spec)

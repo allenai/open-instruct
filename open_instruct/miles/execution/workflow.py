@@ -185,13 +185,14 @@ def _apply_emo_policy(staging: Path, *, ignore_emo: bool) -> None:
         )
     if not ignore_emo:
         return
-    eval_pool = config.get("emo_eval_document_expert_pool")
-    num_experts = config.get("n_routed_experts")
-    if eval_pool is not None and num_experts is not None and eval_pool != num_experts:
-        raise InputError(
-            f"model.ignore_emo requires emo_eval_document_expert_pool ({eval_pool}) "
-            f"to equal n_routed_experts ({num_experts})"
-        )
+    if active_pools:
+        eval_pool = config.get("emo_eval_document_expert_pool")
+        num_experts = config.get("n_routed_experts")
+        if eval_pool is None or num_experts is None or eval_pool != num_experts:
+            raise InputError(
+                f"model.ignore_emo requires an explicit emo_eval_document_expert_pool ({eval_pool}) "
+                f"equal to n_routed_experts ({num_experts})"
+            )
     if not active_emo:
         return
     for key in active_emo:
