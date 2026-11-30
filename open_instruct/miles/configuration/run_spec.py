@@ -885,6 +885,10 @@ class RunSpec:
             capacity = miles["async_data_buffer_capacity_factor"]
             if type(capacity) not in (int, float) or not math.isfinite(capacity) or capacity <= 0:
                 raise InputError("async_data_buffer_capacity_factor must be finite and positive")
+        if "async_max_retained_batches" in miles:
+            retained = miles["async_max_retained_batches"]
+            if type(retained) not in (int, float) or not math.isfinite(retained) or retained < 1:
+                raise InputError("async_max_retained_batches must be a finite number >= 1.0")
         profile["values"] = {
             key: {"value": miles[key], "source": origins.get(f"miles.{key}", profile["selected"])}
             for key in inference_profiles.PROFILE_KEYS

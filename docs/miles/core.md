@@ -81,6 +81,15 @@ On a failed refresh run, cleanup cancels outstanding producer work instead of
 draining requests that may be waiting on paused engines. Shared-engine evaluation
 and successful shutdown retain their separate generation-drain boundaries.
 
+Refresh supports TP1 and TP2 resident serving. For TP2, set
+`inference.rollout_tensor_parallel_size = 2`, allocate an even `inference.gpus`,
+and use a compatible Olmo MoE checkpoint. MILES selects Core-compatible rounding
+by default for the supported hybrid configuration. The trainer's expert
+parallelism is independent. The shared transport broadcasts each full HF weight
+bucket to every engine TP rank, and each rank's loader selects its shard. Independent `engine_drain` publication remains
+TP1. A short mechanics recipe is `tests/miles/configs/tp2-refresh.toml`; it uses
+four GPUs to check Tiny publication with full decode graphs and eager prefill.
+
 SGLang starts from HF config/tokenizer/weights. Core imports those weights into
 its native training representation. Updated policies are streamed directly as
 serving tensors; no HF directory or Megatron conversion is written per update.
@@ -414,6 +423,20 @@ Greedy 20-candidate outputs were identical before and after the change. See
 and [Beaker experiment](https://beaker.org/ex/01M84MNGPZ3C8JY2YBVK29P57G).
 These are serving benchmarks; training throughput also depends on weight
 refresh, judging and the trainer.
+
+In training, rollouts pass through sglang-router, which re-serializes native
+`/generate` bodies and drops the per-request flat flags. Training then received
+nested candidates, and decoding millions of Python objects per response in the
+rollout actor starved Ray calls until weight publication stalled. The runtime
+image therefore sets `SGLANG_DEFAULT_FLAT_OUTPUT_TOP_LOGPROBS_B64=1`, so native
+`/generate` returns flat base64 candidates whenever a non-streaming request asks
+for top logprobs; OpenAI-compatible endpoints are unchanged. With this setting, a
+full H252 Dolci score-centering + TIS run
+([Beaker](https://beaker.org/ex/01M8J4E34C4MQN4F5E37WBZT2G),
+[W&B](https://wandb.ai/ai2-llm/open-instruct-miles/runs/2ziacy7w)) completed 232
+updates with no publication stalls at about 7.6 min/update, versus 13.6 min/update
+with nested candidates. It used 233.8 GPU-hours, against 218.0 for the PPO
+control over 230 updates.
 
 The pinned changes mirror upstream fixes: the flat output API is cherry-picked
 from [sgl-project/sglang#42838](https://github.com/sgl-project/sglang/pull/42838).

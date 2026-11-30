@@ -3,7 +3,9 @@
 import copy
 import hashlib
 import json
+import math
 import os
+import re
 import runpy
 import shutil
 import subprocess
@@ -179,6 +181,107 @@ esac
     assert (logs / "bad.log").read_text() == "previous snapshot"
 
 
+SMALL_3K = SCRIPTS / "k8s/olmo35-small-sft-8x8x48"
+
+
+def overlay_generators(overlay):
+    kustomization = yaml.safe_load((overlay / "kustomization.yaml").read_text())
+    return {gen["name"].rsplit("-", 1)[1]: gen for gen in kustomization["configMapGenerator"]}
+
+
+def overlay_env(overlay):
+    return dict(literal.split("=", 1) for literal in overlay_generators(overlay)["env"]["literals"])
+
+
+def test_small_sft_3k_pins_a_fork_commit_and_applies_no_patches():
+    repo, sha = (SMALL_3K / "maxtext_source").read_text().split()
+    assert repo == "https://github.com/abhishekraok/maxtext.git" and re.fullmatch("[0-9a-f]{40}", sha)
+    assert overlay_generators(SMALL_3K)["launcher"]["files"] == [
+        "train_sft_perf.sh",
+        "perf_wrapper.py",
+        "maxtext_source",
+    ]
+    assert not list(SMALL_3K.glob("*.patch"))
+    launcher = (SMALL_3K / "train_sft_perf.sh").read_text()
+    assert ".patch" not in launcher and not re.search(r"\bpatch\s+-", launcher)
+
+
+def test_small_sft_3k_slice_mesh_and_batch_agree():
+    env = overlay_env(SMALL_3K)
+    tokens = env["EXTRA_ARGS"].split()
+    args = dict(token.split("=", 1) for token in tokens)
+    assert len(args) == len(tokens)  # no flag given twice
+    jobset = yaml.safe_load((SMALL_3K / "jobset.yaml").read_text())
+    job = jobset["spec"]["replicatedJobs"][0]["template"]["spec"]
+    pod = job["template"]["spec"]
+    chips = math.prod(int(n) for n in pod["nodeSelector"]["cloud.google.com/gke-tpu-topology"].split("x"))
+    assert chips == int(env["TOTAL_DEVICES"]) == 4 * job["parallelism"] == 4 * job["completions"]
+    assert chips == math.prod(int(args[f"ici_{axis}_parallelism"]) for axis in ("data", "fsdp", "expert"))
+    assert int(env["GLOBAL_BATCH"]) == chips * float(env["PER_DEVICE_BATCH"])  # no gradient accumulation
+    names = {kind: gen["name"] for kind, gen in overlay_generators(SMALL_3K).items()}
+    assert pod["containers"][0]["envFrom"][0]["configMapRef"]["name"] == names["env"]
+    assert pod["volumes"][0]["configMap"]["name"] == names["launcher"]
+
+
+@pytest.mark.parametrize(
+    "case,code,stderr",
+    [
+        ("template", 2, "Set RUN_NAME"),
+        ("pinned", 7, ""),
+        ("bad pin", 2, "maxtext_source must hold"),
+        ("empty base", 1, "LOAD_PARAMETERS_PATH"),
+    ],
+)
+def test_small_sft_3k_launcher_fetches_the_pinned_commit(tmp_path, case, code, stderr):
+    launcher = tmp_path / "launcher"
+    launcher.mkdir()
+    shutil.copy(SMALL_3K / "train_sft_perf.sh", launcher)
+    shutil.copy(SMALL_3K / "maxtext_source", launcher)
+    if case == "bad pin":
+        (launcher / "maxtext_source").write_text("https://github.com/abhishekraok/maxtext.git b4fabf77\n")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    # Stands in for python3: the batch arithmetic runs for real, the download script is captured and fails.
+    executable(
+        bin_dir / "python3",
+        """#!/bin/bash
+if [[ "$1" == - ]]; then cat > "$CAPTURE"; exit 7; fi
+if [[ "$1" == -c && "$2" == *slots* ]]; then exec "$REAL_PYTHON" "$@"; fi
+echo "$TMP_PATH"
+""",
+    )
+    env = overlay_env(SMALL_3K)
+    if case != "template":
+        env.update(
+            RUN_NAME="test-run",
+            LOAD_PARAMETERS_PATH="gs://bucket/0/items",
+            TRAIN_FILES="/data/stream/*.parquet",
+            STEPS="10",
+            LR_SCHEDULE_STEPS="10",
+        )
+    if case == "empty base":
+        env["LOAD_PARAMETERS_PATH"] = ""  # would train from random init
+    capture = tmp_path / "download.py"
+    env = {
+        **os.environ,
+        **env,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "CAPTURE": str(capture),
+        "REAL_PYTHON": sys.executable,
+        "TMP_PATH": str(tmp_path),
+    }
+    result = subprocess.run(
+        ["bash", str(launcher / "train_sft_perf.sh")], env=env, capture_output=True, text=True, timeout=15
+    )
+    assert result.returncode == code, result.stdout + result.stderr
+    assert stderr in result.stderr
+    if case == "pinned":
+        _, sha = (SMALL_3K / "maxtext_source").read_text().split()
+        assert f'"https://codeload.github.com/abhishekraok/maxtext/tar.gz/{sha}"' in capture.read_text()
+    else:
+        assert not capture.exists()
+
+
 @pytest.mark.parametrize("image", ["image", "image-olmo35-rf", "image-olmo35-fs", "image-olmo35-dr"])
 @pytest.mark.parametrize("service_account", ["", "projects/test/serviceAccounts/builder@example.com"])
 def test_image_build_config_is_portable_and_account_is_optional(tmp_path, image, service_account):
@@ -299,13 +402,50 @@ def test_resize_refuses_existing_step(monkeypatch, tmp_path):
         runpy.run_path(str(SCRIPTS / "resize_vocab.py"), run_name="__main__")
 
 
-def test_export_uses_sharded_reference_metadata_without_old_weights(monkeypatch, tmp_path):
+@pytest.mark.parametrize("kda_decay", [None, "decay-fp32", "fp32", "bf16-grid"])
+def test_export_uses_sharded_reference_metadata_without_old_weights(monkeypatch, tmp_path, kda_decay):
+    decay = {
+        "A_log": np.array([1.234567], dtype=np.float32),
+        "dt_bias": np.array([0.1234567, -0.2345678], dtype=np.float32),
+    }
+    convs = {f"{kind}_conv": np.full((2, 4), 1.234567 + i, dtype=np.float32) for i, kind in enumerate("qkv")}
+    off_grid = [*decay.values(), *convs.values()]
+    assert all(not torch.equal(value, value.bfloat16().float()) for value in map(torch.from_numpy, off_grid))
+    scale = {"scale": np.ones(2, dtype=np.float32)}
+    linear = {"kernel": np.ones((2, 2), dtype=np.float32)}
+    projection_names = {
+        "w_q": "q_proj",
+        "w_k": "k_proj",
+        "w_v": "v_proj",
+        "f_proj_1": "f_proj_1",
+        "f_proj_2": "f_proj_2",
+        "w_b": "beta_proj",
+        "g_proj_1": "g_proj_1",
+        "g_proj_2": "g_proj_2",
+        "w_out": "o_proj",
+    }
     params = {
         "token_embedder": {"embedding": np.array([[1, 2]], dtype=np.float32)},
         "decoder": {
             "embedding_norm": {"scale": np.array([3, 4], dtype=np.float32)},
             "decoder_norm": {"scale": np.array([5, 6], dtype=np.float32)},
             "logits_dense": {"kernel": np.array([[7], [8]], dtype=np.float32)},
+            "layers_0": {
+                "layer_0": {
+                    "attn_in_norm": scale,
+                    "attn_out_norm": scale,
+                    "ffn_in_norm": scale,
+                    "ffn_out_norm": scale,
+                    "mixer": {
+                        **decay,
+                        **{name: linear for name in projection_names},
+                        "g_proj_2": {**linear, "bias": np.zeros(2, dtype=np.float32)},
+                        **convs,
+                        "o_norm": scale,
+                    },
+                    "shared_ffn": {"wi_0": linear, "wi_1": linear, "wo": linear},
+                }
+            },
         },
     }
     checkpoint_stubs(monkeypatch, {"params": {"params": params}})
@@ -316,26 +456,60 @@ def test_export_uses_sharded_reference_metadata_without_old_weights(monkeypatch,
         "model.embed_norm.weight": (2,),
         "model.norm.weight": (2,),
         "lm_head.weight": (1, 2),
+        **{
+            f"model.layers.0.{position}_{block}_layernorm.weight": (2,)
+            for position in ("pre", "post")
+            for block in ("attention", "feedforward")
+        },
+        **{f"model.layers.0.self_attn.{name}": value.shape for name, value in decay.items()},
+        **{f"model.layers.0.self_attn.{name}.weight": (2, 2) for name in projection_names.values()},
+        **{f"model.layers.0.self_attn.{kind}_conv1d.weight": (2, 1, 4) for kind in "qkv"},
+        "model.layers.0.self_attn.g_proj_2.bias": (2,),
+        "model.layers.0.self_attn.o_norm.weight": (2,),
+        **{f"model.layers.0.mlp.{name}_proj.weight": (2, 2) for name in ("gate", "up", "down")},
     }
     weight_map = {}
     for i, (key, shape) in enumerate(shapes.items()):
         name = f"model-{i}.safetensors"
-        safetensors_torch.save_file({key: torch.zeros(shape)}, str(ref / name))
+        safetensors_torch.save_file({key: torch.zeros(shape, dtype=torch.bfloat16)}, str(ref / name))
         weight_map[key] = name
     (ref / "model.safetensors.index.json").write_text(json.dumps({"weight_map": weight_map}))
     (ref / "config.json").write_text(
-        json.dumps({"vocab_size": 1, "num_hidden_layers": 0, "num_attention_heads": 1, "head_dim": 2})
+        json.dumps(
+            {
+                "vocab_size": 1,
+                "num_hidden_layers": 1,
+                "num_attention_heads": 1,
+                "head_dim": 2,
+                "layer_types": ["linear_attention"],
+            }
+        )
     )
     (ref / "chat_templates").mkdir()
     (ref / "chat_templates/default.jinja").write_text("template")
     out = tmp_path / "out"
-    monkeypatch.setattr(sys, "argv", ["export", "source", str(ref), str(out)])
+    option = [] if kda_decay is None else ["--kda-decay", kda_decay]
+    monkeypatch.setattr(sys, "argv", ["export", "source", str(ref), str(out), *option])
     runpy.run_path(str(SCRIPTS / "olmo35/export_maxtext_to_hf.py"), run_name="__main__")
     assert sorted(path.name for path in out.glob("*.safetensors")) == ["model.safetensors"]
     assert not (out / "model.safetensors.index.json").exists()
     assert (out / "chat_templates/default.jinja").read_text() == "template"
     actual = safetensors_torch.load_file(str(out / "model.safetensors"))
     torch.testing.assert_close(actual["lm_head.weight"], torch.tensor([[7, 8]], dtype=torch.bfloat16))
+    # No option is decay-fp32: decay masters in float32, convolution weights rounded to bfloat16.
+    mode = kda_decay or "decay-fp32"
+    on_grid = lambda value: torch.from_numpy(value).bfloat16().float()  # noqa: E731
+    for name, value in decay.items():
+        tensor = actual[f"model.layers.0.self_attn.{name}"]
+        assert tensor.dtype == torch.float32
+        assert torch.equal(tensor, on_grid(value) if mode == "bf16-grid" else torch.from_numpy(value))
+    for name, value in convs.items():
+        tensor = actual[f"model.layers.0.self_attn.{name}1d.weight"]
+        assert tensor.dtype == (torch.float32 if mode == "fp32" else torch.bfloat16)
+        want = torch.from_numpy(value) if mode == "fp32" else on_grid(value)
+        assert torch.equal(tensor.float().reshape(value.shape), want)
+    floating = {name for name, tensor in actual.items() if tensor.dtype == torch.float32}
+    assert len(floating) == (5 if mode == "fp32" else 2)
 
 
 def test_export_refuses_existing_output(monkeypatch, tmp_path):
