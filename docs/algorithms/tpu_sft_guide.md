@@ -109,6 +109,11 @@ resume.
   every run, and H078's runs cost 1.8-1.9x the chip-hours of a `4x4x8`. In xprof the stall is one host's input
   pipeline (grain `process_prefetch` waiting 29 s) while every TPU waits for its batch in `jit__device_put_reshard`.
   The HF input pipeline allows at most one grain worker, so more workers are not a fix.
+- **Regular 20-60 s steps on the streaming loader are its read-ahead.** Each data host tokenizes in blocks of 1,000
+  documents on one reader thread, behind a 128-row buffer (`prefetch_buffer_size` in MaxText's
+  `hf_data_processing.py`), so the step waits about once per 1,000 documents per host. Small on the `8x8x8` averaged
+  7.4 s a step against 4.7 s steady; a 2,048-row buffer (`MAXTEXT_HF_PREFETCH_ROWS=2048`, abhishekraok/maxtext
+  from ef157c29) removed the waits without changing a batch (ledger H267, Amendment 5). Prepacked step files avoid them too.
 - **Keep `remat_policy=full`.** Saving dot outputs except the MLP's gained 0.7%, with the same loss.
 - Outside stalls a step is ~4.0 s of device compute and ~0.2-0.5 s idle. FSDP all-gather waits are ~16% of the
   compute, and `num_vocab_tiling=16` costs ~4% (the 205 MB embedding is all-gathered and its gradient all-reduced
@@ -218,6 +223,9 @@ Startup takes ~35 min: the 32 pods start a few minutes after admission, then the
 saves every pod's log when the JobSet ends. Pod logs vanish once the JobSet is deleted
 or restarted, so save them before either.
 
+Give a production JobSet no job deadline, or one at least 1.5x its projected wall time (startup plus steps x mean
+seconds per step). An `activeDeadlineSeconds` kept from a preflight overlay ends the run with `DeadlineExceeded` and no final save.
+
 ## 5. Read the loss
 
 Read the step loss only from the `LOSS-PARTS step=N ce=… moe_lb=… z=… tokens=…` line, which one pod logs. Each pod's
@@ -275,16 +283,28 @@ and CE against the run's current image before migrating those runs.
 
 ```bash
 gcloud storage cp -r gs://ai2-olmo-dev/post-training/runs/<run>/checkpoints/<step>/model_params <local dir>
-python scripts/tpu/maxtext/olmo35/export_maxtext_to_hf.py <local dir>/model_params <reference HF dir> <out>
+python scripts/tpu/maxtext/olmo35/export_maxtext_to_hf.py <local dir>/model_params <reference HF dir> <out> \
+  --kda-decay <bf16-grid|fp32|decay-fp32>
 ```
+
+The export must store the values the training forward used, so choose `--kda-decay` by the run:
+
+- `bf16-grid`: launched with `MAXTEXT_FORWARD_BF16_ALL_PARAMS=1` (its forward saw every weight rounded to bfloat16).
+- `fp32`: a `pre_train.train` run with `kda_conv_in_compute_dtype: false`, whose forward keeps KDA's decay and
+  convolution weights in float32.
+- `decay-fp32` (the default when the flag is omitted): a forward with float32 `A_log` and `dt_bias` and bfloat16
+  convolution weights, i.e. `kda_conv_in_compute_dtype: true` without `MAXTEXT_FORWARD_BF16_ALL_PARAMS`.
+
+A loader that casts the whole model to bfloat16 rounds the float32 tensors again; olmo-sglang's KDA layer keeps all
+five in float32.
 
 The reference directory supplies tensor names, `config.json`, modeling code, tokenizer and chat template. Use an HF
 export of the same model with the matching tokenizer and chat template, and choose `<out>` under your own output
 location. One existing reference export is H045's:
 `/weka/oe-training-default/ai2-llm/checkpoints/abhishekr/hero-sft-4t/runs/h045-anchor-emo-olmo35-s34521/hf_step11768`.
-Its `config.json` is the HF model config, unlike the run directory's OLMo-core training config. The exporter is
-bit-exact on all 23,441 tensors. For Olmo 3, use `export_hf.sh`, which also takes the base model's `config.json`,
-because MaxText's own is wrong.
+Its `config.json` is the HF model config, unlike the run directory's OLMo-core training config. With the default
+`--kda-decay`, the exporter is bit-exact on all 23,441 tensors. For Olmo 3, use `export_hf.sh`, which also takes
+the base model's `config.json`, because MaxText's own is wrong.
 
 Evaluate the HF export with olmo-eval on Beaker GPUs, as for a GPU run (see [the GPU guide](sft_running_guide.md)).
 HF Olmo 3.5 needs `fla`, so every pass runs on GPU. Where exports and checkpoints go, and what to keep, is the ledger's

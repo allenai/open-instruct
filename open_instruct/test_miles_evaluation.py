@@ -626,6 +626,151 @@ def test_final_time_stop_needs_a_wall_clock_budget():
     assert not CoreConfig(max_run_seconds=60).max_run_final
 
 
+@pytest.mark.parametrize("preexisting_snapshot,auto_jit_pacing", [(False, True), (True, True), (False, False)])
+def test_driver_pauses_jit_pacer_on_eval_only_boundary_hf_export(
+    run, monkeypatch, preexisting_snapshot, auto_jit_pacing
+):
+    """Eval-only boundary HF export (1 update/rollout, no native save) signals core_pause_jit_pacer only when exported and pacing is enabled."""
+
+    def module(name, **attrs):
+        value = ModuleType(name)
+        value.__dict__.update(attrs)
+        monkeypatch.setitem(sys.modules, name, value)
+        return value
+
+    events = []
+    manager = SimpleNamespace(
+        get=AsyncMock(return_value={}),
+        dispose=AsyncMock(),
+        save=AsyncMock(),
+        core_publication_boundary=AsyncMock(),
+        core_pause_jit_pacer=AsyncMock(side_effect=lambda **kw: events.append(("pause_pacer", kw))),
+    )
+
+    async def export_snapshot(rollout_id, path):
+        events.append(("export_hf", rollout_id, path))
+        target = Path(path)
+        target.mkdir(parents=True)
+        (target / ".complete").touch()
+
+    learner = SimpleNamespace(
+        update_weights=AsyncMock(),
+        train=AsyncMock(),
+        dispose=AsyncMock(),
+        execute_workers=AsyncMock(),
+        save_model=AsyncMock(),
+        finalize_checkpoint=AsyncMock(),
+        export_hf=AsyncMock(side_effect=export_snapshot),
+    )
+    inference = SimpleNamespace(prepare_rollout=AsyncMock(), dispose=AsyncMock())
+    workers = SimpleNamespace(dispose=SimpleNamespace(remote=AsyncMock()))
+    placement = SimpleNamespace(
+        create_rollout_components=AsyncMock(return_value=(inference, manager, 1)),
+        create_training_models=AsyncMock(return_value=(learner, None)),
+        update_weights=AsyncMock(),
+    )
+    module("ray", is_initialized=lambda: True)
+    module("miles")
+    module(
+        "miles.ray",
+        placement_group=placement,
+        wiring=SimpleNamespace(launch_worker_manager=lambda *a, **kw: workers, shutdown_worker_manager=AsyncMock()),
+    )
+    module("miles.ray.rollout")
+    module("miles.ray.rollout.eval_dispatch", EvalDispatcher=Mock())
+    module("miles.utils", object_store=SimpleNamespace(init_instance=lambda *a, **kw: None))
+    module(
+        "miles.utils.compiler_cache",
+        startup_cache=SimpleNamespace(
+            prepare=Mock(), finish=AsyncMock(), configure_specs=Mock(), publish_progress=Mock()
+        ),
+    )
+    module("miles.utils.data", remove_rollout_data_refs=lambda *a: None)
+    module("miles.utils.hf_utils.config", HF_EXPORT_COMPLETE_MARKER=".complete")
+    module("miles.utils.misc", should_run_periodic_action=lambda *a: False)
+    module("miles.utils.tracking_utils")
+    module(
+        "miles.utils.tracking_utils.tracking",
+        define_step_key_metric_group=lambda *a: None,
+        finish_tracking=lambda: None,
+        init_tracking=lambda args: None,
+        log=lambda *a, **kw: None,
+    )
+    module(
+        "miles.backends.core_utils.rollout",
+        prepared_batch=SimpleNamespace(enabled=lambda args: False, disabled_reason=lambda args: "disabled for test"),
+        errors=SimpleNamespace(),
+    )
+    module("miles.backends.core_utils.publication.rolling_publication", RollingPublication=Mock())
+
+    spec = importlib.util.spec_from_file_location(
+        "test_boundary_export_pacer_driver", Path(evaluation.__file__).parents[1] / "execution/driver.py"
+    )
+    driver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(driver)
+    monkeypatch.setattr(driver, "stage", lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(driver.throughput, "report", lambda *a: {"warnings": []})
+    monkeypatch.setattr(driver.startup_cache, "prepare", lambda *a, **kw: None)
+    monkeypatch.setattr(driver.startup_cache, "finish", AsyncMock())
+    monkeypatch.setattr(evaluation, "submit", lambda *a, **kw: None)
+
+    bg = evaluation.runtime(run, run.compile().miles)
+    bg.update(initial=False, final=False, interval=2, total_updates=3)
+    for task in bg["tasks"]:
+        task["interval"] = 2
+
+    if preexisting_snapshot:
+        existing = evaluation.snapshot(run.output["root"], 2)
+        existing.mkdir(parents=True)
+        (existing / ".complete").touch()
+
+    args = SimpleNamespace(
+        olmo_core=SimpleNamespace(
+            publication_mode="refresh",
+            diagnostic_interval=0,
+            max_run_seconds=None,
+            max_run_final=False,
+            save_final_checkpoint=False,
+            engine_update_timeout=60.0,
+            engine_drain_timeout=60.0,
+        ),
+        background_evaluation=bg,
+        fully_async=True,
+        async_auto_jit_pacing=auto_jit_pacing,
+        offload_rollout=False,
+        check_weight_update_equal=False,
+        use_wandb=False,
+        wandb_team="team",
+        wandb_project="test",
+        wandb_mode="offline",
+        start_rollout_id=0,
+        num_rollout=3,
+        rollout_batch_size=2,
+        n_samples_per_prompt=8,
+        global_batch_size=16,  # 1 optimizer update per rollout
+        hf_checkpoint="initial",
+        save_trigger_sentinel=None,
+        save=None,
+        save_interval=None,
+        update_weights_interval=1,
+        debug_exit_after_rollout=None,
+    )
+
+    result = asyncio.run(driver.train(args))
+    assert result["completed_rollout_ids"] == [0, 1, 2]
+    assert manager.save.await_count == 0
+    if preexisting_snapshot:
+        assert learner.export_hf.await_count == 0
+        assert manager.core_pause_jit_pacer.await_count == 0
+    else:
+        expected_path = str(evaluation.snapshot(run.output["root"], 2))
+        if auto_jit_pacing:
+            assert events == [("export_hf", 1, expected_path), ("pause_pacer", {"skip_next_tighten": True})]
+        else:
+            assert events == [("export_hf", 1, expected_path)]
+            assert manager.core_pause_jit_pacer.await_count == 0
+
+
 def test_incomplete_snapshot_never_submitted(run, monkeypatch):
     network = Mock()
     monkeypatch.setattr(evaluation.subprocess, "run", network)
