@@ -572,7 +572,7 @@ class Coordinator:
         if worker.is_alive():
             logger.warning(
                 "BACKGROUND EVALUATION GAP: submission worker still active after %.1fs drain; "
-                "remaining receipts stay pending on disk (resubmit with "
+                "remaining receipts stay pending on disk (inspect Beaker before manual resubmission with "
                 "`python -m open_instruct.miles.evaluation.evaluation resubmit <receipt>`)",
                 budget,
             )

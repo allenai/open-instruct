@@ -1160,3 +1160,66 @@ def test_driver_drains_final_evaluation_submissions_on_clean_exit(run, monkeypat
     receipts = [json.loads(p.read_text()) for p in (Path(run.output["root"]) / "evaluation").glob("*.json")]
     assert len(receipts) == 6
     assert all(r["update"] == 2 and r["status"] == "submitted" for r in receipts)
+
+
+def test_driver_startup_failure_propagates_without_coordinator_unbound_error(monkeypatch):
+    def module(name, **attrs):
+        value = ModuleType(name)
+        value.__dict__.update(attrs)
+        monkeypatch.setitem(sys.modules, name, value)
+        return value
+
+    module("ray", is_initialized=lambda: True)
+    module("miles")
+    module(
+        "miles.ray",
+        placement_group=SimpleNamespace(),
+        wiring=SimpleNamespace(launch_worker_manager=Mock(), shutdown_worker_manager=AsyncMock()),
+    )
+    module("miles.ray.rollout")
+    module("miles.ray.rollout.eval_dispatch", EvalDispatcher=Mock())
+    module("miles.utils", object_store=SimpleNamespace(init_instance=Mock()))
+    module(
+        "miles.utils.compiler_cache",
+        startup_cache=SimpleNamespace(
+            prepare=Mock(), finish=AsyncMock(), configure_specs=Mock(), publish_progress=Mock()
+        ),
+    )
+    module("miles.utils.data", remove_rollout_data_refs=Mock())
+    module("miles.utils.hf_utils.config", HF_EXPORT_COMPLETE_MARKER=".complete")
+    module("miles.utils.misc", should_run_periodic_action=lambda *a: False)
+    module("miles.utils.tracking_utils")
+    module(
+        "miles.utils.tracking_utils.tracking",
+        define_step_key_metric_group=Mock(),
+        finish_tracking=Mock(),
+        init_tracking=Mock(side_effect=RuntimeError("tracking startup exploded")),
+        log=Mock(),
+    )
+    module(
+        "miles.backends.core_utils.rollout",
+        prepared_batch=SimpleNamespace(enabled=lambda args: False, disabled_reason=lambda args: "disabled for test"),
+        errors=SimpleNamespace(),
+    )
+    module("miles.backends.core_utils.publication.rolling_publication", RollingPublication=Mock())
+
+    spec = importlib.util.spec_from_file_location(
+        "test_startup_failure_driver", Path(evaluation.__file__).parents[1] / "execution/driver.py"
+    )
+    driver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(driver)
+    monkeypatch.setattr(driver, "stage", lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(driver.startup, "wait_ready", AsyncMock())
+    monkeypatch.setattr(driver.startup_cache, "prepare", lambda *a, **kw: None)
+    monkeypatch.setattr(driver.startup_cache, "finish", AsyncMock())
+
+    args = SimpleNamespace(
+        olmo_core=SimpleNamespace(publication_mode="barrier", diagnostic_interval=0, max_run_seconds=None),
+        fully_async=False,
+        offload_rollout=False,
+        start_rollout_id=0,
+        num_rollout=1,
+        use_wandb=False,
+    )
+    with pytest.raises(RuntimeError, match="tracking startup exploded"):
+        asyncio.run(driver.train(args))
