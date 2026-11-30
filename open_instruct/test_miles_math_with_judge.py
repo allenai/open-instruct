@@ -253,6 +253,48 @@ def test_prompt_prefilled_think_honored_in_full_response_and_selected_input_mode
     assert selected.metadata["verifier_diagnostics"]["math_with_judge"]["extracted_answer"] == "4"
 
 
+def test_reward_bridge_final_answer_only_rejects_malformed_nested_reasoning(monkeypatch, binding, tmp_path):
+    config = tmp_path / "verifiers.json"
+    config.write_text(
+        json.dumps(
+            {
+                "math_with_judge": {
+                    "factory": "open_instruct.miles.rewards.judge_registry.NamedJudgeVerifier",
+                    "config": {"name": "math_with_judge"},
+                }
+            }
+        )
+    )
+    symbolic = AsyncMock(side_effect=AssertionError("Malformed reasoning must not reach symbolic verifier"))
+    request = Mock(side_effect=AssertionError("Malformed reasoning must not reach judge"))
+    monkeypatch.setattr(math_with_judge, "symbolic_score", symbolic)
+    monkeypatch.setattr(general_judge, "_request", request)
+
+    for bad_response in (r"<thinking></think> scratch \boxed{4}", r"outer <think>inner</think> scratch \boxed{4}"):
+        sample = SimpleNamespace(
+            response=bad_response,
+            prompt="Compute 2+2.\n<think>",
+            tokens=[1],
+            response_length=1,
+            status="completed",
+            metadata={"judge_query": "Compute 2+2.", "verifiers": [{"name": "math_with_judge", "target": "4"}]},
+        )
+        score = asyncio.run(
+            rewards.rollout_reward(
+                SimpleNamespace(
+                    olmo_core=CoreConfig(
+                        reward_config=str(config), reward_final_answer_only=True, reward_reasoning_mode="required"
+                    )
+                ),
+                sample,
+            )
+        )
+        assert score == 0.0
+        assert sample.metadata["verifier_diagnostics"]["math_with_judge"]["verdict"] == "no_boxed_answer"
+    symbolic.assert_not_called()
+    request.assert_not_called()
+
+
 def test_symmetric_judge_rescues_equivalent_answer_in_both_orders(monkeypatch, binding):
     symbolic = AsyncMock(return_value=(0.0, {"symbolic_timeouts": 0}))
     request = Mock(side_effect=["Both describe the same congruence class. [[A=B]]", "Equivalent. [[ A = B ]]"])

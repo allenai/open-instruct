@@ -535,9 +535,14 @@ async def general_judge_score(
         raise ValueError("OI_MILES_JUDGE_FAILURE_POLICY must be 'zero' or 'raise'")
     if parser == math_with_judge.KIND:
         prompt_text = getattr(sample, "prompt", None)
-        prompt_opens_reasoning = (
-            extract_answer and isinstance(prompt_text, str) and prompt_text.rstrip().endswith("<think>")
-        )
+        raw_prompt_opens = isinstance(prompt_text, str) and prompt_text.rstrip().endswith("<think>")
+        if not extract_answer and not math_with_judge.strip_thinking_traces(
+            str(sample.response), prompt_opens_reasoning=raw_prompt_opens
+        ):
+            # Reject malformed/unclosed reasoning in the raw completion even when the
+            # shared final-answer splitter already sliced after a nested </think>.
+            prediction = ""
+        prompt_opens_reasoning = extract_answer and raw_prompt_opens
         return await _score_math_with_judge(
             config=config,
             metadata=metadata,
