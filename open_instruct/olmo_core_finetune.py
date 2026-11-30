@@ -594,6 +594,9 @@ def main(args: SFTArguments, tc: dataset_transformation.TokenizerConfig) -> None
             f"--mixer_list_splits {' '.join(args.dataset.mixer_list_splits)}",
             f"--seed {args.tracking.seed}",
         ]
+        # Part of the cache hash: without it the command tokenizes the hub head under a different key.
+        if tc.tokenizer_revision is not None:
+            cache_args.append(f"--tokenizer_revision {tc.tokenizer_revision}")
         if tc.chat_template_name is not None:
             cache_args.append(f"--chat_template_name {tc.chat_template_name}")
         if tc.add_bos:

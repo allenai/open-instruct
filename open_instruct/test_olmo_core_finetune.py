@@ -219,6 +219,7 @@ class MissingCacheCommandTest(unittest.TestCase):
             ("defaults", [], True),
             ("eos_scan", ["--no_document_boundaries_from_metadata"], True),
             ("legacy_layout", ["--no_row_aligned_parts", "--no_document_boundaries_from_metadata"], False),
+            ("pinned_revision", ["--tokenizer_revision", "8b9717061fae09d5be814373d189919a62a9a00d"], True),
         ]
     )
     def test_recovery_command_reaches_tokenization(self, _name: str, flags: list[str], row_aligned: bool) -> None:
@@ -257,6 +258,11 @@ class MissingCacheCommandTest(unittest.TestCase):
                 olmo_core_finetune._numpy_cache_dir(cache_dir, "1edd51f3e3", 123, 1024, row_aligned),
             )
             self.assertTrue(tokenize.call_args.args[1].dataset.cache_dataset_only)
+            # The revision is part of the cache hash, so the command must carry it.
+            expected_revision = (
+                flags[flags.index("--tokenizer_revision") + 1] if "--tokenizer_revision" in flags else None
+            )
+            self.assertEqual(tokenize.call_args.args[2].tokenizer_revision, expected_revision)
 
 
 _EXTRA_EOS = 2
