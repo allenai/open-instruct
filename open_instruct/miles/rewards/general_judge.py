@@ -310,10 +310,13 @@ async def _score_math_with_judge(
     binding: Any,
     rubric_sha256: str | None,
     policy: str,
+    prompt_opens_reasoning: bool = False,
 ) -> float:
     """Symbolic Math-Verify first; symmetric (expected, pred) and (pred, expected) judge fallback."""
     question, expected_answer = math_with_judge.resolve_target(target, query)
-    answer_candidate = math_with_judge.extract_last_boxed_answer(prediction)
+    answer_candidate = math_with_judge.extract_last_boxed_answer(
+        prediction, prompt_opens_reasoning=prompt_opens_reasoning
+    )
     if answer_candidate is None or not answer_candidate.strip():
         metadata.setdefault("verifier_diagnostics", {})[name] = {
             "kind": math_with_judge.KIND,
@@ -531,6 +534,10 @@ async def general_judge_score(
     if policy not in {"zero", "raise"}:
         raise ValueError("OI_MILES_JUDGE_FAILURE_POLICY must be 'zero' or 'raise'")
     if parser == math_with_judge.KIND:
+        prompt_text = getattr(sample, "prompt", None)
+        prompt_opens_reasoning = (
+            extract_answer and isinstance(prompt_text, str) and prompt_text.rstrip().endswith("<think>")
+        )
         return await _score_math_with_judge(
             config=config,
             metadata=metadata,
@@ -541,6 +548,7 @@ async def general_judge_score(
             binding=binding,
             rubric_sha256=rubric_sha256,
             policy=policy,
+            prompt_opens_reasoning=prompt_opens_reasoning,
         )
     # Explicit abstention makes no judge request, so it is deliberately excluded
     # from general_judge request/error metrics. rubric_profile links both paths.

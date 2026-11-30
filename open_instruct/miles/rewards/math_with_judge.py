@@ -52,23 +52,49 @@ JUDGE_PROMPT_TEMPLATE = (
     "<|Start of Assistant B's Answer|>\n{second_answer}\n<|End of Assistant B's Answer|>"
 )
 
-_THINK_TAG_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
-_THINKING_TAG_RE = re.compile(r"<thinking>.*?</thinking>", re.DOTALL)
 _VERDICT_RE = re.compile(r"\[\[\s*A\s*(!\s*)?=\s*B\s*\]\]")
 
 
-def strip_thinking_traces(text: str) -> str:
-    """Remove <think>...</think> and <thinking>...</thinking> blocks, including unpaired closing tags."""
-    text = _THINK_TAG_RE.sub("", text)
-    text = _THINKING_TAG_RE.sub("", text)
-    text = re.sub(r"^.*?</think>", "", text, flags=re.DOTALL)
-    text = re.sub(r"^.*?</thinking>", "", text, flags=re.DOTALL)
+def strip_thinking_traces(text: str, *, prompt_opens_reasoning: bool = False) -> str:
+    """Strip <think>/<thinking> blocks in O(n) time and reject unclosed reasoning.
+
+    When ``prompt_opens_reasoning`` is True (the rendered prompt ended with ``<think>``),
+    the response starts inside a reasoning block until a closing ``</think>`` tag.
+    Unclosed reasoning openers return empty text so unfinished scratchpad content is
+    never graded as a final answer.
+    """
+    if prompt_opens_reasoning:
+        close_idx = text.find("</think>")
+        if close_idx == -1:
+            return ""
+        text = text[close_idx + len("</think>") :]
+    for open_tag, close_tag in (("<think>", "</think>"), ("<thinking>", "</thinking>")):
+        out: list[str] = []
+        pos = 0
+        close_len = len(close_tag)
+        while True:
+            next_open = text.find(open_tag, pos)
+            next_close = text.find(close_tag, pos)
+            if next_open == -1 and next_close == -1:
+                out.append(text[pos:])
+                break
+            if next_close != -1 and (next_open == -1 or next_close < next_open):
+                # Unpaired closing tag: discard everything up through the closer.
+                out.clear()
+                pos = next_close + close_len
+                continue
+            if next_close == -1:
+                # Unclosed reasoning opener -> unfinished reasoning, no final answer.
+                return ""
+            out.append(text[pos:next_open])
+            pos = next_close + close_len
+        text = "".join(out)
     return text.strip()
 
 
-def extract_last_boxed_answer(response: str) -> str | None:
+def extract_last_boxed_answer(response: str, *, prompt_opens_reasoning: bool = False) -> str | None:
     """Extract the exact contents of the last complete ``\\boxed{...}`` in a single O(n) pass."""
-    visible = strip_thinking_traces(response)
+    visible = strip_thinking_traces(response, prompt_opens_reasoning=prompt_opens_reasoning)
     marker = "\\boxed{"
     marker_len = len(marker)
     open_boxes: list[tuple[int, int, int]] = []

@@ -54,6 +54,9 @@ def _score(response, *, target=EXPECTED, query=QUESTION, failure_policy=None):
     [
         "The answer is 42 without a box.",
         r"<think>\boxed{42}</think>The final answer is 42.",
+        r"<think>I considered \boxed{42}",
+        r"<thinking>I considered \boxed{42}",
+        r"<think>done</think>\boxed{42}<think>reopened without closing",
         r"\boxed{   }",
         r"\boxed{unclosed",
     ],
@@ -156,6 +159,67 @@ def test_extract_last_boxed_answer_skips_unfinished_trailing_box():
     )
     assert math_with_judge.extract_last_boxed_answer(r"\\\boxed{4}") == "4"
     assert math_with_judge.extract_last_boxed_answer(r"\\boxed{4}") is None
+    # Linear thinking-tag scan rejects unclosed reasoning and avoids regex backtracking.
+    assert math_with_judge.extract_last_boxed_answer("<think>" * 8000 + r"\boxed{4}") is None
+    assert math_with_judge.extract_last_boxed_answer("<think>" * 8000 + r"</think>\boxed{4}") == "4"
+    assert math_with_judge.extract_last_boxed_answer(r"scratchpad \boxed{4}", prompt_opens_reasoning=True) is None
+    assert (
+        math_with_judge.extract_last_boxed_answer(
+            r"scratchpad \boxed{3}</think>\boxed{4}", prompt_opens_reasoning=True
+        )
+        == "4"
+    )
+
+
+def test_prompt_prefilled_think_honored_in_full_response_and_selected_input_modes(monkeypatch, binding):
+    symbolic = AsyncMock(return_value=(1.0, {"symbolic_timeouts": 0}))
+    request = Mock(side_effect=AssertionError("Judge should not be called"))
+    monkeypatch.setattr(math_with_judge, "symbolic_score", symbolic)
+    monkeypatch.setattr(general_judge, "_request", request)
+
+    # Full-response mode (extract_answer=True) with prompt-prefilled <think>: unclosed reasoning scores 0.0.
+    unclosed = SimpleNamespace(
+        prompt="Solve 2+2.\n<think>", response=r"I considered \boxed{4}", metadata={"judge_query": "Compute 2+2."}
+    )
+    reward = asyncio.run(
+        general_judge.general_judge_score(
+            SimpleNamespace(llm_judge_failure_policy=None), unclosed, name="math_with_judge", target="4"
+        )
+    )
+    assert reward == 0.0
+    assert unclosed.metadata["verifier_diagnostics"]["math_with_judge"]["verdict"] == "no_boxed_answer"
+    symbolic.assert_not_called()
+
+    # Full-response mode with closed </think> grades the post-thinking answer.
+    closed = SimpleNamespace(
+        prompt="Solve 2+2.\n<think>",
+        response=r"draft \boxed{3}</think>Final: \boxed{4}",
+        metadata={"judge_query": "Compute 2+2."},
+    )
+    reward2 = asyncio.run(
+        general_judge.general_judge_score(
+            SimpleNamespace(llm_judge_failure_policy=None), closed, name="math_with_judge", target="4"
+        )
+    )
+    assert reward2 == 1.0
+    assert closed.metadata["verifier_diagnostics"]["math_with_judge"]["extracted_answer"] == "4"
+
+    # Selected-input mode (extract_answer=False, i.e. reward_final_answer_only=True) does not double-strip </think>.
+    selected = SimpleNamespace(
+        prompt="Solve 2+2.\n<think>", response=r"draft</think>\boxed{4}", metadata={"judge_query": "Compute 2+2."}
+    )
+    reward3 = asyncio.run(
+        general_judge.general_judge_score(
+            SimpleNamespace(llm_judge_failure_policy=None),
+            selected,
+            name="math_with_judge",
+            target="4",
+            prediction=r"\boxed{4}",
+            extract_answer=False,
+        )
+    )
+    assert reward3 == 1.0
+    assert selected.metadata["verifier_diagnostics"]["math_with_judge"]["extracted_answer"] == "4"
 
 
 def test_symmetric_judge_rescues_equivalent_answer_in_both_orders(monkeypatch, binding):
@@ -212,7 +276,9 @@ def test_reverse_disagreement_rejects_asymmetric_match(monkeypatch, binding):
     assert diag["forward_verdict"] == "[[A=B]]" and diag["reverse_verdict"] == "[[A!=B]]"
 
 
-@pytest.mark.parametrize("bad_reply", ["", "<think>hmm</think>", "They might be equivalent."])
+@pytest.mark.parametrize(
+    "bad_reply", ["", "<think>hmm</think>", "<think>I considered [[A=B]]", "They might be equivalent."]
+)
 def test_unparseable_or_empty_judge_reply_surfaces_as_judge_error(monkeypatch, binding, bad_reply):
     symbolic = AsyncMock(return_value=(0.0, {"symbolic_timeouts": 0}))
     monkeypatch.setattr(math_with_judge, "symbolic_score", symbolic)
