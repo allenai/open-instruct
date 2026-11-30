@@ -89,6 +89,7 @@ async def train(args, *, export_hf=None):
     completed = []
     last_saved_rollout = args.start_rollout_id - 1 if getattr(args, "load", None) else None
     rolling = None
+    coordinator = None
     refresh = args.olmo_core.publication_mode == "refresh"
     overlap = prepared_batch.enabled(args)
     prefetched = False
@@ -460,6 +461,11 @@ async def train(args, *, export_hf=None):
             "tracking close",
             timeout=shutdown.TRACKING_CLOSE_TIMEOUT,
         )
+        if coordinator is not None and failure is None:
+            try:
+                coordinator.drain()
+            except Exception:
+                logger.exception("Final background evaluation drain failed")
         if failure is None and cleanup_error is not None:
             raise cleanup_error
     return {

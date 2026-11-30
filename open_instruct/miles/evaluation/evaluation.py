@@ -30,6 +30,18 @@ logger = logger_utils.setup_logger(__name__)
 GATED_JUDGE_MODELS = {"allenai/wildguard", "google/gemma-2b"}
 # olmo-eval task families whose datasets are gated, keyed by the task name before "_" or ":".
 GATED_TASK_DATASETS = {"gpqa": "Idavidrein/gpqa"}
+# olmo-eval task families that require an OpenAI judge secret in evaluation.secrets.
+OPENAI_JUDGED_TASK_FAMILIES = {"multichallenge"}
+
+
+def _merge_provider_kwargs(base_kwargs, task_kwargs):
+    """Merge task provider_kwargs, replacing base options when switching serving profiles."""
+    if not task_kwargs:
+        return dict(base_kwargs)
+    if "profile" in task_kwargs and task_kwargs["profile"] != base_kwargs.get("profile"):
+        return dict(task_kwargs)
+    return base_kwargs | task_kwargs
+
 
 SCICODE_REFERENCE_SECRET = "SCICODE_H5PY_HOST_PATH"
 SCICODE_REFERENCE_HELP = (
@@ -108,7 +120,9 @@ def parse(value, launch):
         key: secret for key, secret in launch["secrets"].items() if key in {"WANDB_API_KEY", "HF_TOKEN"}
     } | secrets
     kwargs = value["provider_kwargs"]
-    if not isinstance(kwargs, dict) or any(not re.fullmatch(r"[a-z][a-z0-9_]*", key) for key in kwargs):
+    if not isinstance(kwargs, dict) or any(
+        not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", key) for key in kwargs
+    ):
         raise InputError("evaluation.provider_kwargs must be a table of SGLang Python options")
     reserved = {
         "model",
@@ -167,9 +181,11 @@ def parse(value, launch):
             "kind",
             "arguments",
             "auxiliary_gpus",
+            "shard",
+            "runtime",
         }:
             raise InputError(
-                "evaluation.tasks accept task, interval, generation, scoring, harness, harness_preset, kind, arguments and auxiliary_gpus"
+                "evaluation.tasks accept task, interval, generation, scoring, harness, harness_preset, kind, arguments, auxiliary_gpus, shard and runtime"
             )
         name = task.get("task")
         if not isinstance(name, str) or not name or name in names:
@@ -178,18 +194,49 @@ def parse(value, launch):
         auxiliary_gpus = task.get("auxiliary_gpus", 0)
         if type(auxiliary_gpus) is not int or auxiliary_gpus < 0:
             raise InputError("evaluation task auxiliary_gpus must be a nonnegative integer")
+        if "shard" in task and (not isinstance(task["shard"], str) or not task["shard"].strip()):
+            raise InputError("evaluation task shard must be a nonempty string")
+        task_runtime = task.get("runtime", {})
+        if not isinstance(task_runtime, dict) or set(task_runtime) - {
+            "image",
+            "revision",
+            "provider_kwargs",
+            "allow_extended_context",
+            "save_requests",
+        }:
+            raise InputError(
+                "evaluation task runtime accepts image, revision, provider_kwargs, allow_extended_context and save_requests"
+            )
+        if {"image", "revision"}.intersection(task_runtime) and not (
+            re.fullmatch(r"[0-9A-HJKMNP-TV-Z]{26}", str(task_runtime.get("image", "")))
+            and re.fullmatch(r"[0-9a-f]{40}", str(task_runtime.get("revision", "")))
+        ):
+            raise InputError("evaluation task runtime image and revision must be pinned together")
+        task_kwargs = task_runtime.get("provider_kwargs", {})
+        if not isinstance(task_kwargs, dict) or any(
+            not isinstance(key, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", key) or key in reserved
+            for key in task_kwargs
+        ):
+            raise InputError(
+                "evaluation task runtime provider_kwargs cannot override the frozen checkpoint or GPU allocation"
+            )
+        if type(task_runtime.get("allow_extended_context", False)) is not bool:
+            raise InputError("evaluation task allow_extended_context must be boolean")
+        if type(task_runtime.get("save_requests", True)) is not bool:
+            raise InputError("evaluation task save_requests must be boolean")
+        effective_kwargs = _merge_provider_kwargs(kwargs, task_kwargs)
         kind = task.get("kind", "task")
         if kind not in ("task", "external"):
             raise InputError("evaluation task kind must be task or external")
         if kind == "external":
-            if server_args and kwargs["profile"] != "generic":
+            if server_args and effective_kwargs["profile"] != "generic":
                 raise InputError(
                     "Profiled SciCode evaluation uses evaluation.provider_kwargs for serving settings. "
                     "Remove external_server_args, or select profile=generic for a manually configured server."
                 )
             if not server_args:
                 try:
-                    evaluation_runner.scicode_server_options(kwargs)
+                    evaluation_runner.scicode_server_options(effective_kwargs)
                 except ValueError as error:
                     raise InputError(str(error)) from error
             if name != "scicode":
@@ -261,35 +308,46 @@ def validate_scicode_reference_path(config):
 
 
 def validate_judge_credentials(config):
-    """Reject known gated managed-judge and dataset downloads without an evaluator secret."""
-    if config["secrets"].get("HF_TOKEN", "").strip():
-        return
-    affected = []
+    """Reject known gated managed-judge, OpenAI-judge, and dataset downloads without evaluator secrets."""
+    has_hf = bool(config["secrets"].get("HF_TOKEN", "").strip())
+    has_openai = bool(config["secrets"].get("OPENAI_API_KEY", "").strip())
+    affected_hf = []
+    affected_openai = []
     for task in config["tasks"]:
         if task.get("kind", "task") != "task" or not (config["initial"] or config["final"] or task["interval"] > 0):
             continue
-        dataset = GATED_TASK_DATASETS.get(re.split(r"[_:]", task["task"], maxsplit=1)[0])
-        if dataset:
-            affected.append(f"{task['task']} (dataset={dataset})")
-        harness = task.get("harness", {})
-        for key, model in harness.items():
-            if not re.fullmatch(r"auxiliary_providers\.[^.]+\.(model|tokenizer)", key):
-                continue
-            provider = key.rsplit(".", 1)[0]
-            if (
-                isinstance(model, str)
-                and model in GATED_JUDGE_MODELS
-                and harness.get(f"{provider}.kind") == "vllm_server"
-                and not harness.get(f"{provider}.base_url")
-            ):
-                affected.append(f"{task['task']} ({key}={model})")
-    if affected:
+        family = re.split(r"[_:]", task["task"], maxsplit=1)[0]
+        if not has_hf:
+            dataset = GATED_TASK_DATASETS.get(family)
+            if dataset:
+                affected_hf.append(f"{task['task']} (dataset={dataset})")
+            harness = task.get("harness", {})
+            for key, model in harness.items():
+                if not re.fullmatch(r"auxiliary_providers\.[^.]+\.(model|tokenizer)", key):
+                    continue
+                provider = key.rsplit(".", 1)[0]
+                if (
+                    isinstance(model, str)
+                    and model in GATED_JUDGE_MODELS
+                    and harness.get(f"{provider}.kind") == "vllm_server"
+                    and not harness.get(f"{provider}.base_url")
+                ):
+                    affected_hf.append(f"{task['task']} ({key}={model})")
+        if not has_openai and family in OPENAI_JUDGED_TASK_FAMILIES:
+            affected_openai.append(task["task"])
+    if affected_hf:
         raise InputError(
             "Background evaluation requires an HF_TOKEN Beaker secret reference for gated judges or datasets: "
-            + "; ".join(affected)
+            + "; ".join(affected_hf)
             + '. Set evaluation.secrets.HF_TOKEN = "your-beaker-secret-name" or launch.secrets.HF_TOKEN '
             "(inherited by evaluation). The token's HF account must have accepted each model's or dataset's access terms. "
             "A token in the local environment is not forwarded to evaluator jobs."
+        )
+    if affected_openai:
+        raise InputError(
+            "Background evaluation requires an OPENAI_API_KEY Beaker secret reference for OpenAI-judged tasks: "
+            + "; ".join(affected_openai)
+            + '. Set evaluation.secrets.OPENAI_API_KEY = "your-beaker-secret-name".'
         )
 
 
@@ -307,6 +365,8 @@ def groups(config, update, total):
                     "harness_preset": task.get("harness_preset", "default"),
                     "harness": task.get("harness", {}),
                     "auxiliary_gpus": task.get("auxiliary_gpus", 0),
+                    "shard": task.get("shard"),
+                    "runtime": task.get("runtime", {}),
                 },
                 sort_keys=True,
             )
@@ -384,6 +444,11 @@ def specification(receipt):
         if sandbox
         else []
     )
+    context_env = (
+        [{"name": "SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN", "value": "1"}]
+        if config.get("allow_extended_context", False)
+        else []
+    )
     return {
         "version": "v2",
         "budget": config["budget"],
@@ -406,6 +471,7 @@ def specification(receipt):
                 "context": {"priority": "high", "autoResume": True},
                 "timeout": config["timeout"],
                 "envVars": sandbox_env
+                + context_env
                 + [{"name": name, "secret": secret} for name, secret in config["secrets"].items()],
             }
         ],
@@ -469,12 +535,19 @@ def submit(receipt, path):
     state.atomic_json(path, receipt)
 
 
+# Bounded wait so final-checkpoint submissions finish reliably on clean exit without hanging training.
+FINAL_DRAIN_TIMEOUT = 300.0
+
+
 class Coordinator:
-    """Driver-only submitter, with one daemon worker and no pending queue or join."""
+    """Driver-only submitter with one daemon worker and bounded drain at clean exit."""
 
     def __init__(self, config, training):
         self.config = config
         self.training = training
+        self._lock = threading.Lock()
+        self._worker_running = False
+        self._pending_final = []
         self.worker = None
 
     def dispatch(self, update, checkpoint, *, final=False):
@@ -488,8 +561,35 @@ class Coordinator:
             # Local receipt/submission preparation is independent of trainer health.
             logger.warning("BACKGROUND EVALUATION GAP: cannot record/submit collection (%s)", type(error).__name__)
 
+    def drain(self, timeout=None):
+        """Wait up to a bounded deadline for the active submission worker before driver exit."""
+        with self._lock:
+            worker = self.worker
+        if worker is None or not worker.is_alive():
+            return True
+        budget = FINAL_DRAIN_TIMEOUT if timeout is None else timeout
+        worker.join(timeout=budget)
+        if worker.is_alive():
+            logger.warning(
+                "BACKGROUND EVALUATION GAP: submission worker still active after %.1fs drain; "
+                "remaining receipts stay pending on disk (inspect Beaker before manual resubmission with "
+                "`python -m open_instruct.miles.evaluation.evaluation resubmit <receipt>`)",
+                budget,
+            )
+            return False
+        return True
+
     def _dispatch_batch(self, milestones, *, final=False):
-        busy = self.worker is not None and self.worker.is_alive()
+        is_final = final or (
+            self.config.get("final", False)
+            and any(update == self.config.get("total_updates") for update, _ in milestones)
+        )
+        with self._lock:
+            worker_active = self._worker_running
+        # Periodic milestones stay best-effort and drop when the submitter is busy.
+        # Final milestones never drop: they queue behind the active worker so the
+        # bounded shutdown drain submits them without blocking the training loop.
+        busy = worker_active and not is_final
         receipts = []
         for index, (update, checkpoint) in enumerate(milestones):
             try:
@@ -500,11 +600,39 @@ class Coordinator:
                 logger.warning(
                     "BACKGROUND EVALUATION GAP at update %s: cannot record (%s)", update, type(error).__name__
                 )
-        if receipts:
+        if not receipts:
+            return
+        with self._lock:
+            if self._worker_running:
+                if is_final:
+                    self._pending_final.extend(receipts)
+                    return
+                for receipt, path in receipts:
+                    receipt.update(status="skipped_busy", diagnostic="Submission worker busy; milestone dropped")
+                    state.atomic_json(path, receipt)
+                return
+            self._worker_running = True
             self.worker = threading.Thread(
-                target=self._submit, args=(receipts,), daemon=True, name="miles-evaluation-submit"
+                target=self._submit_loop, args=(receipts,), daemon=True, name="miles-evaluation-submit"
             )
             self.worker.start()
+
+    def _submit_loop(self, receipts):
+        batch = receipts
+        try:
+            while batch:
+                self._submit(batch)
+                with self._lock:
+                    if self._pending_final:
+                        batch = self._pending_final
+                        self._pending_final = []
+                    else:
+                        self._worker_running = False
+                        return
+        except BaseException:
+            with self._lock:
+                self._worker_running = False
+            raise
 
     def _receipts(self, update, checkpoint, *, busy, final=False):
         if update == 0:
@@ -523,13 +651,25 @@ class Coordinator:
                     json.dump({"status": "claimed", "update": update}, stream)
             except FileExistsError:
                 continue  # Including ambiguous/failed attempts: never retry automatically.
+            task_runtime = tasks[0].get("runtime", {})
+            effective_config = (
+                self.config
+                | task_runtime
+                | {
+                    "provider_kwargs": _merge_provider_kwargs(
+                        self.config["provider_kwargs"], task_runtime.get("provider_kwargs", {})
+                    )
+                }
+                if task_runtime
+                else self.config
+            )
             receipt = dict(
                 schema_version=1,
                 update=update,
                 checkpoint=str(checkpoint),
                 tasks=tasks,
                 group_id=key,
-                evaluation=self.config,
+                evaluation=effective_config,
                 training=self.training,
                 status="pending",
                 runner_sha256=hashlib.sha256(
@@ -546,6 +686,10 @@ class Coordinator:
 
     @staticmethod
     def _submit(receipts):
+        # Submit sequentially in the single daemon worker thread. Concurrent POSTs
+        # to the same Beaker workspace trigger transient HTTP 409 write conflicts
+        # that beaker-py reports as BeakerExperimentConflict; sequential submission
+        # of a ~42-shard panel completes in ~45s, well within FINAL_DRAIN_TIMEOUT.
         for receipt, path in receipts:
             try:
                 submit(receipt, path)

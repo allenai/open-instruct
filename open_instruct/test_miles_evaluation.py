@@ -8,12 +8,14 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from contextlib import nullcontext
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from beaker.exceptions import BeakerExperimentConflict, BeakerWorkloadNotFound
 
 from open_instruct.miles.configuration.config import CoreConfig, RunConfig
 from open_instruct.miles.configuration.run_spec import RunSpec
@@ -208,6 +210,9 @@ def test_busy_worker_drops_without_waiting(run, monkeypatch):
 
 
 def test_collection_batch_submits_all_milestones_and_drops_next_busy_batch(run, monkeypatch):
+    document = run.to_dict()
+    document["training"]["num_rollouts"] = 10
+    run = RunSpec.from_dict(document)
     entered, release = threading.Event(), threading.Event()
     submitted = []
 
@@ -418,7 +423,9 @@ def test_legacy_server_args_require_migration(run):
 )
 @pytest.mark.parametrize("initial", [False, True])
 @pytest.mark.parametrize("export_hf", [None, "final-hf"])
-def test_driver_never_uses_shared_evaluation_or_joins_worker(run, monkeypatch, stop_mode, initial, export_hf):
+def test_driver_never_uses_shared_evaluation_or_waits_unboundedly_for_worker(
+    run, monkeypatch, stop_mode, initial, export_hf
+):
     deadline_stop = stop_mode.startswith("deadline")
     complete = stop_mode.startswith("complete")
     debug = stop_mode.startswith("debug")
@@ -505,6 +512,7 @@ def test_driver_never_uses_shared_evaluation_or_joins_worker(run, monkeypatch, s
         raise RuntimeError("independent evaluator submission failed")
 
     monkeypatch.setattr(evaluation, "submit", blocked_submit)
+    monkeypatch.setattr(evaluation, "FINAL_DRAIN_TIMEOUT", 0.01)
 
     async def train_step(rollout_id, batch):
         for update in range(rollout_id * 4 + 1, (rollout_id + 1) * 4 + 1):
@@ -587,7 +595,8 @@ def test_driver_never_uses_shared_evaluation_or_joins_worker(run, monkeypatch, s
             expected_updates = ({0} if initial else set()) | ({8} if complete else {4} if deadline_stop else set())
             assert {r["update"] for r in receipts} == expected_updates
             for receipt in receipts:
-                assert receipt["status"] == ("skipped_busy" if initial and receipt["update"] else "pending")
+                # Final milestones queue behind a busy prior worker instead of dropping as skipped_busy.
+                assert receipt["status"] == "pending"
                 assert {task["task"] for task in receipt["tasks"]} == {"gsm8k", "arc_easy"}
             markers = list((Path(run.output["root"]) / "eval-snapshots").glob("*/hf/.complete"))
             snapshot_update = 8 if complete else 4 if deadline_stop and export_hf is None else None
@@ -598,9 +607,11 @@ def test_driver_never_uses_shared_evaluation_or_joins_worker(run, monkeypatch, s
         for update in periodic:
             milestone = [r for r in receipts if r["update"] == update]
             assert len(milestone) == 1
-            assert milestone[0]["status"] == ("skipped_busy" if initial else "pending")
+            # Deadline stops dispatch rollout 0 as the final batch, so it queues instead of dropping.
+            assert milestone[0]["status"] == ("skipped_busy" if initial and not deadline_stop else "pending")
         if complete and not endpoints:
-            assert all(r["status"] == "skipped_busy" for r in receipts if r["update"] > 4)
+            # Rollout 1 includes the final update (8), so its receipts queue behind the busy worker.
+            assert all(r["status"] == "pending" for r in receipts if r["update"] > 4)
             assert any(r["update"] == 8 for r in receipts)
         if deadline_stop:
             final = [r for r in receipts if r["update"] == 4]
@@ -820,3 +831,395 @@ def test_all_writers_define_training_and_background_axes():
         "perf/*": {"step_metric": "rollout/step", "step_sync": True},
         "eval/*": {"step_metric": "eval/checkpoint_update", "step_sync": False},
     }
+
+
+def test_explicit_shard_uses_pinned_runtime(run):
+    document = run.to_dict()
+    document["evaluation"]["provider_kwargs"] = {
+        "profile": "generic",
+        "context_length": 65536,
+        "cuda_graph_backend_prefill": "disabled",
+    }
+    long_runtime = {
+        "image": "01M88JP2J8FTWT3Z05AEB9F79H",
+        "revision": "b" * 40,
+        "provider_kwargs": {"context_length": 147456, "max_running_requests": 16},
+        "allow_extended_context": True,
+        "save_requests": False,
+    }
+    profile_runtime = {
+        "image": "01M88JP2J8FTWT3Z05AEB9F79H",
+        "revision": "c" * 40,
+        "provider_kwargs": {"profile": "olmo3.5-small", "context_length": 34816, "tool_call_parser": "qwen3_coder"},
+    }
+    document["evaluation"]["tasks"][1].update(shard="long-context", runtime=long_runtime)
+    document["evaluation"]["tasks"].append({"task": "bfcl", "shard": "bfcl", "runtime": profile_runtime})
+    run = RunSpec.from_dict(document)
+    config = evaluation.runtime(run, run.compile().miles)
+    receipts = evaluation.Coordinator(config, {"name": run.name})._receipts(6, "/hf", busy=False)
+    assert len(receipts) == 3
+
+    default_receipt, _ = receipts[0]
+    assert "--save-requests" in evaluation_runner.command(default_receipt, "/out")
+
+    long_receipt, _ = receipts[1]
+    assert long_receipt["evaluation"]["provider_kwargs"] == {
+        **config["provider_kwargs"],
+        **long_runtime["provider_kwargs"],
+    }
+    long_task = evaluation.specification(long_receipt)["tasks"][0]
+    assert long_task["image"]["beaker"] == long_runtime["image"]
+    assert {"name": "SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN", "value": "1"} in long_task["envVars"]
+    long_cmd = evaluation_runner.command(long_receipt, "/out")
+    assert "--no-save-requests" in long_cmd and "--save-requests" not in long_cmd
+    assert evaluation_runner.resume_identity(long_receipt)["evaluator"]["allow_extended_context"] is True
+    assert evaluation_runner.resume_identity(long_receipt)["evaluator"]["save_requests"] is False
+
+    profile_receipt, _ = receipts[2]
+    # Switching profiles replaces top-level generic kwargs instead of leaking them into a named profile.
+    assert profile_receipt["evaluation"]["provider_kwargs"] == profile_runtime["provider_kwargs"]
+    assert "cuda_graph_backend_prefill" not in profile_receipt["evaluation"]["provider_kwargs"]
+
+
+def test_multichallenge_requires_openai_api_key_secret(run):
+    document = run.to_dict()
+    document["evaluation"]["tasks"].append({"task": "multichallenge:t10_32k", "shard": "multichallenge:t10_32k"})
+    with pytest.raises(InputError, match="OPENAI_API_KEY"):
+        RunSpec.from_dict(document)
+    document["evaluation"]["secrets"] = {"OPENAI_API_KEY": "test_openai_secret"}
+    spec = RunSpec.from_dict(document)
+    assert spec.evaluation["secrets"]["OPENAI_API_KEY"] == "test_openai_secret"
+
+
+def test_grouped_benchmark_publishes_headline_and_leaf(tmp_path):
+    leaf_a = {"task": "mmlu_philosophy", "metrics": {"exact_match": {"multiple_choice": 0.75}}}
+    leaf_b = {"task": "mmlu_physics", "metrics": {"exact_match": {"multiple_choice": 0.50}}}
+    payload = {
+        "tasks": [leaf_a, leaf_b],
+        "summary": {"mmlu:cot:hillclimb:t10_32k": {"metric": "primary_score:average", "score": 0.625}},
+    }
+    (tmp_path / "metrics.json").write_text(json.dumps(payload))
+    assert evaluation_runner.scores(tmp_path) == {
+        "eval/mmlu_philosophy/exact_match/multiple_choice": 0.75,
+        "eval/mmlu_physics/exact_match/multiple_choice": 0.50,
+        "eval/mmlu:cot:hillclimb:t10_32k/primary_score/average": 0.625,
+    }
+
+    # Partial failure: one leaf passes and one fails -> headline summary must be suppressed
+    # and completed_scores must reject the incomplete grouped benchmark.
+    leaf_b["instances_failed"] = 1
+    (tmp_path / "metrics.json").write_text(json.dumps(payload))
+    partial = evaluation_runner.scores(tmp_path)
+    assert partial == {"eval/mmlu_philosophy/exact_match/multiple_choice": 0.75}
+    (tmp_path / "mmlu_philosophy-predictions.jsonl").write_text('{"model_output": ["A"]}\n')
+    with pytest.raises(ValueError, match="no successful scores for requested tasks"):
+        evaluation_runner.completed_scores(tmp_path, [{"task": "mmlu:cot:hillclimb:t10_32k"}])
+
+    # Null or non-dict summary values are safely ignored.
+    leaf_b.pop("instances_failed")
+    payload["summary"] = None
+    (tmp_path / "metrics.json").write_text(json.dumps(payload))
+    assert evaluation_runner.scores(tmp_path) == {
+        "eval/mmlu_philosophy/exact_match/multiple_choice": 0.75,
+        "eval/mmlu_physics/exact_match/multiple_choice": 0.50,
+    }
+
+
+def test_final_dispatch_queues_behind_slow_prior_worker_and_drains(run, monkeypatch):
+    document = run.to_dict()
+    document["evaluation"]["tasks"] = [
+        {"task": f"task_{i}", "shard": f"shard_{i}", "interval": 2 if i == 0 else 0} for i in range(6)
+    ]
+    run = RunSpec.from_dict(document)
+
+    prior_started = threading.Event()
+    prior_release = threading.Event()
+    lock = threading.Lock()
+    concurrency = {"active": 0, "peak": 0}
+
+    def fake_submit(receipt, path):
+        if receipt["update"] == 2:
+            prior_started.set()
+            assert prior_release.wait(5)
+        else:
+            with lock:
+                concurrency["active"] += 1
+                concurrency["peak"] = max(concurrency["peak"], concurrency["active"])
+            time.sleep(0.02)
+            with lock:
+                concurrency["active"] -= 1
+        receipt.update(status="submitted", experiment_id=f"exp-{receipt['update']}-{receipt['group_id']}")
+        evaluation.state.atomic_json(path, receipt)
+
+    monkeypatch.setattr(evaluation, "submit", fake_submit)
+    manager = coordinator(run)
+    try:
+        # Prior periodic worker stays blocked while the final panel arrives: final
+        # dispatch returns immediately without blocking or marking shards skipped_busy.
+        manager.dispatch(2, "snapshot-2")
+        assert prior_started.wait(1)
+        manager.dispatch(6, "snapshot-6")
+        pending_final = [
+            json.loads(p.read_text())
+            for p in (Path(run.output["root"]) / "evaluation").glob("*.json")
+            if json.loads(p.read_text())["update"] == 6
+        ]
+        assert len(pending_final) == 6
+        assert all(r["status"] == "pending" for r in pending_final)
+    finally:
+        prior_release.set()
+
+    assert manager.drain(timeout=5.0) is True
+    receipts = [json.loads(p.read_text()) for p in (Path(run.output["root"]) / "evaluation").glob("*.json")]
+    final_receipts = [r for r in receipts if r["update"] == 6]
+    assert len(final_receipts) == 6
+    assert all(r["status"] == "submitted" for r in final_receipts)
+    # Sequential submission avoids Beaker HTTP 409 workspace write contention.
+    assert concurrency["peak"] == 1
+
+
+def test_evaluation_submit_retries_transient_workspace_409_and_rejects_real_conflict(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(evaluation_submit.time, "sleep", sleeps.append)
+    monkeypatch.setattr(evaluation_submit.random, "uniform", lambda a, b: 0.0)
+
+    # 1. Transient workspace 409s (experiment does not exist) are retried and succeed.
+    created = SimpleNamespace(experiment=SimpleNamespace(id="exp-ok"))
+    client = SimpleNamespace(
+        user_name="alice",
+        experiment=SimpleNamespace(
+            create=Mock(
+                side_effect=[
+                    BeakerExperimentConflict("miles-eval-1"),
+                    BeakerExperimentConflict("miles-eval-1"),
+                    created,
+                ]
+            )
+        ),
+        workload=SimpleNamespace(get=Mock(side_effect=BeakerWorkloadNotFound("alice/miles-eval-1"))),
+    )
+    assert evaluation_submit.create_experiment(client, "/tmp/spec.json", "miles-eval-1") is created
+    assert client.experiment.create.call_count == 3
+    assert client.workload.get.call_count == 2
+    assert sleeps == [0.5, 1.0]
+
+    # 2. Real duplicate-name conflict (workload exists) fails immediately with no retry.
+    sleeps.clear()
+    duplicate = SimpleNamespace(
+        user_name="alice",
+        experiment=SimpleNamespace(create=Mock(side_effect=BeakerExperimentConflict("miles-eval-dup"))),
+        workload=SimpleNamespace(get=Mock(return_value=SimpleNamespace(experiment=SimpleNamespace(id="existing")))),
+    )
+    with pytest.raises(BeakerExperimentConflict):
+        evaluation_submit.create_experiment(duplicate, "/tmp/spec.json", "miles-eval-dup")
+    assert duplicate.experiment.create.call_count == 1
+    assert duplicate.workload.get.call_count == 1
+    assert sleeps == []
+
+    # 3. Persistent transient 409s stop after CONFLICT_MAX_ATTEMPTS.
+    sleeps.clear()
+    exhausted = SimpleNamespace(
+        user_name="alice",
+        experiment=SimpleNamespace(create=Mock(side_effect=BeakerExperimentConflict("miles-eval-busy"))),
+        workload=SimpleNamespace(get=Mock(side_effect=BeakerWorkloadNotFound("alice/miles-eval-busy"))),
+    )
+    with pytest.raises(BeakerExperimentConflict):
+        evaluation_submit.create_experiment(exhausted, "/tmp/spec.json", "miles-eval-busy")
+    assert exhausted.experiment.create.call_count == evaluation_submit.CONFLICT_MAX_ATTEMPTS
+    assert exhausted.workload.get.call_count == evaluation_submit.CONFLICT_MAX_ATTEMPTS - 1
+    assert sleeps == [0.5, 1.0, 2.0]
+
+
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+def test_driver_drains_final_evaluation_submissions_on_clean_exit(run, monkeypatch, cleanup_fails):
+    document = run.to_dict()
+    document["evaluation"]["initial"] = False
+    document["evaluation"]["interval"] = 0
+    document["evaluation"]["tasks"] = [{"task": f"final_{i}", "shard": f"final_{i}", "interval": 0} for i in range(6)]
+    run = RunSpec.from_dict(document)
+
+    def module(name, **attrs):
+        value = ModuleType(name)
+        value.__dict__.update(attrs)
+        monkeypatch.setitem(sys.modules, name, value)
+        return value
+
+    dispose = AsyncMock(side_effect=RuntimeError("rollout dispose timed out")) if cleanup_fails else AsyncMock()
+    manager = SimpleNamespace(get=AsyncMock(return_value={}), dispose=dispose, save=AsyncMock())
+
+    async def export_snapshot(rollout_id, path):
+        target = Path(path)
+        target.mkdir(parents=True)
+        (target / ".complete").touch()
+
+    learner = SimpleNamespace(
+        update_weights=AsyncMock(),
+        train=AsyncMock(),
+        dispose=AsyncMock(),
+        execute_workers=AsyncMock(),
+        save_model=AsyncMock(),
+        finalize_checkpoint=AsyncMock(),
+        export_hf=AsyncMock(side_effect=export_snapshot),
+    )
+    inference = SimpleNamespace(prepare_rollout=AsyncMock(), dispose=AsyncMock())
+    workers = SimpleNamespace(dispose=SimpleNamespace(remote=AsyncMock()))
+    placement = SimpleNamespace(
+        create_rollout_components=AsyncMock(return_value=(inference, manager, 1)),
+        create_training_models=AsyncMock(return_value=(learner, None)),
+        update_weights=AsyncMock(),
+    )
+    module("ray", is_initialized=lambda: True)
+    module("miles")
+    module(
+        "miles.ray",
+        placement_group=placement,
+        wiring=SimpleNamespace(launch_worker_manager=lambda *a, **kw: workers, shutdown_worker_manager=AsyncMock()),
+    )
+    module("miles.ray.rollout")
+    module("miles.ray.rollout.eval_dispatch", EvalDispatcher=Mock())
+    module("miles.utils", object_store=SimpleNamespace(init_instance=lambda *a, **kw: None))
+    module(
+        "miles.utils.compiler_cache",
+        startup_cache=SimpleNamespace(
+            prepare=Mock(), finish=AsyncMock(), configure_specs=Mock(), publish_progress=Mock()
+        ),
+    )
+    module("miles.utils.data", remove_rollout_data_refs=lambda *a: None)
+    module("miles.utils.hf_utils.config", HF_EXPORT_COMPLETE_MARKER=".complete")
+    module("miles.utils.misc", should_run_periodic_action=lambda *a: False)
+    module("miles.utils.tracking_utils")
+    module(
+        "miles.utils.tracking_utils.tracking",
+        define_step_key_metric_group=lambda *a: None,
+        finish_tracking=lambda: None,
+        init_tracking=lambda args: None,
+        log=lambda *a, **kw: None,
+    )
+    module(
+        "miles.backends.core_utils.rollout",
+        prepared_batch=SimpleNamespace(enabled=lambda args: False, disabled_reason=lambda args: "disabled for test"),
+        errors=SimpleNamespace(),
+    )
+    module("miles.backends.core_utils.publication.rolling_publication", RollingPublication=Mock())
+
+    spec = importlib.util.spec_from_file_location(
+        "test_final_drain_driver", Path(evaluation.__file__).parents[1] / "execution/driver.py"
+    )
+    driver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(driver)
+    monkeypatch.setattr(driver, "stage", lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(driver.throughput, "report", lambda *a: {"warnings": []})
+    monkeypatch.setattr(driver.startup_cache, "prepare", lambda *a, **kw: None)
+    monkeypatch.setattr(driver.startup_cache, "finish", AsyncMock())
+
+    def slow_submit(receipt, path):
+        time.sleep(0.03)
+        receipt.update(status="submitted", experiment_id=f"exp-{receipt['group_id']}")
+        evaluation.state.atomic_json(path, receipt)
+
+    monkeypatch.setattr(evaluation, "submit", slow_submit)
+
+    bg = evaluation.runtime(run, run.compile().miles)
+    bg.update(total_updates=2)
+    args = SimpleNamespace(
+        olmo_core=SimpleNamespace(
+            publication_mode="barrier",
+            diagnostic_interval=0,
+            max_run_seconds=None,
+            max_run_final=False,
+            save_final_checkpoint=True,
+        ),
+        background_evaluation=bg,
+        fully_async=False,
+        offload_rollout=False,
+        check_weight_update_equal=False,
+        use_wandb=False,
+        wandb_team="team",
+        wandb_project="test",
+        wandb_mode="offline",
+        start_rollout_id=0,
+        num_rollout=2,
+        rollout_batch_size=2,
+        n_samples_per_prompt=8,
+        global_batch_size=16,
+        hf_checkpoint="initial",
+        save_trigger_sentinel=None,
+        save="native-checkpoints",
+        save_interval=None,
+        update_weights_interval=1,
+        debug_exit_after_rollout=None,
+    )
+
+    if cleanup_fails:
+        with pytest.raises(RuntimeError, match="rollout dispose timed out"):
+            asyncio.run(driver.train(args))
+    else:
+        result = asyncio.run(driver.train(args))
+        assert result["completed_rollout_ids"] == [0, 1]
+    # All final-only shards must already be submitted before driver.train() returns or raises cleanup error.
+    receipts = [json.loads(p.read_text()) for p in (Path(run.output["root"]) / "evaluation").glob("*.json")]
+    assert len(receipts) == 6
+    assert all(r["update"] == 2 and r["status"] == "submitted" for r in receipts)
+
+
+def test_driver_startup_failure_propagates_without_coordinator_unbound_error(monkeypatch):
+    def module(name, **attrs):
+        value = ModuleType(name)
+        value.__dict__.update(attrs)
+        monkeypatch.setitem(sys.modules, name, value)
+        return value
+
+    module("ray", is_initialized=lambda: True)
+    module("miles")
+    module(
+        "miles.ray",
+        placement_group=SimpleNamespace(),
+        wiring=SimpleNamespace(launch_worker_manager=Mock(), shutdown_worker_manager=AsyncMock()),
+    )
+    module("miles.ray.rollout")
+    module("miles.ray.rollout.eval_dispatch", EvalDispatcher=Mock())
+    module("miles.utils", object_store=SimpleNamespace(init_instance=Mock()))
+    module(
+        "miles.utils.compiler_cache",
+        startup_cache=SimpleNamespace(
+            prepare=Mock(), finish=AsyncMock(), configure_specs=Mock(), publish_progress=Mock()
+        ),
+    )
+    module("miles.utils.data", remove_rollout_data_refs=Mock())
+    module("miles.utils.hf_utils.config", HF_EXPORT_COMPLETE_MARKER=".complete")
+    module("miles.utils.misc", should_run_periodic_action=lambda *a: False)
+    module("miles.utils.tracking_utils")
+    module(
+        "miles.utils.tracking_utils.tracking",
+        define_step_key_metric_group=Mock(),
+        finish_tracking=Mock(),
+        init_tracking=Mock(side_effect=RuntimeError("tracking startup exploded")),
+        log=Mock(),
+    )
+    module(
+        "miles.backends.core_utils.rollout",
+        prepared_batch=SimpleNamespace(enabled=lambda args: False, disabled_reason=lambda args: "disabled for test"),
+        errors=SimpleNamespace(),
+    )
+    module("miles.backends.core_utils.publication.rolling_publication", RollingPublication=Mock())
+
+    spec = importlib.util.spec_from_file_location(
+        "test_startup_failure_driver", Path(evaluation.__file__).parents[1] / "execution/driver.py"
+    )
+    driver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(driver)
+    monkeypatch.setattr(driver, "stage", lambda *a, **kw: nullcontext())
+    monkeypatch.setattr(driver.startup, "wait_ready", AsyncMock())
+    monkeypatch.setattr(driver.startup_cache, "prepare", lambda *a, **kw: None)
+    monkeypatch.setattr(driver.startup_cache, "finish", AsyncMock())
+
+    args = SimpleNamespace(
+        olmo_core=SimpleNamespace(publication_mode="barrier", diagnostic_interval=0, max_run_seconds=None),
+        fully_async=False,
+        offload_rollout=False,
+        start_rollout_id=0,
+        num_rollout=1,
+        use_wandb=False,
+    )
+    with pytest.raises(RuntimeError, match="tracking startup exploded"):
+        asyncio.run(driver.train(args))
