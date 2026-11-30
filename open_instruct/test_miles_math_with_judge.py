@@ -159,10 +159,27 @@ def test_extract_last_boxed_answer_skips_unfinished_trailing_box():
     )
     assert math_with_judge.extract_last_boxed_answer(r"\\\boxed{4}") == "4"
     assert math_with_judge.extract_last_boxed_answer(r"\\boxed{4}") is None
-    # Linear thinking-tag scan rejects unclosed reasoning and avoids regex backtracking.
+    # Linear thinking-tag scan rejects unclosed/nested reasoning and avoids regex backtracking.
     assert math_with_judge.extract_last_boxed_answer("<think>" * 8000 + r"\boxed{4}") is None
-    assert math_with_judge.extract_last_boxed_answer("<think>" * 8000 + r"</think>\boxed{4}") == "4"
+    assert math_with_judge.extract_last_boxed_answer("<think>" * 8000 + r"</think>\boxed{4}") is None
+    assert math_with_judge.extract_last_boxed_answer("<think>x</think>" * 4000 + r"\boxed{4}") == "4"
+    assert math_with_judge.extract_last_boxed_answer(r"<think>outer <think>inner</think> scratch \boxed{4}") is None
+    assert (
+        math_with_judge.extract_last_boxed_answer(r"<think>outer <think>inner</think> scratch</think>\boxed{4}") == "4"
+    )
     assert math_with_judge.extract_last_boxed_answer(r"scratchpad \boxed{4}", prompt_opens_reasoning=True) is None
+    assert (
+        math_with_judge.extract_last_boxed_answer(
+            r"outer <think>inner</think> scratch \boxed{4}", prompt_opens_reasoning=True
+        )
+        is None
+    )
+    assert (
+        math_with_judge.extract_last_boxed_answer(
+            r"outer <think>inner</think> scratch</think>\boxed{4}", prompt_opens_reasoning=True
+        )
+        == "4"
+    )
     assert (
         math_with_judge.extract_last_boxed_answer(
             r"scratchpad \boxed{3}</think>\boxed{4}", prompt_opens_reasoning=True
@@ -177,17 +194,18 @@ def test_prompt_prefilled_think_honored_in_full_response_and_selected_input_mode
     monkeypatch.setattr(math_with_judge, "symbolic_score", symbolic)
     monkeypatch.setattr(general_judge, "_request", request)
 
-    # Full-response mode (extract_answer=True) with prompt-prefilled <think>: unclosed reasoning scores 0.0.
-    unclosed = SimpleNamespace(
-        prompt="Solve 2+2.\n<think>", response=r"I considered \boxed{4}", metadata={"judge_query": "Compute 2+2."}
-    )
-    reward = asyncio.run(
-        general_judge.general_judge_score(
-            SimpleNamespace(llm_judge_failure_policy=None), unclosed, name="math_with_judge", target="4"
+    # Full-response mode (extract_answer=True) with prompt-prefilled <think>: unclosed/nested reasoning scores 0.0.
+    for raw_response in (r"I considered \boxed{4}", r"outer <think>inner</think> scratch \boxed{4}"):
+        unclosed = SimpleNamespace(
+            prompt="Solve 2+2.\n<think>", response=raw_response, metadata={"judge_query": "Compute 2+2."}
         )
-    )
-    assert reward == 0.0
-    assert unclosed.metadata["verifier_diagnostics"]["math_with_judge"]["verdict"] == "no_boxed_answer"
+        reward = asyncio.run(
+            general_judge.general_judge_score(
+                SimpleNamespace(llm_judge_failure_policy=None), unclosed, name="math_with_judge", target="4"
+            )
+        )
+        assert reward == 0.0
+        assert unclosed.metadata["verifier_diagnostics"]["math_with_judge"]["verdict"] == "no_boxed_answer"
     symbolic.assert_not_called()
 
     # Full-response mode with closed </think> grades the post-thinking answer.

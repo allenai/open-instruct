@@ -59,35 +59,36 @@ def strip_thinking_traces(text: str, *, prompt_opens_reasoning: bool = False) ->
     """Strip <think>/<thinking> blocks in O(n) time and reject unclosed reasoning.
 
     When ``prompt_opens_reasoning`` is True (the rendered prompt ended with ``<think>``),
-    the response starts inside a reasoning block until a closing ``</think>`` tag.
-    Unclosed reasoning openers return empty text so unfinished scratchpad content is
-    never graded as a final answer.
+    the response starts at ``<think>`` nesting depth 1 until matching ``</think>`` tags
+    close it. Any unmatched opening tag (including nested blocks) returns empty text so
+    unfinished scratchpad content is never graded as a final answer.
     """
-    if prompt_opens_reasoning:
-        close_idx = text.find("</think>")
-        if close_idx == -1:
-            return ""
-        text = text[close_idx + len("</think>") :]
     for open_tag, close_tag in (("<think>", "</think>"), ("<thinking>", "</thinking>")):
         out: list[str] = []
         pos = 0
+        depth = 1 if (open_tag == "<think>" and prompt_opens_reasoning) else 0
+        open_len = len(open_tag)
         close_len = len(close_tag)
         while True:
             next_open = text.find(open_tag, pos)
             next_close = text.find(close_tag, pos)
             if next_open == -1 and next_close == -1:
+                if depth > 0:
+                    return ""
                 out.append(text[pos:])
                 break
-            if next_close != -1 and (next_open == -1 or next_close < next_open):
-                # Unpaired closing tag: discard everything up through the closer.
-                out.clear()
+            if next_open != -1 and (next_close == -1 or next_open < next_close):
+                if depth == 0:
+                    out.append(text[pos:next_open])
+                depth += 1
+                pos = next_open + open_len
+            else:
+                if depth > 0:
+                    depth -= 1
+                else:
+                    # Unpaired closing tag: discard everything up through the closer.
+                    out.clear()
                 pos = next_close + close_len
-                continue
-            if next_close == -1:
-                # Unclosed reasoning opener -> unfinished reasoning, no final answer.
-                return ""
-            out.append(text[pos:next_open])
-            pos = next_close + close_len
         text = "".join(out)
     return text.strip()
 
