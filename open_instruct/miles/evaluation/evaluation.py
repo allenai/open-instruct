@@ -547,16 +547,18 @@ class Coordinator:
         self.training = training
         self._lock = threading.Lock()
         self._worker_running = False
-        self._pending_final = []
+        self._pending_priority = []
         self.worker = None
 
     def dispatch(self, update, checkpoint, *, final=False, stage_end=False):
-        self.dispatch_batch([(update, checkpoint)], final=final, stage_end=stage_end)
+        self.dispatch_batch(
+            [(update, checkpoint)], final=final, stage_end=stage_end, stage_end_update=update if stage_end else None
+        )
 
-    def dispatch_batch(self, milestones, *, final=False, stage_end=False):
-        """Accept one collection together; final/stage_end includes all tasks at its last update."""
+    def dispatch_batch(self, milestones, *, final=False, stage_end=False, stage_end_update=None):
+        """Accept one collection together; final/stage_end includes all tasks at the milestone update."""
         try:
-            self._dispatch_batch(milestones, final=final, stage_end=stage_end)
+            self._dispatch_batch(milestones, final=final, stage_end=stage_end, stage_end_update=stage_end_update)
         except Exception as error:
             # Local receipt/submission preparation is independent of trainer health.
             logger.warning("BACKGROUND EVALUATION GAP: cannot record/submit collection (%s)", type(error).__name__)
@@ -579,7 +581,7 @@ class Coordinator:
             return False
         return True
 
-    def _dispatch_batch(self, milestones, *, final=False, stage_end=False):
+    def _dispatch_batch(self, milestones, *, final=False, stage_end=False, stage_end_update=None):
         is_priority = (
             final
             or stage_end
@@ -597,9 +599,17 @@ class Coordinator:
         receipts = []
         for index, (update, checkpoint) in enumerate(milestones):
             is_last = index == len(milestones) - 1
+            force_milestone = stage_end and (is_last if stage_end_update is None else update == stage_end_update)
             try:
                 receipts.extend(
-                    self._receipts(update, checkpoint, busy=busy, final=final and is_last, force=stage_end and is_last)
+                    self._receipts(
+                        update,
+                        checkpoint,
+                        busy=busy,
+                        final=final and is_last,
+                        force=force_milestone,
+                        reclaim_skipped_busy=is_priority,
+                    )
                 )
             except Exception as error:
                 logger.warning(
@@ -610,7 +620,7 @@ class Coordinator:
         with self._lock:
             if self._worker_running:
                 if is_priority:
-                    self._pending_final.extend(receipts)
+                    self._pending_priority.extend(receipts)
                     return
                 for receipt, path in receipts:
                     receipt.update(status="skipped_busy", diagnostic="Submission worker busy; milestone dropped")
@@ -628,9 +638,9 @@ class Coordinator:
             while batch:
                 self._submit(batch)
                 with self._lock:
-                    if self._pending_final:
-                        batch = self._pending_final
-                        self._pending_final = []
+                    if self._pending_priority:
+                        batch = self._pending_priority
+                        self._pending_priority = []
                     else:
                         self._worker_running = False
                         return
@@ -639,7 +649,7 @@ class Coordinator:
                 self._worker_running = False
             raise
 
-    def _receipts(self, update, checkpoint, *, busy, final=False, force=False):
+    def _receipts(self, update, checkpoint, *, busy, final=False, force=False, reclaim_skipped_busy=False):
         if update == 0:
             state.atomic_json(
                 snapshot(self.config["root"], 0).parent / "reference.json",
@@ -655,7 +665,15 @@ class Coordinator:
                 with path.open("x") as stream:
                     json.dump({"status": "claimed", "update": update}, stream)
             except FileExistsError:
-                continue  # Including ambiguous/failed attempts: never retry automatically.
+                if not reclaim_skipped_busy:
+                    continue  # Including ambiguous/failed attempts: never retry automatically.
+                try:
+                    existing = json.loads(path.read_text())
+                except (OSError, ValueError):
+                    continue
+                # Only reclaim skipped_busy receipts, which never invoked Beaker submission.
+                if existing.get("status") != "skipped_busy":
+                    continue
             task_runtime = tasks[0].get("runtime", {})
             effective_config = (
                 self.config

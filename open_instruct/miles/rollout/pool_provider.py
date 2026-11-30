@@ -417,7 +417,7 @@ class PoolPromptProvider:
         }
         if self.sampling["policy"] == "exposure":
             result.update({f"rollout/pool/{p}/target": self.targets[p] for p in self.providers})
-        if self.sampling["policy"] == "weighted" and "stages" in self.sampling:
+        if "stages" in self.sampling:
             current = pool_sampling.stage_weights(self.sampling, self.stage_index)
             result.update({f"rollout/pool/{p}/stage_weight": current[p] for p in self.providers})
             result["rollout/pool_stage/index"] = self.stage_index

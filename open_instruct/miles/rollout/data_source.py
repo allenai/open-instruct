@@ -164,18 +164,19 @@ class DashboardDrainingRolloutDataSource:
                 raise RuntimeError("Prompt group staged for two exposure batches")
             staged[rollout_id] = sorted(counts)
 
+    def _exposure_metrics(self):
+        metrics = self._delegate.provider.metrics()
+        if "rollout/pool_stage/index" in metrics:
+            return metrics | {
+                "rollout/pool_stage/completed_in_update": self._delegate.provider.last_commit_completed_stages
+            }
+        return metrics
+
     def commit_training_batch(self, rollout_id):
         with self._cursor_lock:
             staged = self._exposure_batches
             if rollout_id not in staged and self._delegate.provider.committed_update == rollout_id:
-                metrics = self._delegate.provider.metrics()
-                if "rollout/pool_stage/index" in metrics:
-                    metrics = metrics | {
-                        "rollout/pool_stage/completed_in_update": getattr(
-                            self._delegate.provider, "last_commit_completed_stages", 0
-                        )
-                    }
-                return metrics
+                return self._exposure_metrics()
             if rollout_id not in staged or rollout_id != min(staged):
                 # Updates commit in training order, never ahead of an earlier staged batch.
                 raise RuntimeError("Missing or mismatched exposure batch")
@@ -193,13 +194,7 @@ class DashboardDrainingRolloutDataSource:
             ]
             self._delegate.provider.commit(rollout_id, batch[1])
             del staged[rollout_id]
-            metrics = self._delegate.provider.metrics()
-            if "rollout/pool_stage/index" in metrics:
-                metrics = metrics | {
-                    "rollout/pool_stage/completed_in_update": getattr(
-                        self._delegate.provider, "last_commit_completed_stages", 0
-                    )
-                }
+            metrics = self._exposure_metrics()
             if not hasattr(self, "_exposure_attempt"):
                 self._exposure_attempt = uuid.uuid4().hex
             receipt = {

@@ -330,6 +330,11 @@ async def train(args, *, export_hf=None):
                 # prompt ledger under one lock. Completed-but-unused and in-flight
                 # groups regenerate on resume; live inference need not finish or
                 # pause. No new training batch is consumed until this save commits.
+                # Like periodic evaluation milestones, native checkpoint commit runs
+                # before background/inline evaluation dispatch: a crash in the narrow
+                # window between checkpoint finalization and eval dispatch does not
+                # re-dispatch on resume, and that milestone must be evaluated manually
+                # from the committed checkpoint if it falls through the cracks.
                 with stage(args, "checkpoint", rollout_id):
                     await manager.save(rollout_id)
                     await learner.save_model(rollout_id, force_sync=True)
@@ -386,7 +391,11 @@ async def train(args, *, export_hf=None):
                     if (target / HF_EXPORT_COMPLETE_MARKER).is_file():
                         collection_snapshots.append((update, target))
                 if not (final_stop and background["final"]):
-                    coordinator.dispatch_batch(collection_snapshots, stage_end=stage_ended)
+                    coordinator.dispatch_batch(
+                        collection_snapshots,
+                        stage_end=stage_ended,
+                        stage_end_update=end_update if stage_ended else None,
+                    )
                     collection_snapshots = []
             if stopped_for_time:
                 break
@@ -399,7 +408,13 @@ async def train(args, *, export_hf=None):
             await manager.core_cancel_prepared()
             prefetched = False
         if evaluation is not None:
-            if exhausted and completed and args.eval_interval is not None and last_eval_rollout != completed[-1]:
+            if (
+                exhausted
+                and staged_pools
+                and completed
+                and args.eval_interval is not None
+                and last_eval_rollout != completed[-1]
+            ):
                 with evaluation_stage(args, completed[-1]):
                     await evaluation.dispatch(completed[-1], force=True)
                     last_eval_rollout = completed[-1]
@@ -436,7 +451,10 @@ async def train(args, *, export_hf=None):
             collection_snapshots = [(step, path) for step, path in collection_snapshots if step != update]
             collection_snapshots.append((update, target))
             coordinator.dispatch_batch(
-                collection_snapshots, final=background["final"], stage_end=exhausted and staged_pools
+                collection_snapshots,
+                final=background["final"],
+                stage_end=exhausted and staged_pools,
+                stage_end_update=update if (exhausted and staged_pools) else None,
             )
     except BaseException as error:
         failure = error

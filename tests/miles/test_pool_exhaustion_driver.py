@@ -163,9 +163,9 @@ def test_named_stage_end_checkpoints_and_dispatches_full_background_eval_mid_run
         def dispatch(self, *_a, **_k):
             pass
 
-        def dispatch_batch(self, milestones, *, final=False, stage_end=False):
+        def dispatch_batch(self, milestones, *, final=False, stage_end=False, stage_end_update=None):
             if milestones:
-                dispatched.append(([(u, str(p)) for u, p in milestones], final, stage_end))
+                dispatched.append(([(u, str(p)) for u, p in milestones], final, stage_end, stage_end_update))
 
         def drain(self):
             return True
@@ -253,7 +253,7 @@ def test_named_stage_end_checkpoints_and_dispatches_full_background_eval_mid_run
     # Permanent HF eval snapshot exported and full stage_end eval dispatched at update 2 (rollout 1).
     expected_snapshot = str(driver.background_eval.snapshot(tmp_path, 2))
     assert exported == [(1, expected_snapshot)]
-    assert dispatched == [([(2, expected_snapshot)], False, True)]
+    assert dispatched == [([(2, expected_snapshot)], False, True, 2)]
 
 
 @pytest.mark.parametrize("exact_boundary", [True, False])
@@ -276,9 +276,9 @@ def test_single_named_stage_exhaustion_checkpoints_and_evals_once(monkeypatch, t
         def dispatch(self, *_a, **_k):
             pass
 
-        def dispatch_batch(self, milestones, *, final=False, stage_end=False):
+        def dispatch_batch(self, milestones, *, final=False, stage_end=False, stage_end_update=None):
             if milestones:
-                dispatched.append(([(u, str(p)) for u, p in milestones], final, stage_end))
+                dispatched.append(([(u, str(p)) for u, p in milestones], final, stage_end, stage_end_update))
 
         def drain(self):
             return True
@@ -355,7 +355,7 @@ def test_single_named_stage_exhaustion_checkpoints_and_evals_once(monkeypatch, t
     # HF eval snapshot exported exactly once at update 1 (rollout 0), and stage_end eval dispatched.
     expected_snapshot = str(driver.background_eval.snapshot(tmp_path, 1))
     assert exported == [(0, expected_snapshot)]
-    assert any(call == ([(1, expected_snapshot)], False, True) for call in dispatched)
+    assert any(call == ([(1, expected_snapshot)], False, True, 1) for call in dispatched)
 
 
 def test_named_stage_end_triggers_inline_eval_and_cancels_prefetch(monkeypatch):
@@ -424,3 +424,53 @@ def test_named_stage_end_triggers_inline_eval_and_cancels_prefetch(monkeypatch):
     manager.core_prefetch.assert_awaited_once_with(1)
     assert manager.core_cancel_prepared.await_count >= 1
     eval_dispatcher.dispatch.assert_awaited_once_with(0, force=True)
+
+
+def test_unstaged_pool_exhaustion_does_not_force_inline_eval(monkeypatch):
+    eval_dispatcher = SimpleNamespace(dispatch=AsyncMock(), drain=AsyncMock())
+    args = SimpleNamespace(
+        olmo_core=SimpleNamespace(
+            prompt_provider="pools",
+            publication_mode="barrier",
+            max_run_seconds=None,
+            diagnostic_interval=0,
+            engine_update_timeout=1,
+            engine_drain_timeout=1,
+        ),
+        fully_async=True,
+        offload_rollout=False,
+        check_weight_update_equal=False,
+        start_rollout_id=0,
+        num_rollout=5,
+        eval_interval=50,
+        skip_eval_before_train=True,
+        save_interval=None,
+        save=None,
+        save_trigger_sentinel=None,
+        update_weights_interval=1,
+        debug_exit_after_rollout=None,
+    )
+    manager = SimpleNamespace(
+        get=AsyncMock(side_effect=[{}, PromptPoolExhausted("empty")]),
+        core_publication_boundary=AsyncMock(),
+        core_commit_exposure=AsyncMock(return_value={"rollout/pool/math/trained": 1}),
+        save=AsyncMock(),
+        dispose=AsyncMock(),
+    )
+    learner = SimpleNamespace(
+        train=AsyncMock(),
+        execute_workers=AsyncMock(),
+        dispose=AsyncMock(),
+        save_model=AsyncMock(),
+        finalize_checkpoint=AsyncMock(),
+        export_hf=AsyncMock(),
+    )
+    inference = SimpleNamespace(prepare_rollout=AsyncMock(), dispose=AsyncMock())
+    _patch_driver_runtime(
+        monkeypatch, inference=inference, manager=manager, learner=learner, eval_dispatcher=eval_dispatcher
+    )
+
+    result = asyncio.run(driver.train(args))
+    assert result["pools_exhausted"] and result["completed_rollout_ids"] == [0]
+    eval_dispatcher.dispatch.assert_not_awaited()
+    eval_dispatcher.drain.assert_awaited_once()
