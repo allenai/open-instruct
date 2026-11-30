@@ -5,11 +5,15 @@ then one driver submits independent Beaker jobs in a daemon worker. Evaluation
 never borrows, drains or pauses rollout engines, and shutdown never waits for
 evaluator jobs to run. On clean exit, the driver drains in-flight job submissions
 for up to a bounded window (`FINAL_DRAIN_TIMEOUT`, 300s) so large final panels
-finish submitting before the process exits; a final milestone also waits briefly
-(`FINAL_BUSY_WAIT_TIMEOUT`, 60s) for a finishing prior submission batch before
-marking receipts skipped. Missing points are still possible under the best-effort
-policy: a busy submitter drops periodic milestones from the next collection,
-submission failures are not retried, and preemption can interrupt submission.
+finish submitting before the process exits; if an earlier submission worker is
+still active when the final milestone arrives, the final receipts queue behind it
+instead of being dropped as `skipped_busy`, and the bounded shutdown drain
+services both. Missing points are still possible under the best-effort policy: a
+busy submitter drops periodic milestones from the next collection, non-conflict
+submission failures are not retried automatically, and preemption can interrupt
+submission. Transient Beaker HTTP 409 workspace write conflicts are retried up to
+4 times (`CONFLICT_MAX_ATTEMPTS`) only after confirming via `workload.get` that
+the experiment name does not already exist; real duplicates still fail fast.
 Submitted evaluator jobs automatically restart after preemption. Snapshot export
 is a synchronous trainer collective; checkpoint/collective failures still fail
 training.
@@ -17,8 +21,9 @@ training.
 Ready milestones from one collection are submitted as one batch, so they do not
 compete with each other for the submission worker. A wall-clock-stop final
 evaluation joins the last collection's batch, merging periodic and final tasks at
-the same update. The worker submits accepted receipts with bounded concurrency
-(up to 4 concurrent Beaker submissions) and does not queue additional collections.
+the same update. The worker submits accepted receipts sequentially (avoiding
+Beaker workspace write contention) and does not queue additional periodic
+collections.
 
 The [three-node example](../../configs/miles/examples/tiny/three-node.toml) opts into background
 evaluation with a pinned sandbox-enabled image and the 25-entry post-training

@@ -210,6 +210,9 @@ def test_busy_worker_drops_without_waiting(run, monkeypatch):
 
 
 def test_collection_batch_submits_all_milestones_and_drops_next_busy_batch(run, monkeypatch):
+    document = run.to_dict()
+    document["training"]["num_rollouts"] = 10
+    run = RunSpec.from_dict(document)
     entered, release = threading.Event(), threading.Event()
     submitted = []
 
@@ -219,7 +222,6 @@ def test_collection_batch_submits_all_milestones_and_drops_next_busy_batch(run, 
         assert release.wait(5)
 
     monkeypatch.setattr(evaluation, "submit", submit)
-    monkeypatch.setattr(evaluation, "FINAL_BUSY_WAIT_TIMEOUT", 0.0)
     manager = coordinator(run)
     try:
         manager.dispatch_batch([(2, "snapshot-2"), (3, "snapshot-3")])
@@ -235,10 +237,10 @@ def test_collection_batch_submits_all_milestones_and_drops_next_busy_batch(run, 
     finally:
         release.set()
         manager.worker.join(2)
-    assert sorted(submitted) == [2, 3]
+    assert submitted == [2, 3]
     # Neither accepted nor dropped claims are retried after a driver restart.
     coordinator(run).dispatch_batch([(2, "snapshot-2"), (3, "snapshot-3"), (4, "snapshot-4"), (6, "snapshot-6")])
-    assert sorted(submitted) == [2, 3]
+    assert submitted == [2, 3]
 
 
 @pytest.mark.parametrize(
@@ -421,7 +423,9 @@ def test_legacy_server_args_require_migration(run):
 )
 @pytest.mark.parametrize("initial", [False, True])
 @pytest.mark.parametrize("export_hf", [None, "final-hf"])
-def test_driver_never_uses_shared_evaluation_or_joins_worker(run, monkeypatch, stop_mode, initial, export_hf):
+def test_driver_never_uses_shared_evaluation_or_waits_unboundedly_for_worker(
+    run, monkeypatch, stop_mode, initial, export_hf
+):
     deadline_stop = stop_mode.startswith("deadline")
     complete = stop_mode.startswith("complete")
     debug = stop_mode.startswith("debug")
@@ -509,7 +513,6 @@ def test_driver_never_uses_shared_evaluation_or_joins_worker(run, monkeypatch, s
 
     monkeypatch.setattr(evaluation, "submit", blocked_submit)
     monkeypatch.setattr(evaluation, "FINAL_DRAIN_TIMEOUT", 0.01)
-    monkeypatch.setattr(evaluation, "FINAL_BUSY_WAIT_TIMEOUT", 0.01)
 
     async def train_step(rollout_id, batch):
         for update in range(rollout_id * 4 + 1, (rollout_id + 1) * 4 + 1):
@@ -592,7 +595,8 @@ def test_driver_never_uses_shared_evaluation_or_joins_worker(run, monkeypatch, s
             expected_updates = ({0} if initial else set()) | ({8} if complete else {4} if deadline_stop else set())
             assert {r["update"] for r in receipts} == expected_updates
             for receipt in receipts:
-                assert receipt["status"] == ("skipped_busy" if initial and receipt["update"] else "pending")
+                # Final milestones queue behind a busy prior worker instead of dropping as skipped_busy.
+                assert receipt["status"] == "pending"
                 assert {task["task"] for task in receipt["tasks"]} == {"gsm8k", "arc_easy"}
             markers = list((Path(run.output["root"]) / "eval-snapshots").glob("*/hf/.complete"))
             snapshot_update = 8 if complete else 4 if deadline_stop and export_hf is None else None
@@ -603,9 +607,11 @@ def test_driver_never_uses_shared_evaluation_or_joins_worker(run, monkeypatch, s
         for update in periodic:
             milestone = [r for r in receipts if r["update"] == update]
             assert len(milestone) == 1
-            assert milestone[0]["status"] == ("skipped_busy" if initial else "pending")
+            # Deadline stops dispatch rollout 0 as the final batch, so it queues instead of dropping.
+            assert milestone[0]["status"] == ("skipped_busy" if initial and not deadline_stop else "pending")
         if complete and not endpoints:
-            assert all(r["status"] == "skipped_busy" for r in receipts if r["update"] > 4)
+            # Rollout 1 includes the final update (8), so its receipts queue behind the busy worker.
+            assert all(r["status"] == "pending" for r in receipts if r["update"] > 4)
             assert any(r["update"] == 8 for r in receipts)
         if deadline_stop:
             final = [r for r in receipts if r["update"] == 4]
@@ -919,7 +925,7 @@ def test_grouped_benchmark_publishes_headline_and_leaf(tmp_path):
     }
 
 
-def test_final_dispatch_waits_for_finishing_prior_worker_and_drains(run, monkeypatch):
+def test_final_dispatch_queues_behind_slow_prior_worker_and_drains(run, monkeypatch):
     document = run.to_dict()
     document["evaluation"]["tasks"] = [
         {"task": f"task_{i}", "shard": f"shard_{i}", "interval": 2 if i == 0 else 0} for i in range(6)
@@ -927,18 +933,19 @@ def test_final_dispatch_waits_for_finishing_prior_worker_and_drains(run, monkeyp
     run = RunSpec.from_dict(document)
 
     prior_started = threading.Event()
+    prior_release = threading.Event()
     lock = threading.Lock()
     concurrency = {"active": 0, "peak": 0}
 
     def fake_submit(receipt, path):
         if receipt["update"] == 2:
             prior_started.set()
-            time.sleep(0.05)
+            assert prior_release.wait(5)
         else:
             with lock:
                 concurrency["active"] += 1
                 concurrency["peak"] = max(concurrency["peak"], concurrency["active"])
-            time.sleep(0.03)
+            time.sleep(0.02)
             with lock:
                 concurrency["active"] -= 1
         receipt.update(status="submitted", experiment_id=f"exp-{receipt['update']}-{receipt['group_id']}")
@@ -946,12 +953,23 @@ def test_final_dispatch_waits_for_finishing_prior_worker_and_drains(run, monkeyp
 
     monkeypatch.setattr(evaluation, "submit", fake_submit)
     manager = coordinator(run)
-    # Periodic milestone at u2 is still submitting when the final milestone at u6 arrives.
-    manager.dispatch(2, "snapshot-2")
-    assert prior_started.wait(1)
-    manager.dispatch(6, "snapshot-6")
-    assert manager.drain(timeout=5.0) is True
+    try:
+        # Prior periodic worker stays blocked while the final panel arrives: final
+        # dispatch returns immediately without blocking or marking shards skipped_busy.
+        manager.dispatch(2, "snapshot-2")
+        assert prior_started.wait(1)
+        manager.dispatch(6, "snapshot-6")
+        pending_final = [
+            json.loads(p.read_text())
+            for p in (Path(run.output["root"]) / "evaluation").glob("*.json")
+            if json.loads(p.read_text())["update"] == 6
+        ]
+        assert len(pending_final) == 6
+        assert all(r["status"] == "pending" for r in pending_final)
+    finally:
+        prior_release.set()
 
+    assert manager.drain(timeout=5.0) is True
     receipts = [json.loads(p.read_text()) for p in (Path(run.output["root"]) / "evaluation").glob("*.json")]
     final_receipts = [r for r in receipts if r["update"] == 6]
     assert len(final_receipts) == 6
@@ -1012,7 +1030,8 @@ def test_evaluation_submit_retries_transient_workspace_409_and_rejects_real_conf
     assert sleeps == [0.5, 1.0, 2.0]
 
 
-def test_driver_drains_final_evaluation_submissions_on_clean_exit(run, monkeypatch):
+@pytest.mark.parametrize("cleanup_fails", [False, True])
+def test_driver_drains_final_evaluation_submissions_on_clean_exit(run, monkeypatch, cleanup_fails):
     document = run.to_dict()
     document["evaluation"]["initial"] = False
     document["evaluation"]["interval"] = 0
@@ -1025,7 +1044,8 @@ def test_driver_drains_final_evaluation_submissions_on_clean_exit(run, monkeypat
         monkeypatch.setitem(sys.modules, name, value)
         return value
 
-    manager = SimpleNamespace(get=AsyncMock(return_value={}), dispose=AsyncMock(), save=AsyncMock())
+    dispose = AsyncMock(side_effect=RuntimeError("rollout dispose timed out")) if cleanup_fails else AsyncMock()
+    manager = SimpleNamespace(get=AsyncMock(return_value={}), dispose=dispose, save=AsyncMock())
 
     async def export_snapshot(rollout_id, path):
         target = Path(path)
@@ -1130,9 +1150,13 @@ def test_driver_drains_final_evaluation_submissions_on_clean_exit(run, monkeypat
         debug_exit_after_rollout=None,
     )
 
-    result = asyncio.run(driver.train(args))
-    assert result["completed_rollout_ids"] == [0, 1]
-    # All final-only shards must already be submitted before driver.train() returns.
+    if cleanup_fails:
+        with pytest.raises(RuntimeError, match="rollout dispose timed out"):
+            asyncio.run(driver.train(args))
+    else:
+        result = asyncio.run(driver.train(args))
+        assert result["completed_rollout_ids"] == [0, 1]
+    # All final-only shards must already be submitted before driver.train() returns or raises cleanup error.
     receipts = [json.loads(p.read_text()) for p in (Path(run.output["root"]) / "evaluation").glob("*.json")]
     assert len(receipts) == 6
     assert all(r["update"] == 2 and r["status"] == "submitted" for r in receipts)

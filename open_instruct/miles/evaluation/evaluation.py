@@ -535,9 +535,8 @@ def submit(receipt, path):
     state.atomic_json(path, receipt)
 
 
-# Bounded waits so final-checkpoint submissions finish reliably on clean exit without hanging training.
+# Bounded wait so final-checkpoint submissions finish reliably on clean exit without hanging training.
 FINAL_DRAIN_TIMEOUT = 300.0
-FINAL_BUSY_WAIT_TIMEOUT = 60.0
 
 
 class Coordinator:
@@ -546,6 +545,9 @@ class Coordinator:
     def __init__(self, config, training):
         self.config = config
         self.training = training
+        self._lock = threading.Lock()
+        self._worker_running = False
+        self._pending_final = []
         self.worker = None
 
     def dispatch(self, update, checkpoint, *, final=False):
@@ -561,7 +563,8 @@ class Coordinator:
 
     def drain(self, timeout=None):
         """Wait up to a bounded deadline for the active submission worker before driver exit."""
-        worker = self.worker
+        with self._lock:
+            worker = self.worker
         if worker is None or not worker.is_alive():
             return True
         budget = FINAL_DRAIN_TIMEOUT if timeout is None else timeout
@@ -569,7 +572,8 @@ class Coordinator:
         if worker.is_alive():
             logger.warning(
                 "BACKGROUND EVALUATION GAP: submission worker still active after %.1fs drain; "
-                "remaining receipts stay pending on disk",
+                "remaining receipts stay pending on disk (resubmit with "
+                "`python -m open_instruct.miles.evaluation.evaluation resubmit <receipt>`)",
                 budget,
             )
             return False
@@ -580,9 +584,12 @@ class Coordinator:
             self.config.get("final", False)
             and any(update == self.config.get("total_updates") for update, _ in milestones)
         )
-        if is_final and self.worker is not None and self.worker.is_alive():
-            self.worker.join(timeout=FINAL_BUSY_WAIT_TIMEOUT)
-        busy = self.worker is not None and self.worker.is_alive()
+        with self._lock:
+            worker_active = self._worker_running
+        # Periodic milestones stay best-effort and drop when the submitter is busy.
+        # Final milestones never drop: they queue behind the active worker so the
+        # bounded shutdown drain submits them without blocking the training loop.
+        busy = worker_active and not is_final
         receipts = []
         for index, (update, checkpoint) in enumerate(milestones):
             try:
@@ -593,11 +600,39 @@ class Coordinator:
                 logger.warning(
                     "BACKGROUND EVALUATION GAP at update %s: cannot record (%s)", update, type(error).__name__
                 )
-        if receipts:
+        if not receipts:
+            return
+        with self._lock:
+            if self._worker_running:
+                if is_final:
+                    self._pending_final.extend(receipts)
+                    return
+                for receipt, path in receipts:
+                    receipt.update(status="skipped_busy", diagnostic="Submission worker busy; milestone dropped")
+                    state.atomic_json(path, receipt)
+                return
+            self._worker_running = True
             self.worker = threading.Thread(
-                target=self._submit, args=(receipts,), daemon=True, name="miles-evaluation-submit"
+                target=self._submit_loop, args=(receipts,), daemon=True, name="miles-evaluation-submit"
             )
             self.worker.start()
+
+    def _submit_loop(self, receipts):
+        batch = receipts
+        try:
+            while batch:
+                self._submit(batch)
+                with self._lock:
+                    if self._pending_final:
+                        batch = self._pending_final
+                        self._pending_final = []
+                    else:
+                        self._worker_running = False
+                        return
+        except BaseException:
+            with self._lock:
+                self._worker_running = False
+            raise
 
     def _receipts(self, update, checkpoint, *, busy, final=False):
         if update == 0:

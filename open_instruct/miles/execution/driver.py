@@ -460,10 +460,13 @@ async def train(args, *, export_hf=None):
             "tracking close",
             timeout=shutdown.TRACKING_CLOSE_TIMEOUT,
         )
+        if coordinator is not None and failure is None:
+            try:
+                coordinator.drain()
+            except Exception:
+                logger.exception("Final background evaluation drain failed")
         if failure is None and cleanup_error is not None:
             raise cleanup_error
-    if coordinator is not None:
-        coordinator.drain()
     return {
         "completed_rollout_ids": completed,
         "num_rollout": args.num_rollout,
