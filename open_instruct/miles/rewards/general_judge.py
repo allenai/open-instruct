@@ -30,7 +30,7 @@ import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import requests
@@ -364,10 +364,11 @@ async def _score_math_with_judge(
         last_error: RuntimeError | None = None
         for attempt in range(3):
             content = None
+            attempt_config = config if attempt == 0 else replace(config, seed=config.seed + attempt)
             try:
                 executor = _get_executor(config.max_concurrent_calls)
                 content = await asyncio.get_running_loop().run_in_executor(
-                    executor, _request, config, user_prompt, system_msg
+                    executor, _request, attempt_config, user_prompt, system_msg
                 )
                 try:
                     verdict_label, is_equal = math_with_judge.parse_verdict(content)

@@ -112,7 +112,8 @@ def parse(document):
         if rubric.get("profile") not in PROFILES:
             raise InputError("rubric requires a supported judge profile")
         rubric.setdefault("max_response_tokens", 2048)
-        rubric.setdefault("temperature", 1.0)
+        default_temp = 0.2 if rubric.get("profile") == "nvidia/math-with-judge-v1" else 1.0
+        rubric.setdefault("temperature", default_temp)
         validation.integer(rubric["max_response_tokens"], f"rubrics.{name}.max_response_tokens")
         validation.number(rubric["temperature"], f"rubrics.{name}.temperature")
         if rubric["temperature"] < 0:

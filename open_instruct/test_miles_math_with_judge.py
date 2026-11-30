@@ -434,3 +434,54 @@ def test_source_preparation_nemo_math_with_judge_adapter():
     assert target == STRUCTURED_TARGET
     assert name == "math_with_judge"
     assert stratum == "nemo_math_with_judge_v1"
+
+
+def test_judging_default_temperature_for_math_with_judge():
+    parsed = judging.parse(
+        {
+            "judges": {
+                "general": {"mode": "external", "model": "Qwen/Qwen3-32B", "endpoint": "http://127.0.0.1:8000/v1"}
+            },
+            "rubrics": {
+                "math_with_judge": {"profile": math_with_judge.PROFILE},
+                "math_greedy": {"profile": math_with_judge.PROFILE, "temperature": 0.0},
+                "quality": {"profile": "open-instruct/general-quality"},
+            },
+            "judging": {"bindings": {"math_with_judge": {"judge": "general", "rubric": "math_with_judge"}}},
+        }
+    )
+    assert parsed["rubrics"]["math_with_judge"]["temperature"] == 0.2
+    assert parsed["rubrics"]["math_with_judge"]["max_response_tokens"] == 2048
+    assert parsed["rubrics"]["math_greedy"]["temperature"] == 0.0
+    assert parsed["rubrics"]["quality"]["temperature"] == 1.0
+
+
+def test_retry_steps_seed_across_attempts(binding, monkeypatch):
+    seen_seeds: list[int] = []
+
+    async def fake_symbolic(pred: str, target: str):
+        return 0.0, {"symbolic_timeouts": 0}
+
+    def fake_request(config, prompt, system_prompt=None):
+        seen_seeds.append(config.seed)
+        if len(seen_seeds) == 1:
+            raise general_judge.JudgeResponseError(
+                "judge response did not complete normally",
+                {"finish_reason": "length", "max_tokens": config.max_tokens},
+            )
+        return "My final verdict is: [[A!=B]]"
+
+    monkeypatch.setattr(math_with_judge, "symbolic_score", fake_symbolic)
+    monkeypatch.setattr(general_judge, "_request", fake_request)
+
+    sample = SimpleNamespace(response=r"The answer is \boxed{99}.", metadata={"judge_query": QUESTION})
+    score = asyncio.run(
+        general_judge.general_judge_score(
+            SimpleNamespace(seed=7, llm_judge_failure_policy="zero"), sample, name="math_with_judge", target=EXPECTED
+        )
+    )
+    assert score == 0.0
+    assert seen_seeds == [7, 8]
+    diag = sample.metadata["verifier_diagnostics"]["math_with_judge"]
+    assert diag["verdict"] == "judge_not_equal_forward"
+    assert len(diag["failed_attempts"]) == 1
