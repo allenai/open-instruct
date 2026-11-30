@@ -19,6 +19,7 @@ name = "two-node-mech"
 [model]
 # H203 SFT export (read-only shared checkpoint).
 source = "/weka/olmo-3p5-post-checkpoints/abhishekr/a4b-gpu/a4bgpu-s34521/hf_step18410"
+ignore_emo = true
 
 [output]
 root = "/weka/oe-training-default/YOUR_USERNAME/open-instruct/runs/small-two-node-mech"

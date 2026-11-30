@@ -33,6 +33,7 @@ name = "four-node"
 [model]
 # H266 SFT export (read-only shared checkpoint).
 source = "/weka/olmo-3p5-post-checkpoints/abhishekr/a4b-gpu/a4bgpu-14t-h266a20-gas6-lr1.8e-4-s34521/hf_step2692"
+ignore_emo = true
 
 [output]
 # GPU run outputs go on olmo-3p5-post-checkpoints, not oe-training-default (which filled during
