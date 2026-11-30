@@ -163,13 +163,58 @@ def model_identity(source):
     return dict(path=str(source), files=files)
 
 
+EMO_POOL_FIELDS = ("emo_min_document_expert_pool", "emo_max_document_expert_pool", "emo_eval_document_expert_pool")
+EMO_FIELDS = (*EMO_POOL_FIELDS, "emo_eos_token_id")
+
+
+def _apply_emo_policy(staging: Path, *, ignore_emo: bool) -> None:
+    """Validate or clear EMo config metadata in the staged HF checkpoint."""
+    config_path = staging / "config.json"
+    if not config_path.is_file():
+        return
+    config = json.loads(config_path.read_text())
+    if not isinstance(config, dict):
+        return
+    active_pools = {key: config[key] for key in EMO_POOL_FIELDS if config.get(key) is not None}
+    active_emo = {key: config[key] for key in EMO_FIELDS if config.get(key) is not None}
+    if active_pools and not ignore_emo:
+        formatted = ", ".join(f"{key}={value}" for key, value in active_pools.items())
+        raise InputError(
+            f"Checkpoint config.json sets EMo fields ({formatted}), which OLMo-core RL does not support. "
+            "Set model.ignore_emo = true to clear EMo metadata in the prepared copy and run standard full-expert RL."
+        )
+    if not ignore_emo:
+        return
+    eval_pool = config.get("emo_eval_document_expert_pool")
+    num_experts = config.get("n_routed_experts")
+    if eval_pool is not None and num_experts is not None and eval_pool != num_experts:
+        raise InputError(
+            f"model.ignore_emo requires emo_eval_document_expert_pool ({eval_pool}) "
+            f"to equal n_routed_experts ({num_experts})"
+        )
+    if not active_emo:
+        return
+    for key in active_emo:
+        config[key] = None
+    write_json(config_path, config)
+    formatted = ", ".join(f"{key}={value}" for key, value in active_emo.items())
+    logger.warning(
+        "Cleared EMo metadata in prepared HF config.json because model.ignore_emo=true "
+        "(running standard full-expert RL): %s",
+        formatted,
+    )
+
+
 def prepare_model(spec):
     source = Path(spec.model["source"])
     target = Path(spec.conversion["hf_output"])
     if source.resolve() == target.resolve() or source.resolve() in target.resolve().parents:
         raise InputError("Prepared model output must not be inside its read-only source")
     template = spec.model.get("hf_template")
+    ignore_emo = bool(spec.model.get("ignore_emo", False))
     identity = dict(source=model_identity(source), format=spec.model["format"], conversion=spec.conversion)
+    if ignore_emo:
+        identity["ignore_emo"] = True
     if template:
         template_path = Path(template)
         if not template_path.exists():
@@ -251,6 +296,7 @@ def prepare_model(spec):
                     )
         if model_identity(source) != identity["source"]:
             raise InputError("Source model changed during preparation")
+        _apply_emo_policy(staging, ignore_emo=ignore_emo)
         write_json(staging / marker.name, {"identity": identity, "prepared_files": model_identity(staging)["files"]})
         staging.rename(target)
     except BaseException:

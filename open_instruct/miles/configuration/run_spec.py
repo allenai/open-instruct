@@ -210,6 +210,8 @@ class RunSpec:
         for key in ("hf_template",):
             if key in model:
                 model[key] = _path(model[key], base, f"model.{key}")
+        if "ignore_emo" in model:
+            model["ignore_emo"] = _boolean(model["ignore_emo"], "model.ignore_emo")
         output = _table(document, "output", constraints.STRUCTURED_FIELDS["output"], required=True)
         output["root"] = _path(output.get("root"), base, "output.root")
         if "rollout_sample_rate" in output:

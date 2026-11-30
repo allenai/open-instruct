@@ -39,6 +39,13 @@ retain the source for the run's lifetime. Paths, descriptor, task rendering and
 chat template determine the effective model input; matching a weight filename
 alone is insufficient for a comparison.
 
+Checkpoints trained with Elastic MoE (EMo) carry non-null `emo_*` fields in
+`config.json`, which the OLMo-core RL builder rejects by default. Set
+`model.ignore_emo = true` to clear those metadata fields in the staged
+`prepared/hf/config.json` copy (leaving the source checkpoint untouched) and
+run standard full-expert RL. `model.ignore_emo = true` fails closed if
+`emo_eval_document_expert_pool` is set and does not equal `n_routed_experts`.
+
 ## Save, resume and export
 
 Core writes native distributed checkpoints synchronously. `training.save_interval`
