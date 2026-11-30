@@ -130,20 +130,27 @@ async def probe(output):
         profile = value["rubrics"][binding["rubric"]]["profile"]
         if profile == math_with_judge.PROFILE:
             probe_cases = [
-                ("Compute 2 + 2.", "4", r"Therefore the answer is \boxed{4}."),
+                ("Compute 2 + 2.", "4", r"Therefore the answer is \boxed{4}.", 1.0, {"symbolic_match"}, {0}),
                 (
                     "Find all integers m such that m == 18 (mod 19) and m == 22 (mod 23).",
                     r"\( m = 437k - 1 \) for any integer \( k \)",
                     r"The complete solution set is \boxed{m = 437k - 1 \text{ for all } k \in \mathbb{Z}}.",
+                    1.0,
+                    {"judge_equal"},
+                    {2},
                 ),
                 (
                     "Find all integers m such that m == 18 (mod 19) and m == 22 (mod 23).",
                     r"\( m = 437k - 1 \) for any integer \( k \)",
                     r"The answer is \boxed{99}.",
+                    0.0,
+                    {"judge_not_equal_forward", "judge_not_equal_reverse"},
+                    {1, 2},
                 ),
-                ("Compute 2 + 2.", "4", "The answer is 4 without a box."),
+                ("Compute 2 + 2.", "4", "The answer is 4 without a box.", 0.0, {"no_boxed_answer"}, {0}),
             ]
-            for question, expected_answer, response in probe_cases:
+            case_diagnostics = []
+            for question, expected_answer, response, _, _, _ in probe_cases:
                 sample = SimpleNamespace(response=response, metadata={"judge_query": question})
                 score = await general_judge.general_judge_score(
                     SimpleNamespace(seed=1, llm_judge_failure_policy="raise"),
@@ -152,6 +159,8 @@ async def probe(output):
                     target=expected_answer,
                 )
                 scores.append(score)
+                diag = sample.metadata["verifier_diagnostics"][name]
+                case_diagnostics.append(diag)
                 reports.append(
                     {
                         "binding": name,
@@ -162,8 +171,25 @@ async def probe(output):
                 )
             Path(output).parent.mkdir(parents=True, exist_ok=True)
             Path(output).write_text(json.dumps(reports, indent=2))
-            if scores != [1.0, 1.0, 0.0, 0.0]:
-                raise RuntimeError(f"math_with_judge contrast probe failed for {name}: {scores}")
+            for idx, ((_, _, _, expected_score, expected_verdicts, expected_calls), score, diag) in enumerate(
+                zip(probe_cases, scores, case_diagnostics)
+            ):
+                verdict = diag.get("verdict")
+                judge_calls = diag.get("judge_calls")
+                expected_called = expected_calls != {0}
+                if (
+                    score != expected_score
+                    or verdict not in expected_verdicts
+                    or judge_calls not in expected_calls
+                    or bool(diag.get("judge_called")) != expected_called
+                    or (verdict == "judge_not_equal_forward" and judge_calls != 1)
+                    or (verdict == "judge_not_equal_reverse" and judge_calls != 2)
+                ):
+                    raise RuntimeError(
+                        f"math_with_judge contrast probe case {idx} failed for {name}: "
+                        f"score={score}, verdict={verdict}, judge_called={diag.get('judge_called')}, "
+                        f"judge_calls={judge_calls}"
+                    )
             continue
         target = (
             {"kind": abstention.KIND, "question": "What is the capital of France?", "answer": "Paris."}

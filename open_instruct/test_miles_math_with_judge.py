@@ -82,7 +82,45 @@ def test_symbolic_match_short_circuits_without_calling_judge(monkeypatch, bindin
     assert diag["library_reward"] == 1.0
     assert diag["judge_called"] is False and diag["judge_calls"] == 0
     assert diag["extracted_answer"] == "4"
+    symbolic.assert_awaited_once_with(r"\boxed{4}", "4")
     request.assert_not_called()
+
+
+def test_real_symbolic_verifier_grades_only_extracted_box_on_conflict(monkeypatch, binding):
+    """P1 regression: trailing unboxed prose cannot override the extracted \\boxed{...} answer."""
+    pytest.importorskip("math_verify")
+    request = Mock(side_effect=["Different. [[A!=B]]"])
+    monkeypatch.setattr(general_judge, "_request", request)
+
+    reward, diag = _score(r"\boxed{3}. The final answer is 4.", target="4", query="Compute 2 + 2.")
+    assert reward == 0.0
+    assert diag["extracted_answer"] == "3"
+    assert diag["library_reward"] == 0.0
+    assert diag["verdict"] == "judge_not_equal_forward"
+    assert diag["judge_called"] is True and diag["judge_calls"] == 1
+    assert request.call_count == 1
+    assert "<|Start of Assistant B's Answer|>\n3\n<|End of Assistant B's Answer|>" in request.call_args.args[1]
+
+    # Converse: correct boxed answer still matches symbolically even if trailing prose disagrees.
+    no_judge = Mock(side_effect=AssertionError("Matching boxed answer should not invoke judge"))
+    monkeypatch.setattr(general_judge, "_request", no_judge)
+    reward2, diag2 = _score(r"\boxed{4}. The final answer is 3.", target="4", query="Compute 2 + 2.")
+    assert reward2 == 1.0
+    assert diag2["extracted_answer"] == "4"
+    assert diag2["verdict"] == "symbolic_match"
+    assert diag2["judge_called"] is False and diag2["judge_calls"] == 0
+    no_judge.assert_not_called()
+
+
+def test_extract_last_boxed_answer_skips_unfinished_trailing_box():
+    assert math_with_judge.extract_last_boxed_answer(r"\boxed{4}. \boxed{") == "4"
+    assert (
+        math_with_judge.extract_last_boxed_answer(r"\boxed{\frac{1}{2}} then \boxed{incomplete {nested}")
+        == r"\frac{1}{2}"
+    )
+    assert math_with_judge.extract_last_boxed_answer(r"<think>\boxed{1}</think> \boxed{4}. \boxed{") == "4"
+    assert math_with_judge.extract_last_boxed_answer(r"\boxed{4}. \boxed{}") == ""
+    assert math_with_judge.extract_last_boxed_answer(r"\boxed{unclosed") is None
 
 
 def test_symmetric_judge_rescues_equivalent_answer_in_both_orders(monkeypatch, binding):
@@ -236,7 +274,34 @@ def test_probe_exercises_all_four_math_with_judge_controls(monkeypatch, binding,
         "judge_not_equal_forward",
         "no_boxed_answer",
     ]
+    assert [r["diagnostics"]["math_with_judge"]["judge_calls"] for r in result] == [0, 2, 1, 0]
     assert request.call_count == 3
+
+
+def test_probe_rejects_wrong_route_or_call_count_even_when_scores_match(monkeypatch, binding, tmp_path):
+    monkeypatch.setattr(
+        judge_registry.request, "urlopen", lambda *a, **kw: nullcontext(io.BytesIO(b'{"data":[{"id":"judge"}]}'))
+    )
+
+    # Case 1 unexpectedly matches symbolically (0 judge calls instead of 2) -> probe must fail.
+    async def symbolic_too_broad(pred, expected):
+        return (1.0, {"symbolic_timeouts": 0}) if r"\boxed{99}" not in pred else (0.0, {"symbolic_timeouts": 0})
+
+    monkeypatch.setattr(math_with_judge, "symbolic_score", symbolic_too_broad)
+    monkeypatch.setattr(general_judge, "_request", Mock(side_effect=["[[A!=B]]"]))
+    with pytest.raises(RuntimeError, match="contrast probe case 1 failed"):
+        asyncio.run(judge_registry.probe(tmp_path / "probe_case1.json"))
+
+    # Case 0 unexpectedly falls back to the judge (2 judge calls instead of 0) -> probe must fail.
+    async def symbolic_never_matches(pred, expected):
+        return 0.0, {"symbolic_timeouts": 0}
+
+    monkeypatch.setattr(math_with_judge, "symbolic_score", symbolic_never_matches)
+    monkeypatch.setattr(
+        general_judge, "_request", Mock(side_effect=["[[A=B]]", "[[A=B]]", "[[A=B]]", "[[A=B]]", "[[A!=B]]"])
+    )
+    with pytest.raises(RuntimeError, match="contrast probe case 0 failed"):
+        asyncio.run(judge_registry.probe(tmp_path / "probe_case0.json"))
 
 
 @pytest.mark.parametrize("training", [False, True])

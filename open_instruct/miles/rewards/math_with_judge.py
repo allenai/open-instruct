@@ -69,19 +69,21 @@ def strip_thinking_traces(text: str) -> str:
 def extract_last_boxed_answer(response: str) -> str | None:
     """Extract the exact contents of the last complete ``\\boxed{...}`` after stripping thinking traces."""
     visible = strip_thinking_traces(response)
-    boxed_start = visible.rfind("\\boxed{")
-    if boxed_start < 0:
-        return None
-    content_start = boxed_start + len("\\boxed{")
-    brace_depth = 1
-    for index in range(content_start, len(visible)):
-        if visible[index] == "{":
-            brace_depth += 1
-        elif visible[index] == "}":
-            brace_depth -= 1
-            if brace_depth == 0:
-                return visible[content_start:index]
-    return None
+    search_end = len(visible)
+    while True:
+        boxed_start = visible.rfind("\\boxed{", 0, search_end)
+        if boxed_start < 0:
+            return None
+        content_start = boxed_start + len("\\boxed{")
+        brace_depth = 1
+        for index in range(content_start, len(visible)):
+            if visible[index] == "{":
+                brace_depth += 1
+            elif visible[index] == "}":
+                brace_depth -= 1
+                if brace_depth == 0:
+                    return visible[content_start:index]
+        search_end = boxed_start
 
 
 def validate_structured_target(target: Any) -> dict[str, str]:

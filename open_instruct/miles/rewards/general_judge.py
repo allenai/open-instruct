@@ -331,7 +331,10 @@ async def _score_math_with_judge(
         }
         return 0.0
 
-    library_reward, symbolic_diagnostics = await math_with_judge.symbolic_score(prediction, expected_answer)
+    # Grade the same extracted boxed answer in both symbolic and judge stages so
+    # unboxed prose elsewhere in the response cannot override the boxed answer.
+    boxed_candidate = f"\\boxed{{{answer_candidate}}}"
+    library_reward, symbolic_diagnostics = await math_with_judge.symbolic_score(boxed_candidate, expected_answer)
     symbolic_timeouts = int(symbolic_diagnostics.get("symbolic_timeouts", 0))
     if library_reward > 0.5:
         metadata.setdefault("verifier_diagnostics", {})[name] = {
