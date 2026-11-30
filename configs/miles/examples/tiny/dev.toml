@@ -8,6 +8,7 @@ name = "dev"
 
 [model]
 source = "/weka/oe-training-default/YOUR_USERNAME/open-instruct/tiny-policy-hf"
+ignore_emo = true
 
 [output]
 root = "/weka/oe-training-default/YOUR_USERNAME/open-instruct/runs/dev"

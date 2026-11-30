@@ -328,6 +328,8 @@ def test_environment_cli_overrides_preserve_name_and_ownership_validation(tmp_pa
         ({"schema_version": 2}, "schema_version"),
         ({"model": {"source": "model", "format": "megatron"}}, "Megatron"),
         ({"model": {"source": "model", "format": "olmo_core"}}, "hf_template"),
+        ({"model": {"source": "model", "ignore_emo": "true"}}, "boolean"),
+        ({"model": {"source": "model", "ignore_emo": 1}}, "boolean"),
         ({"conversion_validation": {"min_logit_cosine": 0.99}}, "parity"),
         ({"conversion": {"output": "megatron"}}, "conversion"),
         ({"trainer": {"trainer_backend": "optimized"}}, "Megatron"),
@@ -367,6 +369,15 @@ def test_native_source_template_and_final_export_are_explicit(tmp_path):
     assert run.model["hf_template"] == str(tmp_path / "template")
     assert run.plan()["stages"][-1] == "export_hf"
     assert "save_hf" not in run.compile().miles
+
+
+def test_model_ignore_emo_is_opt_in_and_omitted_by_default(tmp_path):
+    default_run = spec(tmp_path)
+    assert "ignore_emo" not in default_run.model
+    explicit_false = spec(tmp_path, model={"source": "model", "ignore_emo": False})
+    assert "ignore_emo" not in explicit_false.model
+    opt_in_run = spec(tmp_path, model={"source": "model", "ignore_emo": True})
+    assert opt_in_run.model["ignore_emo"] is True
 
 
 def test_disabled_checkpoint_cadence_and_empty_heldout(tmp_path):
