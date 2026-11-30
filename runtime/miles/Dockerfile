@@ -46,6 +46,9 @@ RUN mkdir -p /opt/core-rl/lib \
 COPY configs/miles /opt/core-rl/configs/miles
 COPY docs/miles /opt/core-rl/docs/miles
 COPY README.md /opt/core-rl/README.md
+# sglang-router re-serializes /generate bodies without the flat top-logprob flags;
+# this makes native /generate return candidates as flat base64 arrays anyway.
+ENV SGLANG_DEFAULT_FLAT_OUTPUT_TOP_LOGPROBS_B64=1
 ENV PYTHONPATH=/opt/core-rl/sources/sglang/python:/opt/core-rl/sources/olmo-sglang/src:/opt/core-rl:/opt/core-rl/sources/olmo-core/src:/opt/core-rl/sources/miles:/opt/core-rl/sources/megatron-lm:/opt/core-rl/sources/megatron-bridge/src
 WORKDIR /opt/core-rl
 RUN python -m compileall -q /opt/core-rl/open_instruct/miles /opt/core-rl/sources/olmo-core/src/olmo_core /opt/core-rl/sources/miles/miles
