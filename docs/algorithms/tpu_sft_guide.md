@@ -178,7 +178,7 @@ new or empty. Upload the shards to `gs://ai2-olmo-dev/post-training/data/<name>/
 arm and seed into 512 files with `experiments/h067/shard.py` in olmo-post-training-ledger.
 
 The tokenizer is a directory on the bucket. For Olmo 3.5, `olmo35/tok_oi35.py` saves H045's tokenizer and template
-(`allenai/dolma2-tokenizer-olmo35` @8b971706, `olmo35`). For Olmo 3, save
+(`allenai/dolma2-tokenizer-olmo35` @8b971706, using its bundled template). For Olmo 3, save
 `PreTrainedTokenizerFast.from_pretrained("allenai/olmo-3-tokenizer-instruct-dev")` (see Traps).
 
 Plain-text rows (long-context replay documents) need `scripts/tpu/maxtext/image-olmo35-dr/`: a conversation of exactly
@@ -287,7 +287,8 @@ python scripts/tpu/maxtext/olmo35/export_maxtext_to_hf.py <local dir>/model_para
   --kda-decay <bf16-grid|fp32|decay-fp32>
 ```
 
-The export must store the values the training forward used, so choose `--kda-decay` by the run:
+The exporter accepts scanned checkpoints and unscanned checkpoints such as those from the Small `8x8x48` text
+SFT overlay. Choose `--kda-decay` based on the KDA weights used in the run's forward pass:
 
 - `bf16-grid`: launched with `MAXTEXT_FORWARD_BF16_ALL_PARAMS=1` (its forward saw every weight rounded to bfloat16).
 - `fp32`: a `pre_train.train` run with `kda_conv_in_compute_dtype: false`, whose forward keeps KDA's decay and
