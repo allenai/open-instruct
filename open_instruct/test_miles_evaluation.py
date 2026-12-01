@@ -1085,7 +1085,7 @@ def test_priority_eval_deduplicates_periodic_tasks_when_beaker_specs_exist(run, 
     eval_dir = Path(run.output["root"]) / "evaluation"
     assert len(list(eval_dir.glob("*.beaker.json"))) == 1
 
-    manager.dispatch(2, checkpoint, final=final, stage_end=not final)
+    manager.dispatch_batch([(2, checkpoint)], final=final, stage_end=not final, stage_end_update=None if final else 2)
     assert manager.drain(timeout=5.0)
     assert transport.call_count == 2
     receipts = [

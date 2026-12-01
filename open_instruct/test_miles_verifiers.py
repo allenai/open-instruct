@@ -20,6 +20,9 @@ from open_instruct.miles.rewards import verifiers
         ("The change is -1.25E+3.", "-1250", 1.0),
         ("Thus .5e-2", "0.005", 1.0),
         ("The answer is 1.e3.", "1000", 1.0),
+        ("The answer is 1e999999999.", "1", 0.0),
+        ("The answer is 1e-999999999.", "0", 0.0),
+        ("The answer is 1e999999999999999999999999.", "1", 0.0),
         ("It takes 1,350 minutes", "1350", 1.0),
         ("It takes 1350 minutes", "1,350", 1.0),
         ("The total cost is $96.50", "96", 0.0),
@@ -33,6 +36,10 @@ def test_numeric_scoring_matches_shared_verifier(prediction, label, expected):
     assert ground_truth_utils.GSM8KVerifier()([], prediction, label).score == expected
     row = {"text": prediction, "finish": {"type": "stop"}}
     assert development_eval.score_one(row, {"label": label, "verifier": "gsm8k"})["score"] == expected
+
+
+def test_development_gsm8k_uses_the_same_number_pattern_as_training():
+    assert development_eval.NUMBER.pattern == ground_truth_utils.GSM8K_NUMBER.pattern
 
 
 @pytest.mark.parametrize(
@@ -90,7 +97,7 @@ def test_development_gsm8k_runs_with_only_the_standard_library():
             "-S",
             "-c",
             "import runpy, sys; scorer = runpy.run_path(sys.argv[1]); "
-            "assert scorer['score_one']({'text': '18.00', 'finish': {'type': 'stop'}}, "
+            "assert scorer['score_one']({'text': '1.8e1', 'finish': {'type': 'stop'}}, "
             "{'label': '18', 'verifier': 'gsm8k'})['score'] == 1",
             development_eval.__file__,
         ],
