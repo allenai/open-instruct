@@ -1,5 +1,5 @@
 """open-instruct SFT tokenization of Dolci-Think-SFT rows with H045's tokenizer and template
-(allenai/dolma2-tokenizer-olmo35 @8b971706, chat_template_name olmo35). Keeps N rows from a shuffled stream,
+(allenai/dolma2-tokenizer-olmo35 @8b971706, using its bundled template). Keeps N rows from a shuffled stream,
 stratified to include multi-turn and tool rows; saves the tokenizer for MaxText.
   tok_oi35.py <N> <out.jsonl> <tokenizer save dir>"""
 
@@ -7,16 +7,15 @@ import json
 import sys
 
 from datasets import load_dataset
+from transformers import PreTrainedTokenizerFast
 
 from open_instruct import dataset_transformation as dt
 
 N, out, tokdir = int(sys.argv[1]), sys.argv[2], sys.argv[3]
-tc = dt.TokenizerConfig(
-    tokenizer_name_or_path="allenai/dolma2-tokenizer-olmo35",
-    tokenizer_revision="8b9717061fae09d5be814373d189919a62a9a00d",
-    chat_template_name="olmo35",
+# This tokenizer-only revision has no model config. Load the serialized fast backend and template directly.
+tok = PreTrainedTokenizerFast.from_pretrained(
+    "allenai/dolma2-tokenizer-olmo35", revision="8b9717061fae09d5be814373d189919a62a9a00d"
 )
-tok = tc.tokenizer
 tok.save_pretrained(tokdir)
 print(
     "tokenizer",
