@@ -185,7 +185,7 @@ def _has_emo_metadata(checkpoint_dir: Path) -> bool:
 
 
 def _validate_auto_map_modules(checkpoint_dir: Path) -> None:
-    """Verify every local Python module referenced by config.json auto_map exists."""
+    """Check the local Python files Transformers needs to load the checkpoint."""
     config_path = checkpoint_dir / "config.json"
     if not config_path.is_file():
         return
@@ -195,25 +195,40 @@ def _validate_auto_map_modules(checkpoint_dir: Path) -> None:
     auto_map = config.get("auto_map")
     if not isinstance(auto_map, dict):
         return
-    missing: list[str] = []
-    seen: set[str] = set()
+    modules = set()
     for value in auto_map.values():
         entries = value if isinstance(value, list) else [value]
         for entry in entries:
-            # Skip Hub remote references ("org/repo--module.Class") and bare names.
-            if not isinstance(entry, str) or "--" in entry or "." not in entry:
+            # Hub references ("org/repo--module.Class") do not require local files.
+            if not isinstance(entry, str) or "--" in entry:
                 continue
-            module = entry.split(".", 1)[0]
-            if not module or module in seen:
-                continue
-            seen.add(module)
-            filename = f"{module}.py"
-            if not (checkpoint_dir / filename).is_file():
-                missing.append(filename)
+            module, separator, _ = entry.partition(".")
+            if module and separator:
+                modules.add(Path(f"{module}.py"))
+    if not modules:
+        return
+
+    # Use the loader's relative-import scan without importing checkpoint code.
+    dynamic_module_utils = importlib.import_module("transformers.dynamic_module_utils")
+    pending = sorted(modules)
+    seen = set()
+    missing = []
+    while pending:
+        filename = pending.pop()
+        if filename in seen:
+            continue
+        seen.add(filename)
+        if filename.is_absolute() or ".." in filename.parts:
+            raise InputError(f"HF checkpoint {checkpoint_dir} has an invalid local module path: {filename}")
+        path = checkpoint_dir / filename
+        if not path.is_file():
+            missing.append(str(filename))
+            continue
+        pending.extend(filename.parent / f"{name}.py" for name in dynamic_module_utils.get_relative_imports(path))
     if missing:
         raise InputError(
             f"HF checkpoint {checkpoint_dir} config.json auto_map references missing local module(s): "
-            f"{', '.join(missing)}. Bundle the required .py files alongside config.json before launching."
+            f"{', '.join(sorted(missing))}. Bundle the required .py files alongside config.json before launching."
         )
 
 

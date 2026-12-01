@@ -147,6 +147,25 @@ def test_prepare_model_accepts_present_or_remote_auto_map_modules(spec):
     assert (target / "modeling_olmo3moe.py").is_file()
 
 
+def test_prepare_model_checks_transitive_auto_map_imports_without_executing_code(spec):
+    source = Path(spec.model["source"])
+    (source / "config.json").write_text(
+        json.dumps({"auto_map": {"AutoModelForCausalLM": "modeling_olmo3moe.Olmo3MoeForCausalLM"}})
+    )
+    (source / "modeling_olmo3moe.py").write_text("from .moe_numerics import names\n")
+    (source / "moe_numerics.py").write_text("from .configuration_olmo3moe import config\n")
+    with pytest.raises(InputError, match=r"configuration_olmo3moe\.py"):
+        workflow.prepare_model(spec)
+    assert not Path(spec.conversion["hf_output"]).exists()
+
+    (source / "configuration_olmo3moe.py").write_text(
+        "raise RuntimeError('preparation must not import checkpoint code')\n"
+    )
+    target = Path(workflow.prepare_model(spec))
+    assert (target / "configuration_olmo3moe.py").is_file()
+    assert workflow.prepare_model(spec) == str(target)
+
+
 def test_emo_checkpoint_requires_explicit_ignore_emo(spec):
     source = Path(spec.model["source"])
     (source / "config.json").write_text(
