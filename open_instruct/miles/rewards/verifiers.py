@@ -25,7 +25,7 @@ class GSM8KVerifier(ground_truth_utils.GSM8KVerifier):
 
     def __call__(self, tokenized_prediction, prediction, label, query=None, rollout_state=None):
         response = re.sub(r"(\d),(\d)", r"\1\2", prediction)
-        numbers = re.findall(r"[-+]?(?:\d*\.\d+|\d+)", response)
+        numbers = ground_truth_utils.GSM8K_NUMBER.findall(response)
         found = _exact_number(numbers[-1]) if numbers else None
         expected = _exact_number(label)
         if found is not None and expected is not None:
