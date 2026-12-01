@@ -7,7 +7,7 @@ Measured MILES RL layouts for Olmo 3.5 Small ("Hero Small", A4B,
 [eight-node](../../configs/miles/examples/small/eight-node.toml).
 `eight-node.toml` carries the 700-update production recipe. `four-node.toml` is
 for testing only. It retains 64K context and packing with two trainer nodes,
-15 rollout engines, and an eight-update budget. `two-node-mech.toml` retains
+15 rollout engines, and the full background eval schedule. `two-node-mech.toml` retains
 the four-update H203/Dolci mechanics check. The historical timing runs below
 used earlier settings.
 
@@ -103,9 +103,8 @@ used the default head precision.
   standalone/training scoring check every update. These qualification checks add
   overhead relative to the original mechanics run and remain off in production recipes
   (which retain the default startup scoring check).
-- The eight-node production recipe requests `min_runtime = "8h"`,
-  `timeout = "200h"`, `auto_resume = true`, and `max_retries = 4` for 700 updates.
-  The four-node testing profile uses an eight-hour timeout. See [Long runs](#long-runs).
+- Both profiles request `min_runtime = "8h"`, `timeout = "200h"`,
+  `auto_resume = true`, and `max_retries = 4`. See [Long runs](#long-runs).
 
 ## Results
 
@@ -177,7 +176,7 @@ policy age, stale/unused work and judge time before selecting a production topol
 
 The four-node test uses the model, data, and optimization settings of the Small
 production recipe (validated on eight-node run `01M8G2P1HCTHGET0RE5X0E44PQ`,
-~234 s/update steady-state) with fewer rollout engines and a shorter budget.
+~234 s/update steady-state) with fewer rollout engines.
 `two-node-mech.toml` retains the PR #2271 Tiny mechanics baseline:
 
 | Setting | Shared Small settings (`four-node`, `eight-node`) | Historical Small measurements |
@@ -304,8 +303,8 @@ metric that reads exactly 0 is `train/ppo_kl`, which is expected with
 the same weights) and refresh mode's one optimizer step per collection.
 
 Longer learning runs additionally need native checkpoint/save-resume and evaluation
-checks. The eight-node starter enables bounded recovery saves. The four-node test
-writes a final native checkpoint. Their inputs have no held-out split.
+checks. The four- and eight-node profiles enable bounded recovery saves. Their
+inputs have no held-out split.
 
 ## Open items
 
@@ -317,10 +316,10 @@ writes a final native checkpoint. Their inputs have no held-out split.
 
 ## Checkpoint settings in the current starters
 
-The eight-node production recipe enables 25-update native recovery saves,
-automatic resume (`max_retries = 4`), retention of the latest two saves and 100-update
-permanent milestones, plus a final native save over `num_rollouts = 700` (~1.6 h cadence
-at ~234 s/update). The eight-update four-node test saves at the final update.
+Both profiles enable 25-update native recovery saves, automatic resume
+(`max_retries = 4`), retention of the latest two saves and 100-update permanent
+milestones, plus a final native save over `num_rollouts = 700`. The cadence is
+about 1.6 hours on eight nodes at ~234 s/update.
 The four-update two-node mechanics check disables checkpoints and resume. See
 [the shared checkpoint policy](../../configs/miles/examples/README.md#recovery-checkpoints-and-preserved-milestones).
 
@@ -363,8 +362,7 @@ again before launch with a CPU job that mounts the bucket and runs
 Run a multi-day job as one Beaker job with a `launch.timeout` longer than the expected
 run. `eight-node.toml` sets `timeout = "200h"` and `min_runtime = "8h"`.
 Eight-node updates run at ~234 s steady-state (~2.3 days for 700 updates with startup,
-saves, and HF snapshot exports). The four-node testing profile has an eight-hour
-execution timeout.
+saves, and HF snapshot exports).
 `ai2/holmes` has no maximum job duration (`beaker cluster get ai2/holmes`), so the spec
 timeout is the only limit.
 
@@ -413,9 +411,10 @@ are the ones the resumed run trained from.
 
 ### Evaluation snapshots
 
-The eight-node production config schedules the full background evaluation panel.
-The four-node test runs IFEval once at its final update to exercise submission
-and snapshot export. Background evaluation writes trainer-side HF snapshots to
+Both profiles schedule background evaluation. The four-node testing profile runs
+all 42 tasks initially and at the final update, with six canaries every 50 updates
+and the 25-task panel every 100 updates. Background evaluation writes
+trainer-side HF snapshots to
 `OUTPUT/eval-snapshots/update-NNNNNNNN/hf` (~145 GB each) without draining the
 rollout engines. Snapshot export is a synchronous trainer collective, and a failed export
 fails training. It requires an image built from main at or after #2293 (writer-only
