@@ -184,6 +184,39 @@ def _has_emo_metadata(checkpoint_dir: Path) -> bool:
     return isinstance(config, dict) and any(config.get(key) is not None for key in EMO_FIELDS)
 
 
+def _validate_auto_map_modules(checkpoint_dir: Path) -> None:
+    """Verify every local Python module referenced by config.json auto_map exists."""
+    config_path = checkpoint_dir / "config.json"
+    if not config_path.is_file():
+        return
+    config = json.loads(config_path.read_text())
+    if not isinstance(config, dict):
+        return
+    auto_map = config.get("auto_map")
+    if not isinstance(auto_map, dict):
+        return
+    missing: list[str] = []
+    seen: set[str] = set()
+    for value in auto_map.values():
+        entries = value if isinstance(value, list) else [value]
+        for entry in entries:
+            # Skip Hub remote references ("org/repo--module.Class") and bare names.
+            if not isinstance(entry, str) or "--" in entry or "." not in entry:
+                continue
+            module = entry.split(".", 1)[0]
+            if not module or module in seen:
+                continue
+            seen.add(module)
+            filename = f"{module}.py"
+            if not (checkpoint_dir / filename).is_file():
+                missing.append(filename)
+    if missing:
+        raise InputError(
+            f"HF checkpoint {checkpoint_dir} config.json auto_map references missing local module(s): "
+            f"{', '.join(missing)}. Bundle the required .py files alongside config.json before launching."
+        )
+
+
 def _apply_emo_policy(staging: Path, *, ignore_emo: bool) -> None:
     """Validate or clear EMo config metadata in the staged HF checkpoint."""
     config_path = staging / "config.json"
@@ -260,6 +293,7 @@ def prepare_model(spec):
             raise InputError("Prepared model identity changed; choose a new output.root")
         if recorded.get("prepared_files") != model_identity(target)["files"]:
             raise InputError("Prepared model files changed or lack an integrity inventory")
+        _validate_auto_map_modules(target)
         return str(target)
     if target.exists():
         raise InputError(
@@ -314,6 +348,7 @@ def prepare_model(spec):
                     )
         if model_identity(source) != identity["source"]:
             raise InputError("Source model changed during preparation")
+        _validate_auto_map_modules(staging)
         _apply_emo_policy(staging, ignore_emo=ignore_emo)
         write_json(staging / marker.name, {"identity": identity, "prepared_files": model_identity(staging)["files"]})
         staging.rename(target)

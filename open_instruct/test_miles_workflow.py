@@ -109,6 +109,44 @@ def test_incomplete_model_is_not_adopted(spec):
         workflow.prepare_model(spec)
 
 
+def test_prepare_model_rejects_missing_local_auto_map_module(spec):
+    source = Path(spec.model["source"])
+    (source / "config.json").write_text(
+        json.dumps(
+            {
+                "model_type": "olmo3moe",
+                "auto_map": {
+                    "AutoConfig": "configuration_olmo3moe.Olmo3MoeConfig",
+                    "AutoModelForCausalLM": "modeling_olmo3moe.Olmo3MoeForCausalLM",
+                },
+            }
+        )
+    )
+    (source / "configuration_olmo3moe.py").write_text("# config\n")
+    with pytest.raises(InputError, match=r"modeling_olmo3moe\.py"):
+        workflow.prepare_model(spec)
+
+
+def test_prepare_model_accepts_present_or_remote_auto_map_modules(spec):
+    source = Path(spec.model["source"])
+    (source / "config.json").write_text(
+        json.dumps(
+            {
+                "model_type": "olmo3moe",
+                "auto_map": {
+                    "AutoConfig": "configuration_olmo3moe.Olmo3MoeConfig",
+                    "AutoModelForCausalLM": "modeling_olmo3moe.Olmo3MoeForCausalLM",
+                    "AutoTokenizer": ["allenai/example--tokenization_remote.Slow", None],
+                },
+            }
+        )
+    )
+    (source / "configuration_olmo3moe.py").write_text("# config\n")
+    (source / "modeling_olmo3moe.py").write_text("# modeling\n")
+    target = Path(workflow.prepare_model(spec))
+    assert (target / "modeling_olmo3moe.py").is_file()
+
+
 def test_emo_checkpoint_requires_explicit_ignore_emo(spec):
     source = Path(spec.model["source"])
     (source / "config.json").write_text(
