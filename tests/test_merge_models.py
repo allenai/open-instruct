@@ -97,6 +97,36 @@ class TestMergeModels(unittest.TestCase):
                 # Equal weights -> average of 3, 6, 9 = 6.0
                 self.assertTrue(torch.allclose(w, torch.full((4, 4), 6.0, dtype=torch.bfloat16)))
 
+    def test_identical_bfloat16_weights_survive_three_way_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            weight = 0.050048828125
+            models = [self._make_model(tmp, str(i), weight) for i in range(3)]
+            merge_models(models, tmp / "merged")
+            with safe_open(str(tmp / "merged" / "model.safetensors"), framework="pt") as f:
+                merged = f.get_tensor("layer.weight")
+                self.assertEqual(merged.dtype, torch.bfloat16)
+                self.assertTrue(torch.all(merged == weight))
+
+    def test_local_auto_config_loads_after_merge(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            first = self._make_model(tmp, "first", 1.0)
+            other = self._make_model(tmp, "other", 2.0)
+            (first / "config.json").write_text(json.dumps({"auto_map": {"AutoConfig": "configuration_custom.Custom"}}))
+            (first / "configuration_custom.py").write_text(
+                "from transformers import PretrainedConfig\n"
+                "from .custom_defaults import MODEL_TYPE\n"
+                "class Custom(PretrainedConfig):\n"
+                "    model_type = MODEL_TYPE\n"
+            )
+            (first / "custom_defaults.py").write_text('MODEL_TYPE = "custom"\n')
+            (other / "custom_defaults.py").write_text('MODEL_TYPE = "other"\n')
+            output = tmp / "merged"
+            merge_models([first, other], output)
+            config = AutoConfig.from_pretrained(output, trust_remote_code=True, local_files_only=True)
+            self.assertEqual(config.model_type, "custom")
+
     def test_custom_weights(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
@@ -192,7 +222,7 @@ class TestMergeModelsPythia14m(unittest.TestCase):
 
             key, t1 = self._load_first_tensor(self.m1_path)
             _, t2 = self._load_first_tensor(self.m2_path)
-            expected = (t1.to(torch.bfloat16) + t2.to(torch.bfloat16)) / 2.0
+            expected = ((t1.float() + t2.float()) / 2.0).to(torch.bfloat16)
 
             with safe_open(str(output / get_safetensor_files(output)[0]), framework="pt") as f:
                 merged = f.get_tensor(key)
@@ -206,7 +236,7 @@ class TestMergeModelsPythia14m(unittest.TestCase):
 
             key, t1 = self._load_first_tensor(self.m1_path)
             _, t2 = self._load_first_tensor(self.m2_path)
-            expected = t1.to(torch.bfloat16) * 0.75 + t2.to(torch.bfloat16) * 0.25
+            expected = (t1.float() * 0.75 + t2.float() * 0.25).to(torch.bfloat16)
 
             with safe_open(str(output / get_safetensor_files(output)[0]), framework="pt") as f:
                 merged = f.get_tensor(key)

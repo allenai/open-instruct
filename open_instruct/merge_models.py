@@ -58,11 +58,12 @@ def _merge_tensors(
     """Merge tensors from multiple models using weighted averaging."""
     tensor_names = list(model_tensors[0].keys())
     merged_tensors = {}
+    accumulation_dtype = torch.promote_types(torch_dtype, torch.float32)
     for name in tensor_names:
-        merged = torch.zeros_like(model_tensors[0][name], dtype=torch_dtype)
-        for i, tensors in enumerate(model_tensors):
-            merged += tensors[name].to(torch_dtype) * model_weights[i]
-        merged_tensors[name] = merged
+        merged = torch.zeros_like(model_tensors[0][name], dtype=accumulation_dtype)
+        for tensors, weight in zip(model_tensors, model_weights):
+            merged.add_(tensors[name].to(accumulation_dtype), alpha=weight)
+        merged_tensors[name] = merged.to(torch_dtype)
     return merged_tensors
 
 
@@ -100,6 +101,12 @@ def merge_models(
         model_tensors = _load_tensors(model_paths, safetensor_file)
         merged_tensors = _merge_tensors(model_tensors, model_weights, dtype)
         save_file(merged_tensors, str(output_dir / safetensor_file))
+
+    # HF custom checkpoints keep their auto_map implementations and sibling imports
+    # beside config.json. Carry the modules from the same checkpoint as the config.
+    for module in model_paths[0].glob("*.py"):
+        if module.is_file():
+            shutil.copy(module, output_dir / module.name)
 
     # Copy config files from first model
     config_files = ["config.json", "generation_config.json", "model.safetensors.index.json"]
