@@ -184,6 +184,54 @@ def _has_emo_metadata(checkpoint_dir: Path) -> bool:
     return isinstance(config, dict) and any(config.get(key) is not None for key in EMO_FIELDS)
 
 
+def _validate_auto_map_modules(checkpoint_dir: Path) -> None:
+    """Check the local Python files for the checkpoint config and causal LM."""
+    config_path = checkpoint_dir / "config.json"
+    if not config_path.is_file():
+        return
+    config = json.loads(config_path.read_text())
+    if not isinstance(config, dict):
+        return
+    auto_map = config.get("auto_map")
+    if not isinstance(auto_map, dict):
+        return
+    modules = set()
+    # Tokenizer selection is independent and can be overridden by model.hf_template.
+    for auto_class in ("AutoConfig", "AutoModelForCausalLM"):
+        entry = auto_map.get(auto_class)
+        # Hub references ("org/repo--module.Class") do not require local files.
+        if not isinstance(entry, str) or "--" in entry:
+            continue
+        module, separator, _ = entry.partition(".")
+        if module and separator:
+            modules.add(Path(f"{module}.py"))
+    if not modules:
+        return
+
+    # Use the loader's relative-import scan without importing checkpoint code.
+    dynamic_module_utils = importlib.import_module("transformers.dynamic_module_utils")
+    pending = sorted(modules)
+    seen = set()
+    missing = []
+    while pending:
+        filename = pending.pop()
+        if filename in seen:
+            continue
+        seen.add(filename)
+        if filename.is_absolute() or ".." in filename.parts:
+            raise InputError(f"HF checkpoint {checkpoint_dir} has an invalid local module path: {filename}")
+        path = checkpoint_dir / filename
+        if not path.is_file():
+            missing.append(str(filename))
+            continue
+        pending.extend(filename.parent / f"{name}.py" for name in dynamic_module_utils.get_relative_imports(path))
+    if missing:
+        raise InputError(
+            f"HF checkpoint {checkpoint_dir} config.json auto_map references missing local module(s): "
+            f"{', '.join(sorted(missing))}. Bundle the required .py files alongside config.json before launching."
+        )
+
+
 def _apply_emo_policy(staging: Path, *, ignore_emo: bool) -> None:
     """Validate or clear EMo config metadata in the staged HF checkpoint."""
     config_path = staging / "config.json"
@@ -260,6 +308,7 @@ def prepare_model(spec):
             raise InputError("Prepared model identity changed; choose a new output.root")
         if recorded.get("prepared_files") != model_identity(target)["files"]:
             raise InputError("Prepared model files changed or lack an integrity inventory")
+        _validate_auto_map_modules(target)
         return str(target)
     if target.exists():
         raise InputError(
@@ -314,6 +363,7 @@ def prepare_model(spec):
                     )
         if model_identity(source) != identity["source"]:
             raise InputError("Source model changed during preparation")
+        _validate_auto_map_modules(staging)
         _apply_emo_policy(staging, ignore_emo=ignore_emo)
         write_json(staging / marker.name, {"identity": identity, "prepared_files": model_identity(staging)["files"]})
         staging.rename(target)

@@ -52,12 +52,14 @@ def spec(tmp_path):
     return Spec(tmp_path / "run", source)
 
 
-def test_template_directory_never_writes_through_source_links(spec, tmp_path, monkeypatch):
+@pytest.mark.parametrize("model_auto_map", [{}, {"AutoTokenizer": ["obsolete_tokenizer.Tokenizer", None]}])
+def test_template_directory_never_writes_through_source_links(spec, tmp_path, monkeypatch, model_auto_map):
     template = tmp_path / "template"
     template.mkdir()
     (template / "tokenizer_config.json").write_text('{"chat_template":"replacement"}')
     spec.model["hf_template"] = str(template)
     source = Path(spec.model["source"])
+    (source / "config.json").write_text(json.dumps({"model_type": "toy", "auto_map": model_auto_map}))
     before = {str(path.relative_to(source)): path.read_bytes() for path in source.rglob("*") if path.is_file()}
 
     class Tokenizer:
@@ -65,7 +67,7 @@ def test_template_directory_never_writes_through_source_links(spec, tmp_path, mo
 
         def save_pretrained(self, staging):
             (staging / "tokenizer.json").write_text("replacement vocab")
-            (staging / "tokenizer_config.json").write_text("replacement config")
+            (staging / "tokenizer_config.json").write_text('{"tokenizer_class":"GPT2Tokenizer"}')
             (staging / "chat_template.jinja").write_text("replacement template")
             (staging / "chat_templates").mkdir()
             (staging / "chat_templates/tool.jinja").write_text("replacement tool template")
@@ -107,6 +109,61 @@ def test_incomplete_model_is_not_adopted(spec):
     Path(spec.conversion["hf_output"]).mkdir(parents=True)
     with pytest.raises(InputError, match="incomplete"):
         workflow.prepare_model(spec)
+
+
+def test_prepare_model_rejects_missing_local_auto_map_module(spec):
+    source = Path(spec.model["source"])
+    (source / "config.json").write_text(
+        json.dumps(
+            {
+                "model_type": "olmo3moe",
+                "auto_map": {
+                    "AutoConfig": "configuration_olmo3moe.Olmo3MoeConfig",
+                    "AutoModelForCausalLM": "modeling_olmo3moe.Olmo3MoeForCausalLM",
+                },
+            }
+        )
+    )
+    (source / "configuration_olmo3moe.py").write_text("# config\n")
+    with pytest.raises(InputError, match=r"modeling_olmo3moe\.py"):
+        workflow.prepare_model(spec)
+
+
+def test_prepare_model_accepts_present_or_remote_auto_map_modules(spec):
+    source = Path(spec.model["source"])
+    (source / "config.json").write_text(
+        json.dumps(
+            {
+                "model_type": "olmo3moe",
+                "auto_map": {
+                    "AutoConfig": "allenai/example--configuration_olmo3moe.Olmo3MoeConfig",
+                    "AutoModelForCausalLM": "modeling_olmo3moe.Olmo3MoeForCausalLM",
+                },
+            }
+        )
+    )
+    (source / "modeling_olmo3moe.py").write_text("# modeling\n")
+    target = Path(workflow.prepare_model(spec))
+    assert (target / "modeling_olmo3moe.py").is_file()
+
+
+def test_prepare_model_checks_transitive_auto_map_imports_without_executing_code(spec):
+    source = Path(spec.model["source"])
+    (source / "config.json").write_text(
+        json.dumps({"auto_map": {"AutoModelForCausalLM": "modeling_olmo3moe.Olmo3MoeForCausalLM"}})
+    )
+    (source / "modeling_olmo3moe.py").write_text("from .moe_numerics import names\n")
+    (source / "moe_numerics.py").write_text("from .configuration_olmo3moe import config\n")
+    with pytest.raises(InputError, match=r"configuration_olmo3moe\.py"):
+        workflow.prepare_model(spec)
+    assert not Path(spec.conversion["hf_output"]).exists()
+
+    (source / "configuration_olmo3moe.py").write_text(
+        "raise RuntimeError('preparation must not import checkpoint code')\n"
+    )
+    target = Path(workflow.prepare_model(spec))
+    assert (target / "configuration_olmo3moe.py").is_file()
+    assert workflow.prepare_model(spec) == str(target)
 
 
 def test_emo_checkpoint_requires_explicit_ignore_emo(spec):
