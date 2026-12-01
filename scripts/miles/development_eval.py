@@ -17,7 +17,8 @@ except ModuleNotFoundError as error:
         raise
     MinervaMathScorer = Instance = LMOutput = MathExtractor = None
 
-NUMBER = re.compile(r"[-+]?\d*\.\d+|[-+]?\d+")
+# Keep this pattern in sync with ground_truth_utils.GSM8K_NUMBER.
+NUMBER = re.compile(r"[-+]?(?:(?:\d+(?:\.\d*)?|\.\d+)[eE][-+]?\d+|\d*\.\d+|\d+)")
 
 
 def gold_answers(label):

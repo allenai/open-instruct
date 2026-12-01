@@ -15,6 +15,11 @@ from open_instruct.miles.rewards import verifiers
     [
         ("The total cost is $96.00", "96", 1.0),
         ("The answer is 42", "42.0", 1.0),
+        ("The total is 1e3.", "1000", 1.0),
+        ("The total is 1e3.", "3", 0.0),
+        ("The change is -1.25E+3.", "-1250", 1.0),
+        ("Thus .5e-2", "0.005", 1.0),
+        ("The answer is 1.e3.", "1000", 1.0),
         ("It takes 1,350 minutes", "1350", 1.0),
         ("It takes 1350 minutes", "1,350", 1.0),
         ("The total cost is $96.50", "96", 0.0),
@@ -63,17 +68,18 @@ def test_development_nonfinite_values_are_not_numbers(value):
     assert development_eval._exact_number(value) is None
 
 
-def test_development_numeric_equivalence_preserves_completion_gates():
+@pytest.mark.parametrize("answer", ["18.00", "1.8e1"])
+def test_development_numeric_equivalence_preserves_completion_gates(answer):
     item = {"label": ["17", "18"], "verifier": "gsm8k"}
     for text, finish, completed in [
-        ("</think> <answer>18.00</answer>", "stop", 1),
-        ("</think> <answer>18.00</answer>", "length", 0),
-        ("18.00", "stop", 0),
+        (f"</think> <answer>{answer}</answer>", "stop", 1),
+        (f"</think> <answer>{answer}</answer>", "length", 0),
+        (answer, "stop", 0),
     ]:
         result = development_eval.score_one({"text": text, "finish": {"type": finish}}, item)
         assert result["score"] == 1
         assert result["completed_final_score"] == completed
-        assert result["scoring"]["extracted"] == "18.00"
+        assert result["scoring"]["extracted"] == answer
 
 
 def test_development_gsm8k_runs_with_only_the_standard_library():

@@ -659,6 +659,9 @@ class Coordinator:
         claimed_tasks = set()
         if eval_dir.is_dir():
             for existing_path in eval_dir.glob(f"update-{update:08d}-*.json"):
+                # Beaker submission specs share the receipt's stem, but their tasks are Beaker job specs.
+                if existing_path.name.endswith(".beaker.json"):
+                    continue
                 try:
                     existing = json.loads(existing_path.read_text())
                 except (OSError, ValueError):
