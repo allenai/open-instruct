@@ -185,7 +185,7 @@ def _has_emo_metadata(checkpoint_dir: Path) -> bool:
 
 
 def _validate_auto_map_modules(checkpoint_dir: Path) -> None:
-    """Check the local Python files Transformers needs to load the checkpoint."""
+    """Check the local Python files for the checkpoint config and causal LM."""
     config_path = checkpoint_dir / "config.json"
     if not config_path.is_file():
         return
@@ -196,15 +196,15 @@ def _validate_auto_map_modules(checkpoint_dir: Path) -> None:
     if not isinstance(auto_map, dict):
         return
     modules = set()
-    for value in auto_map.values():
-        entries = value if isinstance(value, list) else [value]
-        for entry in entries:
-            # Hub references ("org/repo--module.Class") do not require local files.
-            if not isinstance(entry, str) or "--" in entry:
-                continue
-            module, separator, _ = entry.partition(".")
-            if module and separator:
-                modules.add(Path(f"{module}.py"))
+    # Tokenizer selection is independent and can be overridden by model.hf_template.
+    for auto_class in ("AutoConfig", "AutoModelForCausalLM"):
+        entry = auto_map.get(auto_class)
+        # Hub references ("org/repo--module.Class") do not require local files.
+        if not isinstance(entry, str) or "--" in entry:
+            continue
+        module, separator, _ = entry.partition(".")
+        if module and separator:
+            modules.add(Path(f"{module}.py"))
     if not modules:
         return
 

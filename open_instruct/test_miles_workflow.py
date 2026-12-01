@@ -52,12 +52,14 @@ def spec(tmp_path):
     return Spec(tmp_path / "run", source)
 
 
-def test_template_directory_never_writes_through_source_links(spec, tmp_path, monkeypatch):
+@pytest.mark.parametrize("model_auto_map", [{}, {"AutoTokenizer": ["obsolete_tokenizer.Tokenizer", None]}])
+def test_template_directory_never_writes_through_source_links(spec, tmp_path, monkeypatch, model_auto_map):
     template = tmp_path / "template"
     template.mkdir()
     (template / "tokenizer_config.json").write_text('{"chat_template":"replacement"}')
     spec.model["hf_template"] = str(template)
     source = Path(spec.model["source"])
+    (source / "config.json").write_text(json.dumps({"model_type": "toy", "auto_map": model_auto_map}))
     before = {str(path.relative_to(source)): path.read_bytes() for path in source.rglob("*") if path.is_file()}
 
     class Tokenizer:
@@ -65,7 +67,7 @@ def test_template_directory_never_writes_through_source_links(spec, tmp_path, mo
 
         def save_pretrained(self, staging):
             (staging / "tokenizer.json").write_text("replacement vocab")
-            (staging / "tokenizer_config.json").write_text("replacement config")
+            (staging / "tokenizer_config.json").write_text('{"tokenizer_class":"GPT2Tokenizer"}')
             (staging / "chat_template.jinja").write_text("replacement template")
             (staging / "chat_templates").mkdir()
             (staging / "chat_templates/tool.jinja").write_text("replacement tool template")
@@ -134,14 +136,12 @@ def test_prepare_model_accepts_present_or_remote_auto_map_modules(spec):
             {
                 "model_type": "olmo3moe",
                 "auto_map": {
-                    "AutoConfig": "configuration_olmo3moe.Olmo3MoeConfig",
+                    "AutoConfig": "allenai/example--configuration_olmo3moe.Olmo3MoeConfig",
                     "AutoModelForCausalLM": "modeling_olmo3moe.Olmo3MoeForCausalLM",
-                    "AutoTokenizer": ["allenai/example--tokenization_remote.Slow", None],
                 },
             }
         )
     )
-    (source / "configuration_olmo3moe.py").write_text("# config\n")
     (source / "modeling_olmo3moe.py").write_text("# modeling\n")
     target = Path(workflow.prepare_model(spec))
     assert (target / "modeling_olmo3moe.py").is_file()
