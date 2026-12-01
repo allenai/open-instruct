@@ -582,6 +582,8 @@ def main(args: SFTArguments, tc: dataset_transformation.TokenizerConfig) -> None
             f"--mixer_list_splits {' '.join(args.dataset.mixer_list_splits)}",
             f"--seed {args.tracking.seed}",
         ]
+        if tc.tokenizer_revision is not None:
+            cache_args.append(f"--tokenizer_revision {shlex.quote(tc.tokenizer_revision)}")
         if tc.chat_template_name is not None:
             cache_args.append(f"--chat_template_name {tc.chat_template_name}")
         if tc.add_bos:
