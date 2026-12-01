@@ -22,6 +22,7 @@ RECEIPT_FIELDS = (
     "sample_id",
     "pool_id",
     "sampling_pool",
+    "sampling_stage",
     "sampling_priority_group",
 )
 
@@ -122,18 +123,60 @@ class PoolPromptProvider:
         self.observations = Counter()
         self.tokens = Counter()
         self.committed_update = -1
+        self.stage_index = 0
+        self.completed_stages = 0
+        self.last_commit_completed_stages = 0
+        if "stages" in self.sampling:
+            while self.completed_stages < len(self.sampling["stages"]) and not self._stage_active(
+                self.completed_stages
+            ):
+                self.completed_stages += 1
 
     def close(self):
         if self.catalog is not None:
             self.catalog.close()
 
+    def _stage_active(self, stage_index):
+        available = [name for name, provider in self.providers.items() if provider.available()]
+        if self.sampling["policy"] == "weighted":
+            weights = pool_sampling.stage_weights(self.sampling, stage_index)
+            available = [name for name in available if weights[name] > 0]
+        return available
+
+    def _stage_drained(self, stage_index):
+        # Once stage_index has monotonically advanced past a stage, late replay feedback
+        # cannot reopen it; only remaining pending selections can keep it incomplete.
+        if stage_index >= self.stage_index and self._stage_active(stage_index):
+            return False
+        name = pool_sampling.stage_name(self.sampling, stage_index)
+        return not any(entry["metadata"].get("sampling_stage") == name for entry in self.pending.values())
+
+    def _resolve_stage(self):
+        stages = self.sampling.get("stages")
+        if stages is None:
+            return 0, self._stage_active(0)
+        idx = self.stage_index
+        while idx < len(stages):
+            active = self._stage_active(idx)
+            if active:
+                return idx, active
+            if idx + 1 < len(stages) and stages[idx].get("transition") == "on_exhaustion":
+                idx += 1
+            else:
+                return idx, []
+        return len(stages) - 1, []
+
+    def active_stage(self):
+        return pool_sampling.stage_name(self.sampling, self.stage_index)
+
     def active(self):
-        return [name for name, provider in self.providers.items() if provider.available()]
+        _, active = self._resolve_stage()
+        return active
 
     def available(self):
         return bool(self.active())
 
-    def _choose_pool(self, active):
+    def _choose_pool(self, active, stage_index=0):
         if self.sampling["policy"] == "shuffle":
             offset = sum(getattr(p, "base", p).offset for p in self.providers.values())
             if offset < len(self.fresh_order):
@@ -145,6 +188,7 @@ class PoolPromptProvider:
             targets=self.targets,
             terminal=self.terminal,
             pending=self.pending,
+            stage_index=stage_index,
         )
         return self.rng.choices(active, weights=weights, k=1)[0]
 
@@ -152,13 +196,18 @@ class PoolPromptProvider:
         if type(n) is not int or n < 0:
             raise ValueError("n must be a nonnegative integer")
         result = []
+        stages_enabled = "stages" in self.sampling
         for _ in range(n):
-            active = self.active()
+            stage_index, active = self._resolve_stage()
             if not active:
                 raise StopIteration("All named pools exhausted")
-            name = self._choose_pool(active)
+            self.stage_index = stage_index
+            name = self._choose_pool(active, stage_index=stage_index)
             sample = copy.copy(self.providers[name].next_samples(1)[0])
-            sample.metadata = sample.metadata | {SELECTION_ID: self.draws}
+            extra = {SELECTION_ID: self.draws}
+            if stages_enabled:
+                extra["sampling_stage"] = pool_sampling.stage_name(self.sampling, stage_index)
+            sample.metadata = sample.metadata | extra
             if priority := self.sampling.get("priority"):
                 # Stamp the validated label for trained-exposure receipts.
                 sample.metadata["sampling_priority_group"] = pool_sampling.priority_value(
@@ -168,7 +217,9 @@ class PoolPromptProvider:
             metadata = {
                 key: sample.metadata[key]
                 for key in (*RECEIPT_FIELDS, replay_evidence.SELECTION_ID, replay_evidence.REPLAY, replay_evidence.KEY)
-                if key in sample.metadata and (key != "sampling_priority_group" or priority)
+                if key in sample.metadata
+                and (key != "sampling_priority_group" or priority)
+                and (key != "sampling_stage" or stages_enabled)
             }
             self.pending[self.draws] = {"pool": name, "active": active, "metadata": metadata}
             self.draws += 1
@@ -233,9 +284,17 @@ class PoolPromptProvider:
                     self.targets[active] += 1 / len(entry["active"])
         self.committed_update = update
         self.last_commit = list(selections)
+        if "stages" in self.sampling:
+            previous = self.completed_stages
+            stages = self.sampling["stages"]
+            while self.completed_stages < len(stages) and self._stage_drained(self.completed_stages):
+                self.completed_stages += 1
+            self.last_commit_completed_stages = self.completed_stages - previous
+        else:
+            self.last_commit_completed_stages = 0
 
     def state_dict(self):
-        return {
+        state = {
             "kind": "pools",
             "identity": copy.deepcopy(self.identity),
             "rng": self.rng.getstate(),
@@ -252,12 +311,25 @@ class PoolPromptProvider:
             "committed_update": self.committed_update,
             "last_commit": getattr(self, "last_commit", None),
         }
+        if "stages" in self.sampling:
+            state["stage_index"] = self.stage_index
+            state["completed_stages"] = self.completed_stages
+        return state
 
     def load_state_dict(self, state):
         if state.get("kind") != "pools" or state.get("identity") != self.identity:
             raise ValueError("Pool checkpoint identity mismatch")
         if set(state["providers"]) != set(self.providers):
             raise ValueError("Pool checkpoint membership mismatch")
+        stage_index = 0
+        completed_stages = 0
+        if "stages" in self.sampling:
+            stage_index = state.get("stage_index")
+            if type(stage_index) is not int or not 0 <= stage_index < len(self.sampling["stages"]):
+                raise ValueError("Invalid pool checkpoint stage index")
+            completed_stages = state.get("completed_stages")
+            if type(completed_stages) is not int or not 0 <= completed_stages <= len(self.sampling["stages"]):
+                raise ValueError("Invalid pool checkpoint completed stages")
         draws = state["draws"]
         if (
             type(draws) is not int
@@ -298,19 +370,25 @@ class PoolPromptProvider:
         for name in ("trained", "targets", "terminal", "proposed", "replay_proposed", "observations", "tokens"):
             setattr(self, name, Counter(state[name]))
         self.committed_update, self.last_commit = state["committed_update"], state["last_commit"]
+        self.stage_index = stage_index
+        self.completed_stages = completed_stages
+        self.last_commit_completed_stages = 0
 
     def selection_state_dict(self):
         # The caller holds the selection/feedback lock through delivery. Selection
         # only appends pending IDs >= draws; existing entries cannot change here.
         # Save cursors, not outstanding prompts (which can contain large test suites).
         state = {p: getattr(v, "selection_state_dict", v.state_dict)() for p, v in self.providers.items()}
-        return {
+        result = {
             "providers": state,
             "rng": self.rng.getstate(),
             "draws": self.draws,
             "proposed": dict(self.proposed),
             "replay_proposed": dict(self.replay_proposed),
         }
+        if "stages" in self.sampling:
+            result["stage_index"] = self.stage_index
+        return result
 
     def load_selection_state_dict(self, state):
         for p, v in self.providers.items():
@@ -322,6 +400,8 @@ class PoolPromptProvider:
         self.draws = state["draws"]
         self.proposed = Counter(state["proposed"])
         self.replay_proposed = Counter(state["replay_proposed"])
+        if "stages" in self.sampling:
+            self.stage_index = state["stage_index"]
 
     def metrics(self):
         pending = Counter(entry["pool"] for entry in self.pending.values())
@@ -337,6 +417,11 @@ class PoolPromptProvider:
         }
         if self.sampling["policy"] == "exposure":
             result.update({f"rollout/pool/{p}/target": self.targets[p] for p in self.providers})
+        if "stages" in self.sampling:
+            current = pool_sampling.stage_weights(self.sampling, self.stage_index)
+            result.update({f"rollout/pool/{p}/stage_weight": current[p] for p in self.providers})
+            result["rollout/pool_stage/index"] = self.stage_index
+            result["rollout/pool_stage/completed"] = self.completed_stages
         result.update({f"rollout/pool/{k}": v for k, v in self.tokens.items()})
         proposed, trained = sum(self.proposed.values()), sum(self.trained.values())
         attempted = sum(self.observations[f"{p}/attempted"] for p in self.providers)

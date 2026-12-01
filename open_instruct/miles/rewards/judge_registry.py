@@ -14,7 +14,7 @@ from types import SimpleNamespace
 from urllib import request
 
 from open_instruct.miles.errors import InputError
-from open_instruct.miles.rewards import abstention, general_judge, judging
+from open_instruct.miles.rewards import abstention, general_judge, judging, math_with_judge
 
 
 def registry():
@@ -46,9 +46,19 @@ def resolve_request(args, name, query, prediction, target, *, extract_answer=Tru
         # already selected the response view.
         prompt, digest = abstention.build_prompt(prediction, target)
         parser = abstention.KIND
+    elif kind == math_with_judge.KIND:
+        if isinstance(target, dict) and target.get("kind") == abstention.KIND:
+            raise ValueError("Abstention targets require the nvidia/qa-abstention-v1 rubric")
+        math_with_judge.resolve_target(target, query)
+        prompt, digest = None, math_with_judge.rubric_digest()
+        if digest != math_with_judge.RUBRIC_SHA256:
+            raise RuntimeError("Pinned math_with_judge rubric drift")
+        parser = math_with_judge.KIND
     else:
         if isinstance(target, dict) and target.get("kind") == abstention.KIND:
             raise ValueError("Abstention targets require the nvidia/qa-abstention-v1 rubric")
+        if isinstance(target, dict) and target.get("kind") == math_with_judge.KIND:
+            raise ValueError("math_with_judge targets require the nvidia/math-with-judge-v1 rubric")
         prompt, digest = general_judge.build_judge_prompt(
             kind, query=query, prediction=prediction, target=target, extract_answer=extract_answer
         )
@@ -86,10 +96,18 @@ def validate_data(prepared, value):
                     profile = value["rubrics"][value["bindings"][name]["rubric"]]["profile"]
                     target = verifier.get("target")
                     is_abstention = isinstance(target, dict) and target.get("kind") == abstention.KIND
+                    is_math_with_judge_dict = isinstance(target, dict) and target.get("kind") == math_with_judge.KIND
                     if (profile == abstention.PROFILE) != is_abstention:
                         raise InputError("Abstention target and rubric must be bound together")
                     if is_abstention:
                         abstention.validate_target(target)
+                    if is_math_with_judge_dict and profile != math_with_judge.PROFILE:
+                        raise InputError("math_with_judge targets require the nvidia/math-with-judge-v1 rubric")
+                    if profile == math_with_judge.PROFILE:
+                        try:
+                            math_with_judge.resolve_target(target, metadata["judge_query"])
+                        except ValueError as error:
+                            raise InputError(str(error)) from error
                     if profile != "open-instruct/general-quality" and verifier.get("target") in (None, ""):
                         raise InputError(f"{name} requires reference targets")
 
@@ -110,6 +128,69 @@ async def probe(output):
             raise RuntimeError("Judge endpoint advertises the wrong model")
         scores = []
         profile = value["rubrics"][binding["rubric"]]["profile"]
+        if profile == math_with_judge.PROFILE:
+            probe_cases = [
+                ("Compute 2 + 2.", "4", r"Therefore the answer is \boxed{4}.", 1.0, {"symbolic_match"}, {0}),
+                (
+                    "Find all integers m such that m == 18 (mod 19) and m == 22 (mod 23).",
+                    r"\( m = 437k - 1 \) for any integer \( k \)",
+                    r"The complete solution set is \boxed{m = 437k - 1 \text{ for all } k \in \mathbb{Z}}.",
+                    1.0,
+                    {"judge_equal"},
+                    {2},
+                ),
+                (
+                    "Find all integers m such that m == 18 (mod 19) and m == 22 (mod 23).",
+                    r"\( m = 437k - 1 \) for any integer \( k \)",
+                    r"The answer is \boxed{99}.",
+                    0.0,
+                    {"judge_not_equal_forward", "judge_not_equal_reverse"},
+                    {1, 2},
+                ),
+                ("Compute 2 + 2.", "4", "The answer is 4 without a box.", 0.0, {"no_boxed_answer"}, {0}),
+            ]
+            case_diagnostics = []
+            for question, expected_answer, response, _, _, _ in probe_cases:
+                sample = SimpleNamespace(response=response, metadata={"judge_query": question})
+                score = await general_judge.general_judge_score(
+                    SimpleNamespace(seed=1, llm_judge_failure_policy="raise"),
+                    sample,
+                    name=name,
+                    target=expected_answer,
+                )
+                scores.append(score)
+                diag = sample.metadata["verifier_diagnostics"][name]
+                case_diagnostics.append(diag)
+                reports.append(
+                    {
+                        "binding": name,
+                        "response": response,
+                        "score": score,
+                        "diagnostics": sample.metadata["verifier_diagnostics"],
+                    }
+                )
+            Path(output).parent.mkdir(parents=True, exist_ok=True)
+            Path(output).write_text(json.dumps(reports, indent=2))
+            for idx, ((_, _, _, expected_score, expected_verdicts, expected_calls), score, diag) in enumerate(
+                zip(probe_cases, scores, case_diagnostics)
+            ):
+                verdict = diag.get("verdict")
+                judge_calls = diag.get("judge_calls")
+                expected_called = expected_calls != {0}
+                if (
+                    score != expected_score
+                    or verdict not in expected_verdicts
+                    or judge_calls not in expected_calls
+                    or bool(diag.get("judge_called")) != expected_called
+                    or (verdict == "judge_not_equal_forward" and judge_calls != 1)
+                    or (verdict == "judge_not_equal_reverse" and judge_calls != 2)
+                ):
+                    raise RuntimeError(
+                        f"math_with_judge contrast probe case {idx} failed for {name}: "
+                        f"score={score}, verdict={verdict}, judge_called={diag.get('judge_called')}, "
+                        f"judge_calls={judge_calls}"
+                    )
+            continue
         target = (
             {"kind": abstention.KIND, "question": "What is the capital of France?", "answer": "Paris."}
             if profile == abstention.PROFILE

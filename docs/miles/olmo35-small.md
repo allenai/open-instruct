@@ -1,13 +1,15 @@
-# OLMo 3.5 Small (A4B) on B300
+# Olmo 3.5 Small (A4B) on B300
 
-Measured MILES RL layouts for OLMo 3.5 Small ("Hero Small", A4B,
+Measured MILES RL layouts for Olmo 3.5 Small ("Hero Small", A4B,
 `olmo35-small-e256k8-sh2x`) on `ai2/holmes` B300 nodes. Configs:
 [two-node-mech](../../configs/miles/examples/small/two-node-mech.toml),
 [four-node](../../configs/miles/examples/small/four-node.toml) and
-[eight-node](../../configs/miles/examples/small/eight-node.toml). The current recipes
-use the Tiny batch/LR/loss baseline from PR #2271; historical measurements below
-used the earlier settings. They run four mechanics or 30 timing updates without
-checkpoints and do not establish learning quality.
+[eight-node](../../configs/miles/examples/small/eight-node.toml).
+`eight-node.toml` carries the 700-update production recipe. `four-node.toml` is
+for testing only. It retains 64K context and packing with two trainer nodes,
+15 rollout engines, and the full background eval schedule. `two-node-mech.toml` retains
+the four-update H203/Dolci mechanics check. The historical timing runs below
+used earlier settings.
 
 The maintained Small examples opt into [FP32 vocabulary-head output](core.md#fp32-output-vocabulary-head)
 for both the trainer and SGLang. The historical timings and H253 LR comparison
@@ -15,19 +17,25 @@ used the default head precision.
 
 ## Model and start checkpoint
 
-- Start checkpoint: H203 SFT export
-  `/weka/olmo-3p5-post-checkpoints/abhishekr/a4b-gpu/a4bgpu-s34521/hf_step18410`
-  (`Olmo3MoeForCausalLM`, bf16, 72.58B parameters / 145.16 GB).
+- Start checkpoint (`four-node.toml`, `eight-node.toml`): H266 SFT export
+  `/weka/olmo-3p5-post-checkpoints/abhishekr/a4b-gpu/a4bgpu-14t-h266a20-gas6-lr1.8e-4-s34521/hf_step2692`
+  (`Olmo3MoeForCausalLM`, bf16, 72.58B parameters / 145.16 GB). `two-node-mech.toml` still
+  uses the historical H203 SFT export
+  `/weka/olmo-3p5-post-checkpoints/abhishekr/a4b-gpu/a4bgpu-s34521/hf_step18410`.
 - 40 layers: 35 KDA plus full attention at layers 7, 15, 23, 31 and 39 (NoPE, head_dim 256);
   256 routed experts top-8 (latent MoE dim 768, `moe_intermediate_size` 3072), shared expert,
   dense layer 0; hidden 1536; untied LM head.
 - Export notes: the `emo_*` fields are all null in this SFT export (the base export has
   EMo 8/256/256), so it is used as-is with no config edit. The HF config has
   `vocab_size` 100278 (LM head `[100278, 1536]`); 100352 is Core's padded size.
-- Data: robertb's H196 Dolci inputs
+- Data (`four-node.toml`, `eight-node.toml`): Tagliere v11 reviewed mixture re-rendered with the
+  H266 chat template (`reviewed_input-h266.jsonl.gz` + Tagliere v11 `verifiers.json`), sampled
+  across 8 weighted pools (math 30%, IF 20%, code 17%, tool_use 9%, long_context 9%, general 5%,
+  logic_reasoning 5%, science_knowledge 5%; seed 419), with 64K context/packing
+  (`SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN=1`) and Tagliere v11 judge bindings.
+  `two-node-mech.toml` and the historical timing runs below used robertb's H196 Dolci inputs
   (`/weka/olmo-3p5-post-checkpoints/robertb/miles/h196-dolci-control-20261113/inputs/`,
-  84,577 rendered rows). Its rendering was made for Tiny but uses the same tokenizer and chat
-  template as this export. There is no held-out split, so do not set `training.eval_interval`.
+  84,577 rendered rows). There is no held-out split, so do not set `training.eval_interval`.
 - Code verifier needs `CODE_EXECUTION_TOKEN`. The four- and eight-node recipes map it to
   `robertb_MILES_PR2178_CODE_EXECUTION_TOKEN`, the shared code-service token secret in
   `ai2/olmo-instruct`. In another workspace, create or select that workspace's secret and
@@ -42,12 +50,22 @@ used the default head precision.
 | Config | Nodes | Trainer | Engines | Judge |
 |---|---|---|---|---|
 | two-node-mech | 2 | 8 GPUs, EP8 | 7 × TP1 | 1 × Qwen3-32B |
-| four-node | 4 | 8 GPUs, EP8 | 23 × TP1 | 1 × Qwen3-32B |
+| four-node (testing only) | 4 | 16 GPUs, 2 nodes × EP8 | 15 × TP1 | 1 × Qwen3-32B |
 | eight-node | 8 | 16 GPUs, 2 nodes × EP8 | 47 × TP1 | 1 × Qwen3-32B |
 
-- Trainer (EP8, 4 nodes): peak reserved 220.5 GiB of 268.6 GiB per B300 (rank 0 peak
-  allocated 209.7 GiB). With 2 × EP8 (8 nodes): 169.7 GiB. Packs are 34,816 tokens, below the
-  OLMo-core no-grad Triton SwiGLU int32 overflow at 43,690 tokens per forward.
+- Historical runs at 34,816-token packing reserved 220.5 GiB per GPU with one EP8
+  trainer node and 169.7 GiB with two EP8 trainer nodes. At 65,536-token packing,
+  a later [one-trainer-node qualification](https://beaker.org/ex/01M8MXB2ZKJNSDYHKN18JTR530)
+  ran out of memory during the first KDA backward. The matched
+  [two-trainer-node qualification](https://beaker.org/ex/01M8N5QA11ETMZVJXYF3C2MNBG)
+  completed eight updates with seven rollout GPUs and a 237.6 GiB peak across
+  trainer ranks. The four-node testing profile with 15 rollout GPUs is unqualified.
+- For one trainer node and three inference nodes, use `trainer_num_nodes = 1`,
+  `inference.gpus = 23`, and `async_max_concurrent_samples = 5152` at R=224.
+  Start with both `trainer.packing_max_tokens` and `inference.max_context_length`
+  at 34,816 and qualify on the intended image and data. A 32,768-token response
+  cap leaves 2,048 prompt tokens. Adjust the response cap for the workload and
+  check prompt exclusions before comparing results.
 - Engine at R=96: weights 135 GB; KDA state for 128 slots 17.9 GB (SSM 17.64 + conv 0.21);
   KV for 3,342,336 tokens 63.8 GB (K 31.88 + V 31.88); about 50 GB free after pools at
   `mem_fraction_static` 0.88.
@@ -78,15 +96,15 @@ used the default head precision.
   factor 1.5, `shared_memory = "400 GiB"` and `RAY_DEFAULT_OBJECT_STORE_MAX_MEMORY_BYTES=360000000000`:
   at factor 4 and Ray's 200 GB default, routing-replay payloads in the full completed queue filled the
   producer node's object store and delivery stalled past `refresh_request_timeout` (run failed at update 7).
-- Judge: `timeout = 600` and `chat_template = "qwen3-no-thinking"`. The judge bindings use the
-  hashed verifier ids in the H196 `verifiers.json`.
+- Judge: `timeout = 600` and `chat_template = "qwen3-no-thinking"`. The four- and eight-node
+  judge bindings use the hashed verifier ids in the Tagliere v11 `verifiers.json`
+  (`two-node-mech.toml` keeps the H196 bindings).
 - `two-node-mech` enables the initial serving-weight comparison and repeats the
   standalone/training scoring check every update. These qualification checks add
-  overhead relative to the original mechanics run and remain off in timing recipes
+  overhead relative to the original mechanics run and remain off in production recipes
   (which retain the default startup scoring check).
-- The four/eight-node recipes request 4h/3h of protected runtime, respectively,
-  based on historical startup and update times plus headroom. They set a 72h/120h job
-  timeout, respectively, so a multi-day run is one job; see [Long runs](#long-runs).
+- Both profiles request `min_runtime = "8h"`, `timeout = "200h"`,
+  `auto_resume = true`, and `max_retries = 4`. See [Long runs](#long-runs).
 
 ## Results
 
@@ -110,7 +128,7 @@ figures (299/309/399/139 seconds) were not reproduced by this definition.
 | timing4n-r160, u40-49 | 4-node, R=160 | 246.8 | 69.5 | 172.3 | 10.3 | 3,414 | 0 retractions, full KV peak 55% |
 | [timing4n-r224](https://beaker.org/ex/01M7R62YRQ4PH9T5YF78MQJB8T), u30-39 | 4-node, R=224 | 350.9 (mean 401) | 171.3 | 165.3 | 11.7 | 4,094 | 883 timed-out group attempts; 40/40, then failed final drain |
 | [timing4n-r256](https://beaker.org/ex/01M7R8JNKYN72WEHXY5JGGF9MT), u30-36 | 4-node, R=256 | 313.0 | 160.7 | 152.6 | 9.8 | 4,395 | 622 timed-out group attempts; KV 100%, 51 retractions; aborted at 37/40 |
-| [timing4n-r224-t3600](https://beaker.org/ex/01M7V230Y5TM2K6J2X400XGG02), u30-39 | 4-node, R=224, request timeout 3600 s | 215.8 (mean 212.3) | 32.7 | 170.1 | 10.8 | 4,100 | 0 timeouts, 0 stale drops, KV peak 71%, 0 retractions; 40/40, then failed final drain (900 s); basis of `four-node.toml` ([W&B](https://wandb.ai/ai2-llm/open_instruct_internal/runs/6bo8weoa)) |
+| [timing4n-r224-t3600](https://beaker.org/ex/01M7V230Y5TM2K6J2X400XGG02), u30-39 | 4-node, R=224, request timeout 3600 s | 215.8 (mean 212.3) | 32.7 | 170.1 | 10.8 | 4,100 | 0 timeouts, 0 stale drops, KV peak 71%, 0 retractions; 40/40, then failed final drain (900 s); historical one-trainer-node layout ([W&B](https://wandb.ai/ai2-llm/open_instruct_internal/runs/6bo8weoa)) |
 
 The engine token rates above retain the original serving summaries; cycle and stage
 durations were audited directly. `driver_timing.jsonl`, `rollout_flow.jsonl`,
@@ -156,26 +174,29 @@ policy age, stale/unused work and judge time before selecting a production topol
 
 ### Recipe alignment
 
-All three Small recipes, including mechanics, now use the Tiny learning baseline
-from [PR #2271](https://github.com/allenai/open-instruct/pull/2271):
+The four-node test uses the model, data, and optimization settings of the Small
+production recipe (validated on eight-node run `01M8G2P1HCTHGET0RE5X0E44PQ`,
+~234 s/update steady-state) with fewer rollout engines.
+`two-node-mech.toml` retains the PR #2271 Tiny mechanics baseline:
 
-| Setting | Current Small baseline | Historical Small measurements |
+| Setting | Shared Small settings (`four-node`, `eight-node`) | Historical Small measurements |
 |---|---|---|
 | Prompts × responses per prompt | 256 × 8 | 128 × 8 |
 | Responses per optimizer update | 2,048 | 1,024 |
-| Learning rate | 6e-6, constant, no warmup | 1e-6, constant, no warmup |
+| Learning rate | 7e-6, constant, no warmup | 1e-6, constant, no warmup |
+| Context / packing length | 65,536 tokens (32K max response) | 34,816 tokens (32K max response) |
+| Policy lag / refresh controls | `max_policy_lag = 16`, `refresh_min_group_size = 6`, `max_group_retries = 5`, adaptive JIT pacing | `max_policy_lag = 12`, default retries, no JIT pacing |
 | Loss weighting | Token mean | Response mean |
 | Group-standard-deviation normalization | Off | Off |
 
 This is the starting baseline for Small; the historical throughput results do not
-measure this combination. The serving geometry is the submitted timing4n-r224-t3600 (four-node) and real-8node-b (eight-node)
-geometry. Paths, credentials, runtime budgets and mechanics qualification controls
-also have the documented changes above.
+measure this combination. The per-engine serving settings come from the submitted
+timing4n-r224-t3600 and real-8node-b runs.
 
 The completed-buffer factor is four (1,024 prompt groups / 8,192 responses) except on eight
-nodes (1.5: 384 groups / 3,072 responses). Unfinished producer budgets are 672, 5,152 and 10,528
-for the two/four/eight-node layouts, respectively (0.328, 2.516 and 5.141 optimizer batches). The
-nominal sum of unfinished budget plus completed-buffer capacity is therefore 4.328, 6.516 and
+nodes (1.5: 384 groups / 3,072 responses). Unfinished producer budgets are 672, 3,360 and 10,528
+for the two/four/eight-node layouts, respectively (0.328, 1.641 and 5.141 optimizer batches). The
+nominal sum of unfinished budget plus completed-buffer capacity is therefore 4.328, 5.641 and
 6.641 batches. Finished siblings can live outside that accounting; these figures
 are not policy-age guarantees. Inspect measured age and useful throughput when
 tuning the new baseline.
@@ -282,8 +303,8 @@ metric that reads exactly 0 is `train/ppo_kl`, which is expected with
 the same weights) and refresh mode's one optimizer step per collection.
 
 Longer learning runs additionally need native checkpoint/save-resume and evaluation
-checks. The historical timing runs disabled saving; the current four-/eight-node starters
-enable bounded recovery saves. Their inputs still have no held-out split.
+checks. The four- and eight-node profiles enable bounded recovery saves. Their
+inputs have no held-out split.
 
 ## Open items
 
@@ -295,23 +316,18 @@ enable bounded recovery saves. Their inputs still have no held-out split.
 
 ## Checkpoint settings in the current starters
 
-The four- and eight-node templates now enable 10-update native recovery saves,
-automatic resume, retention of the latest two saves and 100-update permanent
-milestones, plus a final native save. Their 30-update starting budgets therefore
-save at 10/20/30; 100-update retention becomes relevant when the run is extended.
-The four-update two-node mechanics check still disables checkpoints/resume.
-The reported historical timings used checkpoint-disabled runs and do not include
-this new save overhead or qualify restore correctness. Measure current batch 2,048
-wall time and checkpoint cost, aim for recovery saves roughly every 1–2 hours, and
-verify the first save and resume before relying on these settings for long runs.
-See [the shared checkpoint policy](../../configs/miles/examples/README.md#recovery-checkpoints-and-preserved-milestones).
+Both profiles enable 25-update native recovery saves, automatic resume
+(`max_retries = 4`), retention of the latest two saves and 100-update permanent
+milestones, plus a final native save over `num_rollouts = 700`. The cadence is
+about 1.6 hours on eight nodes at ~234 s/update.
+The four-update two-node mechanics check disables checkpoints and resume. See
+[the shared checkpoint policy](../../configs/miles/examples/README.md#recovery-checkpoints-and-preserved-milestones).
 
 ## Long runs
 
-The four- and eight-node starters are set up so that raising `training.num_rollouts`,
-and `launch.timeout` when the run is expected to exceed the starter's timeout (72h
-four-node, 120h eight-node), are the only changes a multi-day run needs. Set
-`launch.timeout` before the first launch: it is part of the resume fingerprint, so a
+The eight-node template is configured for full 700-update multi-day
+runs (`timeout = "200h"`, `min_runtime = "8h"`, `auto_resume = true`, `max_retries = 4`).
+Set `launch.timeout` before the first launch: it is part of the resume fingerprint, so a
 resubmission with a different timeout stops with "Run configuration changed". Check each
 item below before launch.
 
@@ -344,12 +360,11 @@ again before launch with a CPU job that mounts the bucket and runs
 ### Job timeout and preemption
 
 Run a multi-day job as one Beaker job with a `launch.timeout` longer than the expected
-run. `four-node.toml` sets `timeout = "72h"` and `eight-node.toml` sets `timeout = "120h"`. On 8 nodes (eight-node.toml) updates took
-~264 s vs ~402 s on 4 nodes (updates 11-30 means at batch 2,048), so a 660-update run
-is about 2.3 days on 8 nodes and 3.4 days on 4 nodes with startup (about 35-40
-minutes to the end of the first update) and saves. The eight-node run uses 120h, about
-2x its expected length; for 660 updates on 4 nodes raise it to about 96h. `ai2/holmes` has no maximum job
-duration (`beaker cluster get ai2/holmes`), so the spec timeout is the only limit.
+run. `eight-node.toml` sets `timeout = "200h"` and `min_runtime = "8h"`.
+Eight-node updates run at ~234 s steady-state (~2.3 days for 700 updates with startup,
+saves, and HF snapshot exports).
+`ai2/holmes` has no maximum job duration (`beaker cluster get ai2/holmes`), so the spec
+timeout is the only limit.
 
 Beaker cancels a job when its `timeout` expires. A canceled job is not preempted:
 `autoResume` requeues only preempted jobs, and Beaker's task retries apply only to
@@ -396,18 +411,18 @@ are the ones the resumed run trained from.
 
 ### Evaluation snapshots
 
-Each starter carries a commented `[evaluation]` block in background mode (interval
-50, final). It writes trainer-side HF snapshots to
-`OUTPUT/eval-snapshots/update-NNNNNNNN/hf` for offline evaluation, without draining the
-rollout engines. To enable it, uncomment the block and delete
-`training.skip_eval_before_train`, which selects shared-engine evaluation. Snapshot
-export is a synchronous trainer collective, and a failed export fails training. It
-requires an image built from main at or after #2293, which brought the writer-only
-HF-export memory fix (miles 9eff46a4); with older images the snapshot export can run
-out of memory. Snapshot export is not yet qualified on Small. The in-run evaluator
-must disable the prefill CUDA graph for Small, because KDA prefill-graph padding
-crashes it; the example sets `cuda_graph_backend_prefill = "disabled"` in
-`provider_kwargs`. Evaluator job failures do not affect training.
+Both profiles schedule background evaluation. The four-node testing profile runs
+all 42 tasks initially and at the final update, with six canaries every 50 updates
+and the 25-task panel every 100 updates. Background evaluation writes
+trainer-side HF snapshots to
+`OUTPUT/eval-snapshots/update-NNNNNNNN/hf` (~145 GB each) without draining the
+rollout engines. Snapshot export is a synchronous trainer collective, and a failed export
+fails training. It requires an image built from main at or after #2293 (writer-only
+HF-export memory fix, miles `9eff46a4`) and #2346 (`miles@90075d68` + `driver.py`
+boundary-export JIT pacer pause). The in-run evaluator must disable the prefill CUDA graph
+for Small, because KDA prefill-graph padding crashes it; both templates set
+`cuda_graph_backend_prefill = "disabled"` in `provider_kwargs`. Evaluator job failures do
+not affect training.
 
 ### Changing the start checkpoint
 

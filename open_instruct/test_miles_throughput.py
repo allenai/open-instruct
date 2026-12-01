@@ -301,11 +301,16 @@ def test_refresh_request_deadline_is_finite_and_positive(value):
 
 def test_group_retry_limit_defaults_to_three_and_reaches_core_arguments():
     assert CoreConfig().max_group_retries == 3
-    path = Path(__file__).resolve().parents[1] / "configs/miles/examples/small/four-node.toml"
-    assert '"max_group_retries": 3' in RunSpec.load(path).compile().arguments()[-1]
-    raised = RunSpec.load(path, ["core.max_group_retries=5"]).compile()
+    mech_path = Path(__file__).resolve().parents[1] / "configs/miles/examples/small/two-node-mech.toml"
+    assert '"max_group_retries": 3' in RunSpec.load(mech_path).compile().arguments()[-1]
+    raised = RunSpec.load(mech_path, ["core.max_group_retries=5"]).compile()
     assert raised.core.max_group_retries == 5
     assert '"max_group_retries": 5' in raised.arguments()[-1]
+    for name in ("four-node.toml", "eight-node.toml"):
+        path = Path(__file__).resolve().parents[1] / "configs/miles/examples/small" / name
+        compiled = RunSpec.load(path).compile()
+        assert compiled.core.max_group_retries == 5
+        assert '"max_group_retries": 5' in compiled.arguments()[-1]
 
 
 @pytest.mark.parametrize("value", [-1, 0, True, 2.0, "3", None])

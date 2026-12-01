@@ -11,17 +11,25 @@ before launching. The `small` family holds measured OLMo 3.5 Small
 | [tiny/node.toml](tiny/node.toml) | One eight-GPU node: 2 trainer GPUs (EP2) and 6 inference engines; no judge |
 | [tiny/three-node.toml](tiny/three-node.toml) | Three-node learning: 8 trainer GPUs (EP8, one full node), 15 inference engines and 1 judge; 24 GPUs allocated, plus background evaluation |
 | [small/two-node-mech.toml](small/two-node-mech.toml) | OLMo 3.5 Small mechanics check: 8 trainer GPUs (EP8), 7 engines, 1 judge; 4 updates |
-| [small/four-node.toml](small/four-node.toml) | Olmo 3.5 Small timing layout: 8 trainer GPUs (EP8), 23 engines (R=224), 1 judge; ~402 s/update mean at batch 2,048 (updates 11-30) |
-| [small/eight-node.toml](small/eight-node.toml) | Olmo 3.5 Small timing layout: 16 trainer GPUs (2 × EP8), 47 engines (R=224, buffer factor 1.5), 1 judge; ~264 s/update mean at batch 2,048 (updates 11-30) |
+| [small/four-node.toml](small/four-node.toml) | **Testing only.** Olmo 3.5 Small 64K test: 16 trainer GPUs (2 × EP8), 15 engines (R=224), 1 judge; full background eval schedule |
+| [small/eight-node.toml](small/eight-node.toml) | Olmo 3.5 Small production RL recipe on 8 nodes: 16 trainer GPUs (2 × EP8), 47 engines (R=224, buffer factor 1.5), 1 judge; H266 SFT, Tagliere v11 8-pool mix, 64K context/packing, LR 7e-6, adaptive JIT pacing, background eval (~234 s/update steady-state) |
 
 Use `tiny/dev.toml` for a single-GPU Tiny mechanics check and
 `small/two-node-mech.toml` for Small mechanics. Small has no single-GPU training
 recipe; the two-node layout is its smallest tested configuration.
 
-All three Small recipes use the Tiny learning baseline from
-[PR #2271](https://github.com/allenai/open-instruct/pull/2271): 256 prompts × 8
-responses, batch 2,048, constant LR 6e-6 with no warmup, and token-mean loss.
-The reported Small timings used batch 1,024, LR 1e-6 and response-mean loss;
+`small/two-node-mech.toml` keeps the Tiny learning baseline from
+[PR #2271](https://github.com/allenai/open-instruct/pull/2271) (256 prompts × 8
+responses, batch 2,048, constant LR 6e-6 with no warmup, and token-mean loss).
+`small/eight-node.toml` carries the Small production recipe: H266 SFT checkpoint,
+Tagliere v11 tempered 8-pool mixture, 256 × 8 (batch 2,048), constant LR 7e-6,
+token-mean loss, 64K context/packing, adaptive JIT pacing, 700 updates with
+25-update recovery saves, and the full background evaluation panel.
+`small/four-node.toml` retains the same model, data, context limits, and
+background eval schedule for testing. Its two trainer nodes and 15 rollout engines give it much less rollout
+capacity per trainer GPU. The config comments describe a shorter-context
+option for one trainer node and three inference nodes.
+The historical Small timings used batch 1,024, LR 1e-6 and response-mean loss;
 see the [Small audit](../../../docs/miles/olmo35-small.md#recipe-alignment).
 
 The [generated recipe tables](../../../docs/miles/configuration.md#example-recipes)
@@ -327,16 +335,17 @@ in a suite globally.
 
 ## Recovery checkpoints and preserved milestones
 
-The Tiny learning and Small four-/eight-node templates enable native recovery
-saves every **10 updates**, retain the latest **two** saves, and preserve the
-following milestones plus the final checkpoint. Automatic resume is enabled.
+The Tiny learning templates enable native recovery saves every **10 updates**
+and the Small four-/eight-node templates save every **25 updates**; all retain
+the latest **two** saves and preserve the following milestones plus the final
+checkpoint. Automatic resume is enabled.
 The short mechanics examples keep their separate checkpoint settings.
 
 | Template | Recovery interval | Preserved interval | Reason |
 |---|---:|---:|---|
 | Tiny `node` |10 updates|50 updates|Align native milestones with the existing 50-update development panel.|
 | Tiny `three-node` |10 updates|100 updates|Retain longer learning milestones; its evaluation remains initial/final.|
-| Small `four-node`, `eight-node` |10 updates|100 updates|Bound storage for long runs (~0.85 TB per save); see [Small long runs](../../../docs/miles/olmo35-small.md#long-runs).|
+| Small `four-node`, `eight-node` |25 updates|100 updates|Bound storage and save overhead over 700-update runs (~0.85 TB per save, ~1.6 h cadence on 8 nodes); see [Small long runs](../../../docs/miles/olmo35-small.md#long-runs).|
 
 Choose the recovery interval from measured **wall-clock update time**, aiming for
 roughly **1–2 hours** between saves. Ten updates is a starting point, not a timer:
