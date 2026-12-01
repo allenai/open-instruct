@@ -11,7 +11,7 @@ before launching. The `small` family holds measured OLMo 3.5 Small
 | [tiny/node.toml](tiny/node.toml) | One eight-GPU node: 2 trainer GPUs (EP2) and 6 inference engines; no judge |
 | [tiny/three-node.toml](tiny/three-node.toml) | Three-node learning: 8 trainer GPUs (EP8, one full node), 15 inference engines and 1 judge; 24 GPUs allocated, plus background evaluation |
 | [small/two-node-mech.toml](small/two-node-mech.toml) | OLMo 3.5 Small mechanics check: 8 trainer GPUs (EP8), 7 engines, 1 judge; 4 updates |
-| [small/four-node.toml](small/four-node.toml) | Olmo 3.5 Small production RL recipe on 4 nodes: 8 trainer GPUs (EP8), 23 engines (R=224), 1 judge; H266 SFT, Tagliere v11 8-pool mix, 64K context/packing, LR 7e-6, adaptive JIT pacing, background eval |
+| [small/four-node.toml](small/four-node.toml) | **Testing only.** Olmo 3.5 Small 64K test: 16 trainer GPUs (2 × EP8), 15 engines (R=224), 1 judge; full background eval schedule |
 | [small/eight-node.toml](small/eight-node.toml) | Olmo 3.5 Small production RL recipe on 8 nodes: 16 trainer GPUs (2 × EP8), 47 engines (R=224, buffer factor 1.5), 1 judge; H266 SFT, Tagliere v11 8-pool mix, 64K context/packing, LR 7e-6, adaptive JIT pacing, background eval (~234 s/update steady-state) |
 
 Use `tiny/dev.toml` for a single-GPU Tiny mechanics check and
@@ -21,12 +21,14 @@ recipe; the two-node layout is its smallest tested configuration.
 `small/two-node-mech.toml` keeps the Tiny learning baseline from
 [PR #2271](https://github.com/allenai/open-instruct/pull/2271) (256 prompts × 8
 responses, batch 2,048, constant LR 6e-6 with no warmup, and token-mean loss).
-`small/four-node.toml` and `small/eight-node.toml` carry the final Olmo 3.5 Small
-production recipe: H266 SFT checkpoint, Tagliere v11 tempered 8-pool mixture,
-256 × 8 (batch 2,048), constant LR 7e-6, token-mean loss, 64K context/packing,
-`max_policy_lag = 16`, `refresh_min_group_size = 6`, `max_group_retries = 5`,
-adaptive JIT pacing, 700 updates with 25-update recovery saves, and the 14-task
-background evaluation schedule.
+`small/eight-node.toml` carries the Small production recipe: H266 SFT checkpoint,
+Tagliere v11 tempered 8-pool mixture, 256 × 8 (batch 2,048), constant LR 7e-6,
+token-mean loss, 64K context/packing, adaptive JIT pacing, 700 updates with
+25-update recovery saves, and the full background evaluation panel.
+`small/four-node.toml` retains the same model, data, context limits, and
+background eval schedule for testing. Its two trainer nodes and 15 rollout engines give it much less rollout
+capacity per trainer GPU. The config comments describe a shorter-context
+option for one trainer node and three inference nodes.
 The historical Small timings used batch 1,024, LR 1e-6 and response-mean loss;
 see the [Small audit](../../../docs/miles/olmo35-small.md#recipe-alignment).
 

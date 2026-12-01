@@ -1,9 +1,20 @@
-# Olmo 3.5 Small ("Hero Small", A4B, olmo35-small-e256k8-sh2x) on B300: 4 nodes / 32 GPUs.
-# Final production RL recipe on 4 nodes: 8 trainer GPUs (EP8, one full node), 23 TP1 engines at
-# admission R=224, 1 Qwen3-32B judge.
-# Aligned with eight-node.toml across model, data, hyperparameters, pacing, checkpointing, records,
-# judge bindings and background evaluation; only topology-specific budgets differ (1 trainer node,
-# 23 engines, producer budget 224 x 23 = 5,152, buffer factor 4.0, shared_memory 200 GiB).
+# TESTING ONLY: Olmo 3.5 Small (A4B) on four B300 nodes.
+#
+# This profile tests 64K packing with two trainer nodes (16 GPUs, two EP8 groups),
+# 15 TP1 rollout GPUs, and one judge. It has much less rollout capacity per
+# trainer GPU than eight-node.toml (47 rollout GPUs for the same 16 trainer GPUs).
+# Use eight-node.toml for production training and throughput baselines.
+# This profile keeps the full background evaluation schedule for testing.
+#
+# For a shorter-context test on one trainer node and three inference nodes:
+#   [trainer]   trainer_num_nodes = 1, packing_max_tokens = 34816
+#   [inference] gpus = 23, max_context_length = 34816
+#   [async]     async_max_concurrent_samples = 5152 (224 x 23 engines)
+# 34,816 is a starting point from historical EP8 runs. Qualify it on the exact
+# image and workload. A 32K response cap at this context leaves only 2,048 prompt
+# tokens. Reduce max_response_length if you need more prompt room, and check the
+# counts of excluded prompts before using the shortened configuration.
+#
 # Start checkpoint: H266 SFT export hf_step2692 (HF vocab 100278, Core pads to 100352).
 # Dataset: Tagliere v11 H266-rerendered tempered 8-pool mixture (math 30%, IF 20%, code 17%,
 # tool_use 9%, long_context 9%, general 5%, logic_reasoning 5%, science_knowledge 5%; seed 419).
@@ -19,7 +30,7 @@
 #     (configs/miles/moe_configs/, from SGLang's MoE tuner).
 #   - OLMO_SGLANG_CORE_COMPAT = "rounding" (serving matches Core's bf16 rounding).
 #   - R=224 running requests with 256 mamba/KDA slots, server concurrency 448, CUDA graph decode bs 224,
-#     producer budget 224 x 23 engines = 5,152, KV pool auto-sized at mem fraction 0.92,
+#     producer budget 224 x 15 engines = 3,360, KV pool auto-sized at mem fraction 0.92,
 #     core.refresh_request_timeout = 3600 s.
 #   - Judge: timeout 600 s and chat_template "qwen3-no-thinking".
 #   - Do not set training.eval_interval.
@@ -50,8 +61,7 @@ budget = "ai2/oe-other"
 cluster = "ai2/holmes"
 priority = "high"
 min_runtime = "8h"
-# One long job for the whole run: 700 updates on 4 nodes is ~3.5-4 days including saves/exports;
-# 200h leaves generous headroom. Set it before the first launch: the timeout is part of the resume
+# Set the timeout before the first launch: it is part of the resume
 # fingerprint. Beaker cancels a job at its timeout (autoResume does not requeue it); preemptions
 # auto-resume from the last save. ai2/holmes has no maximum job duration.
 timeout = "200h"
@@ -135,7 +145,7 @@ weights = { math = 30.0, instruction_following = 20.0, code = 17.0, tool_use = 9
 learning_rate = 7e-6
 # Zero-std group filtering stays on (default), as in the measured runs.
 num_rollouts = 700
-# ~2.5-2.8 h between recovery saves on 4 nodes.
+# Measure the wall-clock recovery cadence on the intended workload.
 save_interval = 25
 
 [trainer]
@@ -144,10 +154,11 @@ gpus = 8
 expert_parallel_size = 8
 sequence_packing = true
 packing_max_tokens = 65536
+trainer_num_nodes = 2
 
 [inference]
 placement_mode = "disaggregated"
-gpus = 23
+gpus = 15
 rollout_batch_size = 256
 samples_per_prompt = 8
 global_batch_size = 2048
@@ -230,8 +241,8 @@ use_rollout_routing_replay = true
 
 [async]
 fully_async = true
-# 224 unfinished samples per engine (= admission R) x 23 engines.
-async_max_concurrent_samples = 5152
+# 224 unfinished samples per engine (= admission R) x 15 engines.
+async_max_concurrent_samples = 3360
 # Adaptive JIT retained-group pacing (opt-in; requires miles >= 90075d68).
 async_auto_jit_pacing = true
 
