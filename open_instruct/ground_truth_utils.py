@@ -213,10 +213,6 @@ def _exact_number(text: str) -> Decimal | None:
     return value if value.is_finite() else None
 
 
-# Match scientific notation before the ordinary decimal and integer forms.
-GSM8K_NUMBER = re.compile(r"[-+]?(?:(?:\d+(?:\.\d*)?|\.\d+)[eE][-+]?\d+|\d*\.\d+|\d+)")
-
-
 class GSM8KVerifier(VerifierFunction):
     """
     Verifier for GSM8K tasks that extracts the last number from the prediction
@@ -236,7 +232,8 @@ class GSM8KVerifier(VerifierFunction):
         rollout_state: dict | None = None,
     ) -> VerificationResult:
         response = re.sub(r"(\d),(\d)", r"\1\2", prediction)
-        numbers = GSM8K_NUMBER.findall(response)
+        # Preserve explicit signs on both decimals and integers when extracting the final answer.
+        numbers = re.findall(r"[-+]?(?:\d*\.\d+|\d+)", response)
         extracted = numbers[-1] if numbers else response
         found, expected = (_exact_number(extracted) if numbers else None), _exact_number(label)
         if found is not None and expected is not None:
