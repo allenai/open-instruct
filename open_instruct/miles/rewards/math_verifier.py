@@ -126,7 +126,7 @@ def _legacy_compare(answer: str, reference: str, diagnostics: dict[str, int]) ->
     return same_sides(answer_parts) or (len(expected_parts) == 2 and same_sides(answer_parts[::-1]))
 
 
-def score(prediction: str, label: str, diagnostics: dict[str, int]) -> float:
+def score(prediction: str, label: str, diagnostics: dict[str, int], *, latex_only: bool = False) -> float:
     """Score on a process main thread; async callers must use process isolation."""
     if threading.current_thread() is not threading.main_thread():
         raise RuntimeError("Math-Verify requires a main thread; use MathVerifier.async_call for async grading")
@@ -140,14 +140,18 @@ def score(prediction: str, label: str, diagnostics: dict[str, int]) -> float:
         return 0.0
     # Boxes remain eligible, but incidental numbers/LaTeX in unfinished reasoning
     # must not become answers. Strip formatting so **Answer:** still anchors.
-    target = _parse(
-        _BOLD.sub(r"\1", prediction),
-        (
+    # Callers grading a pre-extracted \boxed{...} with a judge fallback can pass
+    # latex_only=True to omit prose-phrase expression extraction while keeping
+    # default LaTeX normalization (including units).
+    extraction_configs = (
+        (math_verify.LatexExtractionConfig(try_extract_without_anchor=False),)
+        if latex_only
+        else (
             math_verify.ExprExtractionConfig(try_extract_without_anchor=False),
             math_verify.LatexExtractionConfig(try_extract_without_anchor=False),
-        ),
-        diagnostics,
+        )
     )
+    target = _parse(_BOLD.sub(r"\1", prediction), extraction_configs, diagnostics)
     if not target:
         return 0.0
     guarded = False
@@ -239,3 +243,19 @@ class MathVerifier(ground_truth_utils.MathVerifier):
             reasoning=getattr(result, "reasoning", None),
             diagnostics=result.diagnostics,
         )
+
+
+class BoxedLatexMathVerifier(MathVerifier):
+    """LaTeX-only symbolic verifier for pre-extracted \\boxed{...} candidates with judge fallback."""
+
+    def __call__(
+        self,
+        tokenized_prediction: list[int],
+        prediction: str,
+        label: str,
+        query: str | None = None,
+        rollout_state: dict | None = None,
+    ) -> ground_truth_utils.VerificationResult:
+        diagnostics = {"symbolic_timeouts": 0}
+        value = score(prediction, label, diagnostics, latex_only=True)
+        return ground_truth_utils.VerificationResult(score=value, diagnostics=diagnostics)
