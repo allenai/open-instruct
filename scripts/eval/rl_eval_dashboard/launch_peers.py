@@ -59,6 +59,8 @@ INSTALL = (
     " > /tmp/cuda-constraints.txt && cd /gantry-runtime"
     " && uv pip install -e '.[s3,sglang,beaker]' -c /tmp/cuda-constraints.txt"
     " && uv pip install 'antlr4-python3-runtime>=4.11,<4.12' -c /tmp/cuda-constraints.txt"
+    # WildGuard ships only a SentencePiece tokenizer.model, which transformers cannot read without these.
+    " && uv pip install sentencepiece protobuf -c /tmp/cuda-constraints.txt"
 )
 
 
