@@ -38,6 +38,8 @@ MODELS = {
         "a9904d24bcc1d289a1950fa9d2b978c47cf903b9",
     ),
 }
+# Olmo 3.1 32B Think is trained to 65,536 tokens, and SGLang refuses a larger context for it.
+CONTEXT_LENGTH = {"olmo3_32b_think": "65536"}
 PROVIDER = {
     "provider.kind": "sglang",
     "provider.kwargs.tensor_parallel_size": "1",
@@ -57,7 +59,7 @@ INSTALL = (
     "export UV_PROJECT_ENVIRONMENT=/opt/venv && export UV_CACHE_DIR=/weka/oe-eval-default/olmo-eval-pypi-cache"
     " && uv pip freeze -q | grep -E '^(torch(==| @ )|nvidia-)' | grep -vE '^nvidia-cutlass-dsl'"
     " > /tmp/cuda-constraints.txt && cd /gantry-runtime"
-    " && uv pip install -e '.[s3,sglang,beaker]' -c /tmp/cuda-constraints.txt"
+    " && uv pip install -e '.[s3,sglang,beaker{extras}]' -c /tmp/cuda-constraints.txt"
     " && uv pip install 'antlr4-python3-runtime>=4.11,<4.12' -c /tmp/cuda-constraints.txt"
 )
 
@@ -71,7 +73,7 @@ SCICODE_H5 = (
 )
 SCICODE_SCRIPT = """set -euo pipefail
 python -m sglang.launch_server --model-path {model} --revision {revision} --host 127.0.0.1 --port 30000 \
-  --dtype bfloat16 --context-length 262144 --mem-fraction-static 0.8 --max-running-requests 256 \
+  --dtype bfloat16 --context-length {context} --mem-fraction-static 0.8 --max-running-requests 256 \
   --chunked-prefill-size 8192 --disable-radix-cache --cuda-graph-backend-prefill disabled \
   --moe-runner-backend triton --log-level info > /results/sglang-server.log 2>&1 &
 server=$!
@@ -95,11 +97,12 @@ def cell_name(group: str, short: str, task: str) -> str:
 def build_spec(args: argparse.Namespace, model_key: str, task: str) -> tuple[str, dict]:
     short, model, revision = MODELS[model_key]
     name = cell_name(args.group, short, task)
-    overrides = {**PROVIDER, "provider.revision": revision}
+    context = CONTEXT_LENGTH.get(model_key, PROVIDER["provider.max_model_len"])
+    overrides = {**PROVIDER, "provider.max_model_len": context, "provider.revision": revision}
     overrides.update(item.split("=", 1) for item in args.override)
     run = ["bash", "/gantry-runtime/src/olmo_eval/launch/beaker/scripts/cuda13_driver"]
     if task == "scicode":
-        script = SCICODE_SCRIPT.format(model=model, revision=revision, h5=SCICODE_H5)
+        script = SCICODE_SCRIPT.format(model=model, revision=revision, h5=SCICODE_H5, context=context)
         return name, cell_spec(args, model, task, [*run, "bash", "-c", script])
     run += ["olmo-eval", "run", "-m", model, "-t", task]
     # olmo-eval binds each -o to the nearest preceding -t or --harness.
@@ -121,7 +124,8 @@ def cell_spec(args: argparse.Namespace, model: str, task: str, command: list[str
         "GANTRY_RUNTIME_DIR": "/gantry-runtime",
         "GANTRY_EXEC_METHOD": "exec",
         "GANTRY_NO_PYTHON": "1",
-        "GANTRY_INSTALL_CMD": INSTALL,
+        # SciCode runs generated code in a sandbox, which needs swe-rex from the sandbox extra.
+        "GANTRY_INSTALL_CMD": INSTALL.format(extras=",sandbox" if task == "scicode" else ""),
         "BEAKER_AUTHOR": args.user,
         "BEAKER_WORKSPACE": args.workspace,
         "OLMO_CONTAINER_RUNTIME": "podman",
