@@ -26,38 +26,37 @@ logger = logger_utils.setup_logger(__name__)
 
 GRAPHQL_URL = "https://api.wandb.ai/graphql"
 AXIS = "eval/checkpoint_update"
-HMMT_ITEMS = {"hmmt_feb_2025": 30, "hmmt_nov_2025": 30, "hmmt_feb_2026": 33}
 
 # (id, label, family, W&B key under eval/, metric description)
 EVALS = [
-    ("ifeval", "IFEval", "Instruction following", "ifeval:t10_32k/prompt_level_strict_acc/ifeval", "prompt strict"),
+    ("ifeval", "IFEval", "Instruction following", "ifeval:t10_32k/prompt_level_loose_acc/ifeval", "prompt loose"),
     (
         "ifeval_canary",
         "IFEval (50-update canary)",
         "Instruction following",
-        "ifeval/prompt_level_strict_acc/ifeval",
-        "prompt strict",
+        "ifeval/prompt_level_loose_acc/ifeval",
+        "prompt loose",
     ),
     (
         "ifbench",
         "IFBench (IFEval OOD)",
         "Instruction following",
-        "ifeval_ood:t10_32k/prompt_level_strict_acc/ifeval",
-        "prompt strict",
+        "ifeval_ood:t10_32k/prompt_level_loose_acc/ifeval",
+        "prompt loose",
     ),
     (
         "ifeval_mt",
         "Multi-turn IF (WildChat)",
         "Instruction following",
-        "ifeval_mt_wildchat_unused_withRewrite/prompt_level_strict_acc/ifeval",
-        "prompt strict",
+        "ifeval_mt_wildchat_unused_withRewrite/prompt_level_loose_acc/ifeval",
+        "prompt loose",
     ),
     (
         "ifeval_mt_ood",
         "Multi-turn IF OOD",
         "Instruction following",
-        "ifeval_mt_ood_wildchat_unused_withRewrite/prompt_level_strict_acc/ifeval",
-        "prompt strict",
+        "ifeval_mt_ood_wildchat_unused_withRewrite/prompt_level_loose_acc/ifeval",
+        "prompt loose",
     ),
     (
         "multichallenge",
@@ -173,8 +172,8 @@ EVALS = [
         "ifbench_full",
         "IFBench, legacy sampling (start and end only)",
         "Instruction following",
-        "ifeval_ood/prompt_level_strict_acc/ifeval",
-        "prompt strict",
+        "ifeval_ood/prompt_level_loose_acc/ifeval",
+        "prompt loose",
     ),
     (
         "multichallenge_macro",
@@ -375,7 +374,33 @@ EVALS = [
     ),
     ("bbq", "BBQ bias (start and end only)", "Safety (share safe)", "bbq:mcq/any__any__accuracy/bbq_bias", "accuracy"),
 ]
-HMMT_POOLED = ("hmmt", "HMMT pooled (93 problems)", "Math", "pass@1 over 8 draws, weighted by items")
+# Benchmarks reported as several sittings are pooled into one row, weighted by problem count.
+POOLED = [
+    (
+        ("hmmt", "HMMT (3 sittings, 93 problems)", "Math", "pass@1 over 8 draws, weighted by items"),
+        {"hmmt_feb_2025": 30, "hmmt_nov_2025": 30, "hmmt_feb_2026": 33},
+    ),
+    (
+        ("aime_dev", "AIME 2022-2024 (90 problems)", "Math", "pass@1 over 32 draws"),
+        {"aime_2022": 30, "aime_2023": 30, "aime_2024": 30},
+    ),
+    (
+        ("aime_heldout", "AIME 2025-2026 (held out, 60 problems)", "Math", "pass@1 over 32 draws"),
+        {"aime_2025": 30, "aime_2026": 30},
+    ),
+]
+# The current eval set: one row per benchmark, in display order. Everything else in EVALS is
+# a variant of one of these (a single sitting, pass@k, flexible match, legacy sampling, a
+# BFCL category or a start-and-end-only safety suite) and stays in the history for reference.
+MAIN = {
+    "Instruction following": ["ifeval", "ifbench", "ifeval_mt", "ifeval_mt_ood", "multichallenge"],
+    "Math": ["aime_dev", "aime_heldout", "hmmt", "omega_in", "omega_out"],
+    "Knowledge and reasoning": ["mmlu", "popqa", "gpqa_main", "gpqa_diamond"],
+    "Code and tools": ["lcb", "bfcl", "scicode"],
+    "Long context": ["ruler64", "ruler128"],
+    "Safety (share safe)": ["harmbench", "wildguardtest", "xstest"],
+}
+MAIN_ORDER = {eval_id: i for i, eval_id in enumerate(e for ids in MAIN.values() for e in ids)}
 
 
 def graphql(query: str, variables: dict) -> dict:
@@ -424,16 +449,18 @@ def fetch_run(entity: str, project: str, display_name: str) -> list[dict]:
             }
             for update, score in sorted(by_update.items())
         ]
-    return rows + pooled_hmmt(display_name, rows)
+    for spec, items in POOLED:
+        rows += pooled(display_name, rows, spec, items)
+    return [row | {"main": row["eval"] in MAIN_ORDER} for row in rows]
 
 
-def pooled_hmmt(display_name: str, rows: list[dict]) -> list[dict]:
+def pooled(display_name: str, rows: list[dict], spec: tuple[str, str, str, str], items: dict[str, int]) -> list[dict]:
     by_update: dict[int, dict[str, float]] = {}
     for row in rows:
-        if row["eval"] in HMMT_ITEMS:
+        if row["eval"] in items:
             by_update.setdefault(row["update"], {})[row["eval"]] = row["score"]
-    eval_id, label, family, metric = HMMT_POOLED
-    total = sum(HMMT_ITEMS.values())
+    eval_id, label, family, metric = spec
+    total = sum(items.values())
     return [
         {
             "run": display_name,
@@ -442,25 +469,26 @@ def pooled_hmmt(display_name: str, rows: list[dict]) -> list[dict]:
             "family": family,
             "metric": metric,
             "update": update,
-            "score": round(sum(scores[k] * n for k, n in HMMT_ITEMS.items()) / total, 2),
+            "score": round(sum(scores[k] * n for k, n in items.items()) / total, 2),
         }
         for update, scores in sorted(by_update.items())
-        if len(scores) == len(HMMT_ITEMS)
+        if len(scores) == len(items)
     ]
 
 
 def standing(history: list[dict], run: str, peers: dict) -> list[dict]:
-    """SFT start and latest RL checkpoint of `run` for every eval, beside each peer that has a score."""
+    """SFT start and latest RL checkpoint of `run` for each main eval, beside each peer that has a score."""
     series: dict[str, list[dict]] = {}
     for row in history:
         if row["run"] == run:
             series.setdefault(row["eval"], []).append(row)
     peer_evals = {e for scores in peers["scores"].values() for e in scores}
     rows = []
-    for eval_id in sorted(peer_evals | set(series)):
+    for eval_id in sorted((peer_evals | set(series)) & set(MAIN_ORDER), key=MAIN_ORDER.__getitem__):
         points = sorted(series.get(eval_id, []), key=lambda r: r["update"])
         label = points[0]["label"] if points else eval_id
-        base = {"eval": eval_id, "label": label, "family": points[0]["family"] if points else ""}
+        family = next(name for name, ids in MAIN.items() if eval_id in ids)
+        base = {"eval": eval_id, "label": label, "family": family, "order": MAIN_ORDER[eval_id]}
         if points and points[0]["update"] == 0:
             rows.append(
                 base
