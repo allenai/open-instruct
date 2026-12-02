@@ -377,6 +377,9 @@ def compute_reference_cache_hash(args: DPOExperimentConfig, tc: TokenizerConfig)
         "use_lora": args.use_lora,
         "use_qlora": args.use_qlora,
     }
+    if args.packing:
+        # Older packed caches scored the first rejected sequence with chosen padding in its attention context.
+        config["packed_layout_version"] = 2
     if args.max_train_samples is not None:
         # A subset is drawn after shuffling, so which rows it holds depends on the seed.
         # Kept out of the full-dataset hash, which is seed-independent.
