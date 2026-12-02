@@ -405,12 +405,14 @@ POOLED = [
 # BFCL category or a start-and-end-only safety suite) and stays in the history for reference.
 MAIN = {
     "Instruction following": ["ifeval", "ifbench", "ifeval_mt", "ifeval_mt_ood", "multichallenge"],
-    "Math": ["aime_dev", "aime_heldout", "hmmt", "omega_in", "omega_out"],
+    "Math": ["aime_dev", "aime_dev_65k", "aime_heldout", "hmmt", "omega_in", "omega_out"],
     "Knowledge and reasoning": ["mmlu", "popqa", "gpqa_main", "gpqa_diamond"],
     "Code and tools": ["lcb", "bfcl", "scicode"],
     "Long context": ["ruler64", "ruler128"],
     "Safety (share safe)": ["harmbench", "wildguardtest", "xstest"],
 }
+# Evals that have no W&B series: every score, Small's included, comes from peers.json.
+PEER_ONLY_LABELS = {"aime_dev_65k": "AIME 2022-2024, 64K output budget"}
 MAIN_ORDER = {eval_id: i for i, eval_id in enumerate(e for ids in MAIN.values() for e in ids)}
 
 
@@ -505,7 +507,7 @@ def standing(history: list[dict], run: str, peers: dict) -> list[dict]:
     rows = []
     for eval_id in sorted((peer_evals | set(series)) & set(MAIN_ORDER), key=MAIN_ORDER.__getitem__):
         points = sorted(series.get(eval_id, []), key=lambda r: r["update"])
-        label = points[0]["label"] if points else eval_id
+        label = points[0]["label"] if points else PEER_ONLY_LABELS.get(eval_id, eval_id)
         family = next(name for name, ids in MAIN.items() if eval_id in ids)
         base = {"eval": eval_id, "label": label, "family": family, "order": MAIN_ORDER[eval_id]}
         if points and points[0]["update"] == 0:
