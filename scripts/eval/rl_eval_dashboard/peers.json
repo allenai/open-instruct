@@ -25,6 +25,11 @@
       "label": "Olmo 3.5 Small, RL",
       "stage": "SFT + RL (in progress)",
       "source": "small-rl-65k cells in ai2/olmo-rl (2 Dec 2026), h269 RL update 200, our harness"
+    },
+    "olmo31_32b_think": {
+      "label": "Olmo 3.1 32B Think",
+      "stage": "Previous generation, dense 32B (not a size peer)",
+      "source": "peer-rl-v6 and peer-rl-calib2 cells in ai2/olmo-rl (2 Dec 2026), our harness, 65,536-token context"
     }
   },
   "scores": {
@@ -484,6 +489,104 @@
       "aime_dev_65k_p32": [
         87.78,
         0.0
+      ]
+    },
+    "olmo31_32b_think": {
+      "ifbench": [
+        70.0,
+        0.0
+      ],
+      "ifeval_mt": [
+        91.88,
+        0.1
+      ],
+      "ifeval_mt_ood": [
+        74.62,
+        0.2
+      ],
+      "multichallenge": [
+        53.01,
+        0.0
+      ],
+      "popqa": [
+        29.7,
+        0.0
+      ],
+      "gpqa_main": [
+        57.81,
+        0.0
+      ],
+      "gpqa_diamond": [
+        54.55,
+        0.0
+      ],
+      "omega_in": [
+        41.0,
+        2.6
+      ],
+      "omega_out": [
+        43.8,
+        2.0
+      ],
+      "mmlu": [
+        86.65,
+        0.0
+      ],
+      "hmmt": [
+        56.45,
+        10.9
+      ],
+      "aime_2022": [
+        77.92,
+        8.0
+      ],
+      "aime_2022_p32": [
+        96.67,
+        8.0
+      ],
+      "aime_2023": [
+        81.15,
+        7.1
+      ],
+      "aime_2023_p32": [
+        90.0,
+        7.1
+      ],
+      "aime_2024": [
+        80.31,
+        6.5
+      ],
+      "aime_2024_p32": [
+        93.33,
+        6.5
+      ],
+      "aime_2025": [
+        77.19,
+        5.6
+      ],
+      "aime_2025_p32": [
+        86.67,
+        5.6
+      ],
+      "aime_2026": [
+        76.67,
+        6.9
+      ],
+      "aime_2026_p32": [
+        90.0,
+        6.9
+      ],
+      "aime_dev": [
+        79.79,
+        7.2
+      ],
+      "aime_heldout": [
+        76.93,
+        6.2
+      ],
+      "ifeval": [
+        92.98,
+        0.2
       ]
     }
   }
