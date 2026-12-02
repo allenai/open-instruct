@@ -151,7 +151,7 @@ All notable changes to this project will be documented in this file.
 - Add `--use_cpu_adam` to GRPO to use DeepSpeed's `DeepSpeedCPUAdam` instead of `torch.optim.AdamW`. It requires a DeepSpeed stage and `--deepspeed_offload_optimizer` (the config is rejected otherwise, since `DeepSpeedCPUAdam` only steps CPU parameters), and `--deepspeed_offload_param` now requires `--deepspeed_stage 3` (https://github.com/allenai/open-instruct/pull/1654).
 
 ### Fixed
-- Route partial reference matches to the equivalence judge in the opt-in MILES math-with-judge reward.
+- Route partial reference matches to the equivalence judge in the opt-in MILES math-with-judge reward (https://github.com/allenai/open-instruct/pull/2366).
 - Fix silent routed-expert weight corruption during TP2 MILES policy updates with Core compatibility disabled (https://github.com/allenai/open-instruct/pull/2335).
 - Preload a shim into the MILES sgl-router process that ignores its 30 s `TCP_USER_TIMEOUT`, which reset healthy in-flight `/generate` calls after a lost keepalive probe and failed whole groups with router 500s (https://github.com/allenai/open-instruct/pull/2311).
 - Default MILES SciCode reference data to the SCICODE_H5PY_HOST_PATH Beaker secret, resolve and check the file before inference, and reject unresolved explicit path overrides before launch (https://github.com/allenai/open-instruct/pull/2260).
