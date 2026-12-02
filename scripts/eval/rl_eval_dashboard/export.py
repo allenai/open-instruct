@@ -450,17 +450,17 @@ def pooled_hmmt(display_name: str, rows: list[dict]) -> list[dict]:
 
 
 def standing(history: list[dict], run: str, peers: dict) -> list[dict]:
-    """SFT start and latest RL checkpoint of `run` beside each peer, for every eval a peer has."""
+    """SFT start and latest RL checkpoint of `run` for every eval, beside each peer that has a score."""
     series: dict[str, list[dict]] = {}
     for row in history:
         if row["run"] == run:
             series.setdefault(row["eval"], []).append(row)
     peer_evals = {e for scores in peers["scores"].values() for e in scores}
     rows = []
-    for eval_id in sorted(peer_evals):
+    for eval_id in sorted(peer_evals | set(series)):
         points = sorted(series.get(eval_id, []), key=lambda r: r["update"])
         label = points[0]["label"] if points else eval_id
-        base = {"eval": eval_id, "label": label}
+        base = {"eval": eval_id, "label": label, "family": points[0]["family"] if points else ""}
         if points and points[0]["update"] == 0:
             rows.append(
                 base
