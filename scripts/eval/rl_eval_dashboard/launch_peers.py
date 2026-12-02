@@ -30,6 +30,7 @@ IMAGE = "01M5VBMKPG8BX4BVJBGVBMF64V"
 GANTRY_DATASET = "01KPC90ZVKH5AF7CG61HPXEPG3"
 OLMO_EVAL_REF = "0d771a9208161201cca4c7b11d9e8504e476c073"
 MODELS = {
+    "olmo3_32b_think": ("olmo3-32b-think", "allenai/Olmo-3.1-32B-Think", "97ade57a9cc55ed48bcd76be4b7a3b6fee61b80d"),
     "qwen36_a3b": ("qwen36", "Qwen/Qwen3.6-35B-A3B", "345d467b117d1fd5eda9b879a5988de9ae5f47a7"),
     "nemotron_lightning": (
         "lightning",
@@ -136,6 +137,9 @@ def cell_spec(args: argparse.Namespace, model: str, task: str, command: list[str
         "UV_LINK_MODE": "copy",
         "UV_CACHE_DIR": "/weka/oe-eval-default/olmo-eval-pypi-cache",
     }
+    if task == "scicode":
+        # SciCode runs generated code in a Podman sandbox, which Beaker only allows with these set.
+        env.update({"BEAKER_ALLOW_SUBCONTAINERS": "1", "BEAKER_SKIP_DOCKER_SOCKET": "1"})
     env_vars = [{"name": key, "value": value} for key, value in env.items()]
     env_vars.append({"name": "HF_TOKEN", "secret": args.hf_secret})
     env_vars.append({"name": "WANDB_API_KEY", "secret": f"{args.user}_WANDB_API_KEY"})
