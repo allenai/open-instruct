@@ -72,6 +72,9 @@ def build_spec(args: argparse.Namespace, model_key: str, task: str) -> tuple[str
     overrides.update(item.split("=", 1) for item in args.override)
     run = ["bash", "/gantry-runtime/src/olmo_eval/launch/beaker/scripts/cuda13_driver"]
     run += ["olmo-eval", "run", "-m", model, "-t", task]
+    # olmo-eval binds each -o to the nearest preceding -t or --harness.
+    for item in args.task_override:
+        run += ["-o", item]
     run += ["--experiment-group", args.group, "--experiment-name", name, "--no-upload", "--harness", "default"]
     for key, value in overrides.items():
         run += ["-o", f"{key}={value}"]
@@ -104,6 +107,7 @@ def build_spec(args: argparse.Namespace, model_key: str, task: str) -> tuple[str
     env_vars.append({"name": "HF_TOKEN", "secret": args.hf_secret})
     env_vars.append({"name": "WANDB_API_KEY", "secret": f"{args.user}_WANDB_API_KEY"})
     env_vars.append({"name": "BEAKER_TOKEN", "secret": f"{args.user}_BEAKER_TOKEN"})
+    env_vars += [dict(zip(("name", "secret"), item.split("=", 1))) for item in args.secret_env]
     weka = ["oe-training-default", "oe-eval-default", "oe-adapt-default"]
     datasets = [{"mountPath": "/gantry", "source": {"beaker": GANTRY_DATASET}}]
     datasets += [{"mountPath": f"/weka/{bucket}", "source": {"weka": bucket}} for bucket in weka]
@@ -140,7 +144,9 @@ def main() -> None:
     parser.add_argument("--model", action="append", required=True, choices=sorted(MODELS))
     parser.add_argument("--task", action="append", required=True, help="olmo-eval task, e.g. aime_2025:pass_at_32")
     parser.add_argument("--group", required=True, help="Experiment group, also the experiment name prefix")
-    parser.add_argument("--override", action="append", default=[], help="Extra provider override, key=value")
+    parser.add_argument("--override", action="append", default=[], help="Extra harness override, key=value")
+    parser.add_argument("--task-override", action="append", default=[], help="Task override, e.g. temperature=1.0")
+    parser.add_argument("--secret-env", action="append", default=[], help="Extra secret env var, NAME=secret")
     parser.add_argument("--workspace", default="ai2/olmo-rl")
     parser.add_argument("--cluster", default="ai2/holmes")
     parser.add_argument("--priority", default="urgent")
