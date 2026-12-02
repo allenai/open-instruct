@@ -18,6 +18,7 @@ import base64
 import json
 import os
 import pathlib
+import re
 import urllib.request
 
 from open_instruct import logger_utils
@@ -374,6 +375,7 @@ EVALS = [
     ),
     ("bbq", "BBQ bias (start and end only)", "Safety (share safe)", "bbq:mcq/any__any__accuracy/bbq_bias", "accuracy"),
 ]
+PASS_AT_K = re.compile(r"_p(8|32)$")
 # Benchmarks reported as several sittings are pooled into one row, weighted by problem count.
 POOLED = [
     (
@@ -387,6 +389,15 @@ POOLED = [
     (
         ("aime_heldout", "AIME 2025-2026 (held out, 60 problems)", "Math", "pass@1 over 32 draws"),
         {"aime_2025": 30, "aime_2026": 30},
+    ),
+    # A problem counts for pass@k if any of its k draws is right, so sittings pool by problem count too.
+    (
+        ("hmmt_p8", "HMMT, pass@8 (3 sittings)", "Math", "solved in any of 8 draws"),
+        {"hmmt_feb_2025_p8": 30, "hmmt_nov_2025_p8": 30, "hmmt_feb_2026_p8": 33},
+    ),
+    (
+        ("aime_dev_p32", "AIME 2022-2024, pass@32", "Math", "solved in any of 32 draws"),
+        {"aime_2022_p32": 30, "aime_2023_p32": 30, "aime_2024_p32": 30},
     ),
 ]
 # The current eval set: one row per benchmark, in display order. Everything else in EVALS is
@@ -451,7 +462,15 @@ def fetch_run(entity: str, project: str, display_name: str) -> list[dict]:
         ]
     for spec, items in POOLED:
         rows += pooled(display_name, rows, spec, items)
-    return [row | {"main": row["eval"] in MAIN_ORDER} for row in rows]
+    # A pass@k series names the pass@1 series it is drawn with.
+    return [
+        row
+        | {
+            "main": row["eval"] in MAIN_ORDER,
+            "pair": PASS_AT_K.sub("", row["eval"]) if PASS_AT_K.search(row["eval"]) else "",
+        }
+        for row in rows
+    ]
 
 
 def pooled(display_name: str, rows: list[dict], spec: tuple[str, str, str, str], items: dict[str, int]) -> list[dict]:
