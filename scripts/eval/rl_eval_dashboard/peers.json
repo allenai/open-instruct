@@ -460,6 +460,14 @@
       "ifbench": [
         30.3,
         2.3
+      ],
+      "omega_out": [
+        14.8,
+        3.4
+      ],
+      "ruler64": [
+        50.5,
+        null
       ]
     },
     "olmo35_small_rl_u200": {
