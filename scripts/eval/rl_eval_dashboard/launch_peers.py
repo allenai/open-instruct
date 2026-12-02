@@ -16,6 +16,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import urllib.parse
 import urllib.request
 
@@ -86,6 +87,29 @@ kill $server || true
 exit $status
 """
 
+# The peer image has SGLang but no vLLM, so the WildGuard safety judge is served by SGLang on the
+# second GPU and olmo-eval's vllm_server provider is pointed at its OpenAI-compatible endpoint.
+WG_JUDGE = {
+    "auxiliary_providers.wg_judge.kind": "vllm_server",
+    "auxiliary_providers.wg_judge.model": "allenai/wildguard",
+    "auxiliary_providers.wg_judge.base_url": "http://127.0.0.1:30001/v1",
+    "auxiliary_providers.wg_judge.kwargs.add_bos_token": "true",
+    "scoring_concurrency": "4",
+}
+WG_JUDGE_SCRIPT = """set -euo pipefail
+CUDA_VISIBLE_DEVICES=1 python -m sglang.launch_server --model-path allenai/wildguard --host 127.0.0.1 \
+  --port 30001 --mem-fraction-static 0.5 --log-level warning > /results/wg-judge-server.log 2>&1 &
+server=$!
+until curl -sf http://127.0.0.1:30001/health > /dev/null; do
+  kill -0 $server || {{ tail -50 /results/wg-judge-server.log; exit 1; }}
+  sleep 10
+done
+status=0
+CUDA_VISIBLE_DEVICES=0 {command} || status=$?
+kill $server || true
+exit $status
+"""
+
 
 def cell_name(group: str, short: str, task: str) -> str:
     return f"{group}-{short}-" + re.sub(r"[^a-z0-9]+", "-", task.lower()).strip("-")
@@ -95,6 +119,8 @@ def build_spec(args: argparse.Namespace, model_key: str, task: str) -> tuple[str
     short, model, revision = MODELS[model_key]
     name = cell_name(args.group, short, task)
     overrides = {**PROVIDER, "provider.revision": revision}
+    if args.wg_judge:
+        overrides.update(WG_JUDGE)
     overrides.update(item.split("=", 1) for item in args.override)
     run = ["bash", "/gantry-runtime/src/olmo_eval/launch/beaker/scripts/cuda13_driver"]
     if task == "scicode":
@@ -107,6 +133,9 @@ def build_spec(args: argparse.Namespace, model_key: str, task: str) -> tuple[str
     run += ["--experiment-group", args.group, "--experiment-name", name, "--no-upload", "--harness", "default"]
     for key, value in overrides.items():
         run += ["-o", f"{key}={value}"]
+    if args.wg_judge:
+        script = WG_JUDGE_SCRIPT.format(command=shlex.join(run[2:]))
+        run = [*run[:2], "bash", "-c", script]
     return name, cell_spec(args, model, task, run)
 
 
@@ -186,6 +215,7 @@ def main() -> None:
     parser.add_argument("--min-runtime", default="1h0m0s")
     parser.add_argument("--timeout", default="12h0m0s")
     parser.add_argument("--gpus", type=int, default=1)
+    parser.add_argument("--wg-judge", action="store_true", help="Serve the WildGuard judge on a second GPU")
     parser.add_argument("--user", required=True, help="Beaker user; names the <user>_* secrets")
     parser.add_argument("--hf-secret", required=True, help="Workspace secret holding the Hugging Face token")
     parser.add_argument("--dry-run", action="store_true", help="Print the specs without submitting")
