@@ -61,6 +61,32 @@ INSTALL = (
 )
 
 
+# SciCode is an external eval that talks to a running server, so the cell starts SGLang with the
+# peer settings, waits for it, and then points olmo-eval at it. The eval arguments are the ones
+# the MILES Small config passes.
+SCICODE_H5 = (
+    "/weka/oe-training-default/robertb/open-instruct/data/rl-dataset-qualification/"
+    "eval-assets/scicode-48b0272a88b1/test_data.h5"
+)
+SCICODE_SCRIPT = """set -euo pipefail
+python -m sglang.launch_server --model-path {model} --revision {revision} --host 127.0.0.1 --port 30000 \
+  --dtype bfloat16 --context-length 262144 --mem-fraction-static 0.8 --max-running-requests 256 \
+  --chunked-prefill-size 8192 --disable-radix-cache --cuda-graph-backend-prefill disabled \
+  --moe-runner-backend triton --log-level info > /results/sglang-server.log 2>&1 &
+server=$!
+until curl -sf http://127.0.0.1:30000/health > /dev/null; do
+  kill -0 $server || {{ tail -50 /results/sglang-server.log; exit 1; }}
+  sleep 10
+done
+OLMO_EVAL_UPLOAD=0 olmo-eval run-external --model {model} --eval scicode --provider vllm_server \
+  --base-url http://127.0.0.1:30000/v1 --output-dir /results \
+  --arg temperature=1.0 --arg max_tokens=32768 --arg 'split="validation"' --arg 'h5py_host_path="{h5}"'
+status=$?
+kill $server || true
+exit $status
+"""
+
+
 def cell_name(group: str, short: str, task: str) -> str:
     return f"{group}-{short}-" + re.sub(r"[^a-z0-9]+", "-", task.lower()).strip("-")
 
@@ -71,6 +97,9 @@ def build_spec(args: argparse.Namespace, model_key: str, task: str) -> tuple[str
     overrides = {**PROVIDER, "provider.revision": revision}
     overrides.update(item.split("=", 1) for item in args.override)
     run = ["bash", "/gantry-runtime/src/olmo_eval/launch/beaker/scripts/cuda13_driver"]
+    if task == "scicode":
+        script = SCICODE_SCRIPT.format(model=model, revision=revision, h5=SCICODE_H5)
+        return name, cell_spec(args, model, task, [*run, "bash", "-c", script])
     run += ["olmo-eval", "run", "-m", model, "-t", task]
     # olmo-eval binds each -o to the nearest preceding -t or --harness.
     for item in args.task_override:
@@ -78,6 +107,10 @@ def build_spec(args: argparse.Namespace, model_key: str, task: str) -> tuple[str
     run += ["--experiment-group", args.group, "--experiment-name", name, "--no-upload", "--harness", "default"]
     for key, value in overrides.items():
         run += ["-o", f"{key}={value}"]
+    return name, cell_spec(args, model, task, run)
+
+
+def cell_spec(args: argparse.Namespace, model: str, task: str, command: list[str]) -> dict:
     env = {
         "GANTRY_VERSION": "3.7.0",
         "GITHUB_REPO": "allenai/olmo-eval",
@@ -115,7 +148,7 @@ def build_spec(args: argparse.Namespace, model_key: str, task: str) -> tuple[str
         "name": "main",
         "image": {"beaker": IMAGE},
         "command": ["bash", "/gantry/entrypoint.sh"],
-        "arguments": run,
+        "arguments": command,
         "envVars": env_vars,
         "datasets": datasets,
         "result": {"path": "/results"},
@@ -125,7 +158,7 @@ def build_spec(args: argparse.Namespace, model_key: str, task: str) -> tuple[str
         "timeout": args.timeout,
     }
     description = f"Peer eval for the RL dashboard: {model} on {task} (olmo-eval {OLMO_EVAL_REF[:8]})"
-    return name, {"version": "v2", "description": description, "tasks": [task_spec]}
+    return {"version": "v2", "description": description, "tasks": [task_spec]}
 
 
 def submit(workspace: str, name: str, spec: dict) -> str:
