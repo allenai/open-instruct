@@ -790,10 +790,13 @@ def main(args: SFTArguments, tc: dataset_transformation.TokenizerConfig) -> None
         trainer.load_checkpoint(args.model.model_name_or_path, load_trainer_state=False, load_optim_state=False)
 
     if args.sft.normalize_input_embeddings or args.sft.embedding_diagnostics:
-        weight = train_module.model.embeddings.weight
-        if not isinstance(train_module.model, ddp_model_lib.OLMoDDPModel):
+        # The DDP train module wraps the model (MultiGroupDistributedDataParallel), forwarding
+        # attribute access to it; check the unwrapped model's type.
+        inner_model = getattr(train_module.model, "module", train_module.model)
+        if not isinstance(inner_model, ddp_model_lib.OLMoDDPModel):
             raise ValueError("The embedding normalization probe requires the OLMo DDP training path")
-        if train_module.model.tie_word_embeddings:
+        weight = inner_model.embeddings.weight
+        if inner_model.tie_word_embeddings:
             raise ValueError("Input embedding normalization requires an untied LM head")
         decays = [
             group["weight_decay"]
