@@ -30,6 +30,7 @@ IMAGE = "01M5VBMKPG8BX4BVJBGVBMF64V"
 GANTRY_DATASET = "01KPC90ZVKH5AF7CG61HPXEPG3"
 OLMO_EVAL_REF = "0d771a9208161201cca4c7b11d9e8504e476c073"
 MODELS = {
+    "olmo3_7b_think": ("olmo3-7b-think", "allenai/Olmo-3-7B-Think", "d97e442d7cc678210054dbcc9b440894d62c89a4"),
     "olmo3_32b_think": ("olmo3-32b-think", "allenai/Olmo-3.1-32B-Think", "97ade57a9cc55ed48bcd76be4b7a3b6fee61b80d"),
     "qwen36_a3b": ("qwen36", "Qwen/Qwen3.6-35B-A3B", "345d467b117d1fd5eda9b879a5988de9ae5f47a7"),
     "nemotron_lightning": (
@@ -38,8 +39,8 @@ MODELS = {
         "a9904d24bcc1d289a1950fa9d2b978c47cf903b9",
     ),
 }
-# Olmo 3.1 32B Think is trained to 65,536 tokens, and SGLang refuses a larger context for it.
-CONTEXT_LENGTH = {"olmo3_32b_think": "65536"}
+# The Olmo 3 Think models are trained to 65,536 tokens, and SGLang refuses a larger context for them.
+CONTEXT_LENGTH = {"olmo3_32b_think": "65536", "olmo3_7b_think": "65536"}
 PROVIDER = {
     "provider.kind": "sglang",
     "provider.kwargs.tensor_parallel_size": "1",
