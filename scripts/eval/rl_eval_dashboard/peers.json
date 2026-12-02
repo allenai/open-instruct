@@ -1,5 +1,5 @@
 {
-  "_comment": "Peer and reference scores measured on the same olmo-eval Small dev panel (T=1, 32K output). Copied from the post-training ledger's 'Olmo 3.5 Metrics vs Peers' page (1 Dec 2026). cap = share of draws that hit the 32K output cap, in percent. OMEGA Out and the BFCL categories were added from the ledger's records/results.jsonl (H276, H278); BFCL cap is the share at its 4,096-token cap.",
+  "_comment": "Peer and reference scores measured on the same olmo-eval Small dev panel (T=1, 32K output). Copied from the post-training ledger's 'Olmo 3.5 Metrics vs Peers' page (1 Dec 2026). cap = share of draws that hit the 32K output cap, in percent. OMEGA Out and the BFCL categories were added from the ledger's records/results.jsonl (H276, H278); BFCL cap is the share at its 4,096-token cap. AIME, GPQA, multi-turn IF and MultiChallenge were run on 2 Dec 2026 with launch_peers.py (experiments named peer-rl-* in ai2/olmo-rl); AIME rows pool years as the mean of per-year pass@1.",
   "models": {
     "olmo35_small_c18_sft_ledger": {
       "label": "Olmo 3.5 Small, SFT",
@@ -9,12 +9,12 @@
     "nemotron_lightning": {
       "label": "Nemotron 3.5 Lightning 30B-A3B",
       "stage": "Fully post-trained",
-      "source": "Ledger H276, our harness"
+      "source": "Ledger H276 and peer-rl cells in ai2/olmo-rl (2 Dec 2026), our harness"
     },
     "qwen36_a3b": {
       "label": "Qwen3.6-35B-A3B",
       "stage": "Fully post-trained",
-      "source": "Ledger H278, our harness"
+      "source": "Ledger H278 and peer-rl cells in ai2/olmo-rl (2 Dec 2026), our harness"
     },
     "olmo3_7b_think_sft": {
       "label": "Olmo 3 7B Think SFT",
@@ -101,6 +101,74 @@
       "bfcl_live": [
         80.63,
         0.8
+      ],
+      "ifeval_mt": [
+        91.21,
+        0.2
+      ],
+      "ifeval_mt_ood": [
+        75.63,
+        3.0
+      ],
+      "multichallenge": [
+        57.14,
+        0.0
+      ],
+      "gpqa_main": [
+        72.54,
+        15.8
+      ],
+      "gpqa_diamond": [
+        73.23,
+        19.2
+      ],
+      "aime_2022": [
+        70.21,
+        29.7
+      ],
+      "aime_2022_p32": [
+        90.0,
+        29.7
+      ],
+      "aime_2023": [
+        73.23,
+        26.4
+      ],
+      "aime_2023_p32": [
+        90.0,
+        26.4
+      ],
+      "aime_2024": [
+        75.21,
+        24.5
+      ],
+      "aime_2024_p32": [
+        90.0,
+        24.5
+      ],
+      "aime_2025": [
+        68.96,
+        30.8
+      ],
+      "aime_2025_p32": [
+        90.0,
+        30.8
+      ],
+      "aime_2026": [
+        67.29,
+        32.0
+      ],
+      "aime_2026_p32": [
+        86.67,
+        32.0
+      ],
+      "aime_dev": [
+        72.88,
+        26.8
+      ],
+      "aime_heldout": [
+        68.12,
+        31.4
       ]
     },
     "qwen36_a3b": {
@@ -175,6 +243,74 @@
       "bfcl_live": [
         81.21,
         2.09
+      ],
+      "ifeval_mt": [
+        86.08,
+        0.3
+      ],
+      "ifeval_mt_ood": [
+        72.46,
+        2.9
+      ],
+      "multichallenge": [
+        57.52,
+        0.4
+      ],
+      "gpqa_main": [
+        73.44,
+        25.4
+      ],
+      "gpqa_diamond": [
+        78.79,
+        26.3
+      ],
+      "aime_2022": [
+        60.73,
+        39.4
+      ],
+      "aime_2022_p32": [
+        80.0,
+        39.4
+      ],
+      "aime_2023": [
+        58.65,
+        41.6
+      ],
+      "aime_2023_p32": [
+        86.67,
+        41.6
+      ],
+      "aime_2024": [
+        60.52,
+        39.8
+      ],
+      "aime_2024_p32": [
+        86.67,
+        39.8
+      ],
+      "aime_2025": [
+        53.44,
+        46.8
+      ],
+      "aime_2025_p32": [
+        83.33,
+        46.8
+      ],
+      "aime_2026": [
+        58.75,
+        41.6
+      ],
+      "aime_2026_p32": [
+        83.33,
+        41.6
+      ],
+      "aime_dev": [
+        59.97,
+        40.2
+      ],
+      "aime_heldout": [
+        56.09,
+        44.2
       ]
     },
     "olmo3_7b_think_sft": {
