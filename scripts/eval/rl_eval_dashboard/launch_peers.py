@@ -27,6 +27,15 @@ logger = logger_utils.setup_logger(__name__)
 
 BEAKER_API = "https://beaker.org/api/v3"
 IMAGE = "01M5VBMKPG8BX4BVJBGVBMF64V"
+# Tasks that run generated code need Podman, which only this image has (the one the ledger's
+# peer LiveCodeBench cells used).
+SANDBOX_IMAGE = "01M632ZP67Y4WMV060J74FSC3R"
+
+
+def needs_sandbox(task: str) -> bool:
+    return task == "scicode" or task.startswith("livecodebench")
+
+
 GANTRY_DATASET = "01KPC90ZVKH5AF7CG61HPXEPG3"
 OLMO_EVAL_REF = "0d771a9208161201cca4c7b11d9e8504e476c073"
 MODELS = {
@@ -109,7 +118,8 @@ def build_spec(args: argparse.Namespace, model_key: str, task: str) -> tuple[str
     # olmo-eval binds each -o to the nearest preceding -t or --harness.
     for item in args.task_override:
         run += ["-o", item]
-    run += ["--experiment-group", args.group, "--experiment-name", name, "--no-upload", "--harness", "default"]
+    run += ["--experiment-group", args.group, "--experiment-name", name, "--no-upload"]
+    run += ["--harness", "codex_universal" if needs_sandbox(task) else "default"]
     for key, value in overrides.items():
         run += ["-o", f"{key}={value}"]
     return name, cell_spec(args, model, task, run)
@@ -125,8 +135,8 @@ def cell_spec(args: argparse.Namespace, model: str, task: str, command: list[str
         "GANTRY_RUNTIME_DIR": "/gantry-runtime",
         "GANTRY_EXEC_METHOD": "exec",
         "GANTRY_NO_PYTHON": "1",
-        # SciCode runs generated code in a sandbox, which needs swe-rex from the sandbox extra.
-        "GANTRY_INSTALL_CMD": INSTALL.format(extras=",sandbox" if task == "scicode" else ""),
+        # Sandboxed tasks need swe-rex from the sandbox extra.
+        "GANTRY_INSTALL_CMD": INSTALL.format(extras=",sandbox" if needs_sandbox(task) else ""),
         "BEAKER_AUTHOR": args.user,
         "BEAKER_WORKSPACE": args.workspace,
         "OLMO_CONTAINER_RUNTIME": "podman",
@@ -135,15 +145,15 @@ def cell_spec(args: argparse.Namespace, model: str, task: str, command: list[str
         "OLMO_RESULT_DIR": "/results",
         "OLMO_EVAL_BEAKER_CLUSTER": args.cluster,
         "OLMO_EVAL_BEAKER_PRIORITY": args.priority,
-        "OLMO_EVAL_BEAKER_IMAGE": IMAGE,
+        "OLMO_EVAL_BEAKER_IMAGE": SANDBOX_IMAGE if needs_sandbox(task) else IMAGE,
         "HF_HOME": "/weka/oe-eval-default/oyvindt/hf-cache",
         "HF_HUB_CACHE": "/weka/oe-eval-default/oyvindt/hf-cache",
         "INSPECT_CACHE_DIR": "/weka/oe-training-default/olmo-eval/inspect-cache",
         "UV_LINK_MODE": "copy",
         "UV_CACHE_DIR": "/weka/oe-eval-default/olmo-eval-pypi-cache",
     }
-    if task == "scicode":
-        # SciCode runs generated code in a Podman sandbox, which Beaker only allows with these set.
+    if needs_sandbox(task):
+        # Generated code runs in a Podman sandbox, which Beaker only allows with these set.
         env.update({"BEAKER_ALLOW_SUBCONTAINERS": "1", "BEAKER_SKIP_DOCKER_SOCKET": "1"})
     env_vars = [{"name": key, "value": value} for key, value in env.items()]
     env_vars.append({"name": "HF_TOKEN", "secret": args.hf_secret})
@@ -155,7 +165,7 @@ def cell_spec(args: argparse.Namespace, model: str, task: str, command: list[str
     datasets += [{"mountPath": f"/weka/{bucket}", "source": {"weka": bucket}} for bucket in weka]
     task_spec = {
         "name": "main",
-        "image": {"beaker": IMAGE},
+        "image": {"beaker": SANDBOX_IMAGE if needs_sandbox(task) else IMAGE},
         "command": ["bash", "/gantry/entrypoint.sh"],
         "arguments": command,
         "envVars": env_vars,
