@@ -112,6 +112,22 @@ def place(model, n_gpus):
     return assign
 
 
+def place_offload(model):
+    """One GPU: everything but the LM blocks on cuda:0; each block lives on the CPU and visits cuda:0 for its own
+    forward. Avoids splitting the model over GPUs (an fp32 split over 4 B300s hit illegal memory accesses)."""
+    d0 = torch.device("cuda:0")
+    lm = model.lm
+    model.vision.to(d0)
+    model.connector.to(d0)
+    for name, mod in lm.named_children():
+        if name != "blocks":
+            mod.to(d0)
+    for b in lm.blocks.values():
+        b.register_forward_pre_hook(lambda m, a, k: (m.to(d0), (to_dev(a, d0), to_dev(k, d0)))[1], with_kwargs=True)
+        b.register_forward_hook(lambda m, a, o: (m.to("cpu"), o)[1])
+    lm._device = d0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("step")
@@ -119,6 +135,7 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--mode", default="fp32", choices=["fp32", "bf16", "bf16_router_fp32"])
     ap.add_argument("--gpus", type=int, default=torch.cuda.device_count())
+    ap.add_argument("--offload", action="store_true", help="one GPU, LM blocks streamed from the CPU (place_offload)")
     a = ap.parse_args()
 
     torch.backends.cuda.matmul.allow_tf32 = False
@@ -158,8 +175,13 @@ def main():
         print(f"OCCE-DTYPE {a.mode}: {len(router)} router weights {'fp32' if a.mode.endswith('fp32') else 'bf16'}", flush=True)
     model.eval()
     model.requires_grad_(False)
-    assign = place(model, a.gpus)
-    print(f"OCCE-PLACED blocks per gpu {[assign.count(g) for g in range(a.gpus)]}", flush=True)
+    if a.offload:
+        a.gpus = 1
+        place_offload(model)
+        print("OCCE-PLACED offload: LM blocks streamed to cuda:0", flush=True)
+    else:
+        assign = place(model, a.gpus)
+        print(f"OCCE-PLACED blocks per gpu {[assign.count(g) for g in range(a.gpus)]}", flush=True)
 
     blob = torch.load(os.path.join(a.batch_dir, "olmo_core_batch.pt"), weights_only=False)
     pad_id = int(blob["padding_input_token_id"])

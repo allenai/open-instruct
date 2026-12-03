@@ -80,7 +80,8 @@ if has occe; then
     need=600000; [[ $mode != fp32 ]] && need=250000  # headroom: GPU 0 also holds the ViT, connector, embeddings
     g=$(( (need + MEM - 1) / MEM )); [[ $mode == fp32 ]] && (( g < 4 )) && g=4; (( g > NG )) && g=$NG
     log "occe $mode start"
-    python "$HERE/oc_forward_ce.py" "$DCP" "$BATCH" "$WORK/occe_$mode.json" --mode $mode --gpus $g > "$WORK/occe_$mode.log" 2>&1
+    off=(); [[ $mode == fp32 && -n ${OCCE_FP32_OFFLOAD:-1} ]] && off=(--offload) && g=1
+    python "$HERE/oc_forward_ce.py" "$DCP" "$BATCH" "$WORK/occe_$mode.json" --mode $mode --gpus $g "${off[@]}" > "$WORK/occe_$mode.log" 2>&1
     log "occe $mode exit $?"; grep OCCE "$WORK/occe_$mode.log" | tail -8
   done
 fi
