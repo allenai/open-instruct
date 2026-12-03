@@ -94,8 +94,9 @@ gcloud storage cp -r my-stream/MANIFEST.json my-stream/SHA256SUMS my-stream/step
   shuffled.
 - **Output:** files of 16 rows of 65,536 tokens, each row whole documents. A longer document keeps its first 65,536
   tokens; `MANIFEST.json` counts them. Upload `steps/`, `MANIFEST.json` and `SHA256SUMS`; `render/` is scratch.
-- **Checked against C18:** `--data text/ --data medical/ --data 'agentic/pool-*.parquet'` over C18's upload gives
-  epoch 1 of C18's stream byte for byte. That rebuild TIMING_PLACEHOLDER.
+- **Checked against C18:** `--data text/ --data medical/ --data 'agentic/pool-*.parquet' --epochs 2` over C18's
+  upload gives C18's stream byte for byte. With `--workers 64`, tokenizing took 5.2 hours and each epoch's 33,139
+  files 10 minutes; `render/` held 171 GB and each epoch's files 35 GB.
 
 ### Known gaps
 
