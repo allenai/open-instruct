@@ -19,6 +19,8 @@ chris = json.load(open(CHRIS))["rows"]
 meta = {}
 for r in chris:
     meta[r["spec"]] = {k: r[k] for k in ("eval", "group", "unit", "order", "spec")}
+# Multi-IF English: added by H291 Amendment 2 / H287 Amendment 2, not in the H291 dashboard's eval list
+meta["multi_if:english:t10_32k"] = {"eval": "Multi-IF English", "group": "Chat", "unit": "%", "order": 23.5, "spec": "multi_if:english:t10_32k"}
 
 def vec(path):
     return {json.loads(l)["native_id"]: float(json.loads(l)["correct"]) for l in gzip.open(f"{LEDGER}/records/{path}", "rt")}
