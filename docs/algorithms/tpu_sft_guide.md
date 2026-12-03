@@ -58,7 +58,8 @@ xpk workload create --cluster <cluster> --tpu-type <type> --workload c18-text-s0
 - **Resume** by rerunning the same command with the same `--output` and `--name`; the loader starts at the restored
   step. Rerunning a run that already finished fails at once.
 - **W&B:** set `WANDB_API_KEY`. The launcher then installs wandb, which needs PyPI access from every host.
-- **On exit,** each host copies its libtpu error log and the tail of its log to `<output>/<name>/host-logs/`.
+- **On exit,** each host copies its libtpu error log and the tail of its log to `<output>/<name>/host-logs/`, only
+  when `--output` is a `gs://` path.
 
 ### Before trusting a run on new hardware
 

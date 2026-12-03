@@ -28,7 +28,8 @@
 #
 # Rerunning the same command with the same --output and --name resumes from the latest checkpoint; the loader starts at
 # the restored step. Rerunning a finished run fails at once: MaxText refuses a checkpoint already at the last step.
-# Every host copies /tmp/tpu_logs/tpu_driver.ERROR and the tail of its log to <output>/<name>/host-logs/ on exit.
+# Every host copies /tmp/tpu_logs/tpu_driver.ERROR and the tail of its log to <output>/<name>/host-logs/ on exit
+# (a gs:// --output only).
 # Environment: LIBTPU_INIT_ARGS and TPU_MEGACORE default to C18's v4 values (--no-v4-flags leaves both unset);
 # WANDB_API_KEY, if set, turns on Weights & Biases (WANDB_PROJECT, default olmo35-maxtext). The image has no wandb,
 # so the launcher pip-installs it (WANDB_VERSION, default 0.30.0).
