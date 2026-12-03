@@ -75,6 +75,17 @@ def to_dev(x, dev):
     return x
 
 
+def hook(dev):
+    """Move a module's tensor inputs to its GPU and make that GPU current: the MoE blocks allocate their permutation
+    buffers on the current device ("cuda"), not on their inputs' device."""
+
+    def pre(m, a, k):
+        torch.cuda.set_device(dev)
+        return to_dev(a, dev), to_dev(k, dev)
+
+    return pre
+
+
 def place(model, n_gpus):
     lm = model.lm
     d0 = torch.device("cuda:0")
@@ -93,10 +104,10 @@ def place(model, n_gpus):
     for b, g in zip(blocks, assign):
         dev = torch.device(f"cuda:{g}")
         b.to(dev)
-        b.register_forward_pre_hook(lambda m, a, k, dev=dev: (to_dev(a, dev), to_dev(k, dev)), with_kwargs=True)
+        b.register_forward_pre_hook(hook(dev), with_kwargs=True)
     last = torch.device(f"cuda:{n_gpus - 1}")
     lm.lm_head.to(last)
-    lm.lm_head.register_forward_pre_hook(lambda m, a, k: (to_dev(a, last), to_dev(k, last)), with_kwargs=True)
+    lm.lm_head.register_forward_pre_hook(hook(last), with_kwargs=True)
     lm._device = d0
     return assign
 
@@ -168,6 +179,7 @@ def main():
     with torch.no_grad():
         for i, (kind, r) in enumerate(rows):
             t1 = time.time()
+            torch.cuda.set_device(0)
             ids = r.pop("input_ids").long()
             labels = r.pop("labels").long()
             lm_w = r.pop("loss_masks").float()
