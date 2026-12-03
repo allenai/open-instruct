@@ -10670,9 +10670,34 @@
  },
  "peer-rl-t32-olmo3-32b-think-livecodebench-hidden": {
   "id": "01M8X3R6QQVBYXKMPM39PTZSHT",
-  "exit": null,
-  "done": false,
-  "attempts": 1
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "livecodebench_hidden",
+    "n": 443,
+    "primary": "pass_at_1:code_exec",
+    "metrics": {
+     "pass_at_1": {
+      "code_exec": 0.6085778781038376
+     },
+     "pass_at_5": {
+      "code_exec": 0.7014403955713211
+     },
+     "pass_at_10": {
+      "code_exec": 0.7313769751693002
+     }
+    },
+    "gen": {
+     "generations": 4430,
+     "cap_hit": 83,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
  },
  "peer-rl-t32-olmo3-32b-think-mmlu-pro-cot": {
   "id": "01M8X3RD25PE3JJC89A444J6M6",
