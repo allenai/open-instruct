@@ -1,11 +1,4 @@
-import base64
-import copy
-import glob
-import json
-import sys
-import urllib.request
-
-import yaml
+import base64, copy, glob, json, sys, urllib.request, yaml
 
 S = sys.argv[1]
 runner = base64.b64encode(open(S + "/evaluate_remote.py", "rb").read()).decode()
@@ -38,7 +31,7 @@ for update, src, task, mt in CELLS:
     r["tasks"] = [dict(r["tasks"][0], task=task, shard=task)]
     r["tasks"][0]["generation"] = dict(r["tasks"][0]["generation"], max_tokens=mt)
     if task in ("omniscience:judge", "mmlu_pro:cot"):
-        r["tasks"][0]["scoring"] = {"limit": 1000}
+        r["tasks"][0]["scoring"] = {"limit": 72 if task == "mmlu_pro:cot" else 1000}
     r["evaluation"]["save_requests"] = False
     name = "%s-u%d-%s" % (PREFIX, update, task.replace(":", "-").replace("_", "-"))
     spec = {

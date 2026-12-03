@@ -37,7 +37,7 @@ session and are kept for reproducibility; they are not a maintained tool.
   cells), or 32,768 for cells with `t32` in the name, Arena-Hard and Humanity's Last Exam.
 - Small and the Olmo 3 Think models are served with a 65,536-token window; Qwen3.6 and
   Nemotron with 262,144.
-- Temperature 1.0, top-p 0.95. MMLU-Pro and AA-Omniscience read a seeded 1,000-item sample.
+- Temperature 1.0, top-p 0.95. MMLU-Pro reads a seeded sample of 72 questions per subject (the `limit` override applies per subject task, so `limit=1000` ran about 11,000 questions and those cells were stopped). AA-Omniscience has 600 questions and runs in full.
 
 ## Known problems
 

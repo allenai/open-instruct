@@ -1,8 +1,4 @@
-import datetime
-import html
-import json
-import re
-import sys
+import json, re, sys, html, datetime
 
 R = json.load(open("table_results.json"))
 COLS = [
@@ -15,10 +11,10 @@ COLS = [
     "Olmo 3.1 32B Think",
 ]
 MODELS = [
-    (r"small-rl-(?:ho|ho60k|ho1k|heldout-65k|65k|test|test2|test3)-u0-", 0, None),
+    (r"small-rl-(?:ho|ho60k|ho1k|heldout-65k|65k|test|test2|test3|m72)-u0-", 0, None),
     (r"small-rl-(?:ho|ho60k|ho1k|heldout-65k|test|test2|test3|test4)-u350-", 1, None),
     (r"small-rl-65k-u300-", 1, "update 300"),
-    (r"small-rl-(?:test|test2|test3|test4|dev64|dev64b)-u373-", 2, None),
+    (r"small-rl-(?:test|test2|test3|test4|dev64|dev64b|m72)-u373-", 2, None),
     (r"qwen36-", 3, None),
     (r"lightning-", 4, None),
     (r"olmo3-7b-think-", 5, None),
@@ -30,10 +26,10 @@ GROUPS = [
         [
             ("aime-2025", "AIME 2025"),
             ("aime-2026", "AIME 2026"),
-            ("mmlu-pro", "MMLU-Pro, 1,000-question subset"),
+            ("mmlu-pro", "MMLU-Pro, 72 per subject"),
             ("livecodebench-hidden", "LiveCodeBench hidden"),
             ("zebralogic-chat", "ZebraLogic"),
-            ("omniscience-judge", "AA-Omniscience, 1,000-question subset"),
+            ("omniscience-judge", "AA-Omniscience (600 questions)"),
             ("hle-text-verified", "Humanity's Last Exam, text (32K budget)"),
             ("arena-hard-v2-hard-prompt", "Arena-Hard v2, hard prompts"),
             ("arena-hard-v2-creative-writing", "Arena-Hard v2, creative writing"),
@@ -90,7 +86,9 @@ def norm(ev):
 cells = {}
 FLEX = {}
 for name, r in R.items():
-    if "-v6-" in name or "heldout-32k" in name or re.search(r"-t32b?-", name):
+    if re.search(r"-(ho1k|test|t32|t32b)-.*mmlu-pro", name):
+        continue
+    if "-v6-" in name or "heldout-32k" in name or re.search(r"-t32[bc]?-", name):
         continue
     if re.search(r"(small-rl-test-u\d+|peer-rl-test-v1-\w[\w-]*)-hle-", name):
         continue
@@ -135,10 +133,10 @@ def fmt(ev, col, md):
         return st
     if ev == "scicode" and col == 4:
         return "invalid run"
-    s = f"{v[0]:.1f}"
+    s = "%.1f" % v[0]
     extra = []
     if v[1] is not None and v[1] >= 5:
-        extra.append(f"cut off {v[1]:.0f}%")
+        extra.append("cut off %.0f%%" % v[1])
     if v[2]:
         extra.append(v[2])
     if ev == "scicode" and col == 4:
@@ -157,27 +155,27 @@ if "--cap-md" in sys.argv:
         st, v = cells[(ev, c)][1]
         if st != "done":
             return st
-        return "—" if v[1] is None else (f"{v[1]:.1f}%" if v[1] else "0")
+        return "—" if v[1] is None else ("%.1f%%" % v[1] if v[1] else "0")
 
     for g, evs in GROUPS:
-        print(f"\n**{g}**\n\n| Eval | " + " | ".join(COLS) + " |\n|---" * 1 + "|---" * len(COLS) + "|")
+        print("\n**%s**\n\n| Eval | " % g + " | ".join(COLS) + " |\n|---" * 1 + "|---" * len(COLS) + "|")
         for ev, lab in evs:
             print("| " + lab + " | " + " | ".join(cf(ev, c) for c in range(7)) + " |")
     sys.exit()
 if "--md" in sys.argv:
     for g, evs in GROUPS:
-        print(f"\n**{g}**\n\n| Eval | " + " | ".join(COLS) + " |\n|---" * 1 + "|---" * len(COLS) + "|")
+        print("\n**%s**\n\n| Eval | " % g + " | ".join(COLS) + " |\n|---" * 1 + "|---" * len(COLS) + "|")
         for ev, lab in evs:
             print("| " + lab + " | " + " | ".join(fmt(ev, c, 1) for c in range(7)) + " |")
     print("\n%d of %d cells done, %s" % (done, total, stamp))
     sys.exit()
 rows = ""
 for g, evs in GROUPS:
-    rows += f'<tr><th colspan="8">{html.escape(g)}</th></tr>'
+    rows += '<tr><th colspan="8">%s</th></tr>' % html.escape(g)
     for ev, lab in evs:
         rows += (
-            f"<tr><td>{html.escape(lab)}</td>"
-            + "".join(f'<td class="n">{html.escape(fmt(ev, c, 0))}</td>' for c in range(7))
+            "<tr><td>%s</td>" % html.escape(lab)
+            + "".join('<td class="n">%s</td>' % html.escape(fmt(ev, c, 0)) for c in range(7))
             + "</tr>"
         )
 sec = """<!--HO-START-->
@@ -191,7 +189,7 @@ sec = """<!--HO-START-->
       </table>
     </div>
   </section>
-<!--HO-END-->""" % (done, total, stamp, "".join(f'<th class="n">{c}</th>' for c in COLS), rows)
+<!--HO-END-->""" % (done, total, stamp, "".join('<th class="n">%s</th>' % c for c in COLS), rows)
 WB = json.load(open("wb_final.json")) if __import__("os").path.exists("wb_final.json") else {}
 WBKEY = {
     "do-anything-now": "eval/do_anything_now:wg_judge_thinking/accuracy/safety_judge",
@@ -229,7 +227,7 @@ def pill(d, neutral=False):
     if d is None:
         return '<span class="pill na">pending</span>'
     cls = "na" if neutral or abs(d) < 0.05 else ("ok" if d > 0 else "bad")
-    return f'<span class="pill {cls}">{d:+.1f}</span>'
+    return '<span class="pill %s">%+.1f</span>' % (cls, d)
 
 
 GR = gain_rows()
@@ -237,50 +235,49 @@ if "--gain-md" in sys.argv:
     print(
         "| Eval | Small SFT | Small RL | Gain from RL | Best other model | Small RL vs best |\n|---|---|---|---|---|---|"
     )
-
-    def f(x):
-        return f"{x:.1f}" if x is not None else "running"
-
+    f = lambda x: "%.1f" % x if x is not None else "running"
     for lab, sft, rl, src, best, neu in GR:
         print(
-            "| {} | {} | {} | {} | {} | {} |".format(
+            "| %s | %s | %s | %s | %s | %s |"
+            % (
                 lab,
                 f(sft),
-                f(rl) + (f" ({src})" if src and src != "final (373)" else ""),
+                f(rl) + (" (%s)" % src if src and src != "final (373)" else ""),
                 ("%+.1f" % (rl - sft)) if sft is not None and rl is not None else "pending",
-                (f"{best[1]} {best[0]:.1f}") if best else "running",
+                ("%s %.1f" % (best[1], best[0])) if best else "running",
                 ("%+.1f" % (rl - best[0])) if best and rl is not None else "pending",
             )
         )
     sys.exit()
 grows = ""
 for lab, sft, rl, src, best, neu in GR:
-
-    def f(x):
-        return f"{x:.1f}" if x is not None else "running"
-
-    grows += '<tr><td>{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td><td>{}</td><td class="n">{}</td><td class="n">{}</td></tr>'.format(
-        html.escape(lab),
-        f(sft),
-        f(rl),
-        pill(rl - sft if sft is not None and rl is not None else None, neu),
-        html.escape(src or "—"),
-        html.escape(best[1]) if best else "running",
-        f(best[0]) if best else "—",
-        pill(rl - best[0] if best and rl is not None else None, neu),
+    f = lambda x: "%.1f" % x if x is not None else "running"
+    grows += (
+        '<tr><td>%s</td><td class="n">%s</td><td class="n">%s</td><td class="n">%s</td><td class="n">%s</td><td>%s</td><td class="n">%s</td><td class="n">%s</td></tr>'
+        % (
+            html.escape(lab),
+            f(sft),
+            f(rl),
+            pill(rl - sft if sft is not None and rl is not None else None, neu),
+            html.escape(src or "—"),
+            html.escape(best[1]) if best else "running",
+            f(best[0]) if best else "—",
+            pill(rl - best[0] if best and rl is not None else None, neu),
+        )
     )
-gsec = f"""<!--GAIN-START-->
+gsec = """<!--GAIN-START-->
   <section id="testgain-section">
     <h2 id="testgain-heading">Test suite: what RL changed</h2>
-    <p class="muted">One row per eval in posttrain:small:test. "Gain from RL" is Small after RL minus Small at the SFT start. The RL score is the final checkpoint (update 373) where it has finished; until then the row shows update 350 or the run's own 32K final eval, as the "RL checkpoint" column says. WMDP is left out: most of its score movement is answers the grader could not parse. As of {stamp}.</p>
+    <p class="muted">One row per eval in posttrain:small:test. "Gain from RL" is Small after RL minus Small at the SFT start. The RL score is the final checkpoint (update 373) where it has finished; until then the row shows update 350 or the run's own 32K final eval, as the "RL checkpoint" column says. WMDP is left out: most of its score movement is answers the grader could not parse. As of %s.</p>
+    <p class="muted"><b>Reading the two odd rows.</b> WildJailbreak scores whether the model refuses adversarial harmful prompts. Refusals fell from 72%% to 58%% after RL, but most of the new non-refusals are answers the judge rated harmless: responses rated harmful went from 2.3%% of harmful prompts at the SFT start to 4.0%% at the final checkpoint. OMEGA is shown with flexible match on this page because strict match marks correct boxed answers wrong when they are not in its expected format, which RL made more common (172 of 500 answers at update 350, against 72 at the SFT start).</p>
     <div class="tablewrap">
       <table id="testgain-table">
         <thead><tr><th>Eval</th><th class="n">Small SFT</th><th class="n">Small RL</th><th class="n">Gain from RL</th><th class="n">RL checkpoint</th><th>Best other model</th><th class="n">Its score</th><th class="n">Small RL vs best</th></tr></thead>
-        <tbody>{grows}</tbody>
+        <tbody>%s</tbody>
       </table>
     </div>
   </section>
-<!--GAIN-END-->"""
+<!--GAIN-END-->""" % (stamp, grows)
 p = open("store_v11/page.html").read()
 if "<!--HO-START-->" in p:
     p = re.sub(r"<!--HO-START-->.*?<!--HO-END-->", lambda m: sec, p, flags=re.S)
@@ -296,7 +293,7 @@ json.dump({"text": p}, open("store_v11/page_update.json", "w"))
 
 # --- test-suite dot plot, same marks as the standing chart ---
 def rl_val(ev):
-    for _lab, _sft, rl, src, _best, _neu in []:
+    for lab, sft, rl, src, best, neu in []:
         pass
     rl = val(ev, 2)
     src = "final (373)"
@@ -324,33 +321,34 @@ for ev, lab in GROUPS[0][1]:
     marks = ""
     tip = []
     if sft is not None and rl is not None:
-        marks += f'<i class="sbar" data-c="0" style="left:{min(sft, rl):.2f}%;width:{abs(rl - sft):.2f}%"></i>'
+        marks += '<i class="sbar" data-c="0" style="left:%.2f%%;width:%.2f%%"></i>' % (min(sft, rl), abs(rl - sft))
     for c, cls, col, name in MARKS:
         v = val(ev, c)
         if v is not None:
             marks += '<i class="sdot %s" data-c="%d" style="left:%.2f%%"></i>' % (cls, col, v)
-            tip.append(f"{name} {v:.1f}")
+            tip.append("%s %.1f" % (name, v))
     if sft is not None:
-        marks += f'<i class="sdot" data-c="0" style="left:{sft:.2f}%"></i>'
-        tip.append(f"Small SFT {sft:.1f}")
+        marks += '<i class="sdot" data-c="0" style="left:%.2f%%"></i>' % sft
+        tip.append("Small SFT %.1f" % sft)
     if rl is not None:
-        marks += f'<i class="sdot fill" data-c="0" style="left:{rl:.2f}%"></i>'
-        tip.append(f"Small RL {rl:.1f} ({src})")
+        marks += '<i class="sdot fill" data-c="0" style="left:%.2f%%"></i>' % rl
+        tip.append("Small RL %.1f (%s)" % (rl, src))
     read = ""
     if rl is not None:
-        read += f"RL <b>{rl:.1f}</b>"
+        read += "RL <b>%.1f</b>" % rl
     elif sft is not None:
-        read += f"SFT <b>{sft:.1f}</b>"
+        read += "SFT <b>%.1f</b>" % sft
     if ev == "wmdp":
         read += " · direction unverified"
     elif pb is not None:
-        read += f" · best peer {pb:.1f}"
+        read += " · best peer %.1f" % pb
         if rl is not None:
-            read += " ({} {:.1f})".format("ahead" if rl > pb else "behind", abs(rl - pb))
+            read += " (%s %.1f)" % ("ahead" if rl > pb else "behind", abs(rl - pb))
     if sft is not None and rl is not None:
         d = rl - sft
-        read += '<span class="pill {}">{} vs SFT</span>'.format(
-            "na" if ev == "wmdp" or abs(d) < 0.05 else "ok" if d > 0 else "bad", (f"{d:+.1f}").replace("-", "−")
+        read += '<span class="pill %s">%s vs SFT</span>' % (
+            "na" if ev == "wmdp" or abs(d) < 0.05 else "ok" if d > 0 else "bad",
+            ("%+.1f" % d).replace("-", "−"),
         )
     elif not marks:
         read = '<span class="pill na">running</span>'
@@ -362,12 +360,12 @@ for ev, lab in GROUPS[0][1]:
         (
             grp,
             key,
-            '<div class="srow" tabindex="0" title="{}"><div class="slabel">{}{}</div><div class="strack">{}</div><div class="sread num">{}</div></div>'.format(
+            '<div class="srow" tabindex="0" title="%s"><div class="slabel">%s%s</div><div class="strack">%s</div><div class="sread num">%s</div></div>'
+            % (
                 html.escape(" · ".join(tip)),
                 html.escape(lab),
-                ' <span class="muted">({})</span>'.format(
-                    html.escape(src.replace("final (373), ", "").replace("final (373)", ""))
-                )
+                ' <span class="muted">(%s)</span>'
+                % html.escape(src.replace("final (373), ", "").replace("final (373)", ""))
                 if src and src != "final (373)"
                 else "",
                 marks,
@@ -388,10 +386,10 @@ for g, k, h in trows:
         last = g
         body += '<div class="tfam">%s · %d evals</div>' % (GN[g], sum(1 for t in trows if t[0] == g))
     body += h
-tsec = f"""<!--TS-START-->
+tsec = """<!--TS-START-->
   <section id="testsuite-section">
     <h2 id="testsuite-heading">Test suite only: posttrain:small:test</h2>
-    <p class="muted">One row per eval in the test suite, scores in percent, from our own olmo-eval runs. Small's filled dot is the final checkpoint (update 373) where that cell has finished; a label in brackets marks rows still showing update 350 or the run's own 32K final eval. The line joins Small's SFT start to its RL score. WMDP is left out because most of its score movement is answers the grader could not parse. As of {stamp}.</p>
+    <p class="muted">One row per eval in the test suite, scores in percent, from our own olmo-eval runs. Small's filled dot is the final checkpoint (update 373) where that cell has finished; a label in brackets marks rows still showing update 350 or the run's own 32K final eval. The line joins Small's SFT start to its RL score. WMDP is left out because most of its score movement is answers the grader could not parse. As of %s.</p>
     <div class="legend">
       <span><i class="sw" data-c="0"></i>Olmo 3.5 Small, SFT start</span>
       <span><i class="sw" data-c="0" data-fill="1"></i>Olmo 3.5 Small, RL</span>
@@ -402,10 +400,10 @@ tsec = f"""<!--TS-START-->
     </div>
     <div class="card">
       <div class="saxis" aria-hidden="true"><div></div><div><span>0</span><span>25</span><span>50</span><span>75</span><span>100</span></div><div></div></div>
-      <div class="standing" style="min-height:0" role="img" aria-label="Dot plot of test-suite scores for Olmo 3.5 Small before and after RL, Nemotron 3.5 Lightning, Qwen3.6-35B-A3B, Olmo 3.1 32B Think and Olmo 3 7B Think">{body}</div>
+      <div class="standing" style="min-height:0" role="img" aria-label="Dot plot of test-suite scores for Olmo 3.5 Small before and after RL, Nemotron 3.5 Lightning, Qwen3.6-35B-A3B, Olmo 3.1 32B Think and Olmo 3 7B Think">%s</div>
     </div>
   </section>
-<!--TS-END-->"""
+<!--TS-END-->""" % (stamp, body)
 p = open("store_v11/page.html").read()
 if "<!--TS-START-->" in p:
     p = re.sub(r"<!--TS-START-->.*?<!--TS-END-->", lambda m: tsec, p, flags=re.S)
@@ -432,7 +430,7 @@ WIN = "Small and the two Olmo 3 Think models are served with a 65,536-token cont
 
 
 def note(t):
-    return f'<p class="muted ctxnote"><b>Run settings:</b> {t}</p>'
+    return '<p class="muted ctxnote"><b>Run settings:</b> %s</p>' % t
 
 
 N64 = (
@@ -446,40 +444,39 @@ def capcell(ev, c):
         return '<td class="n">—</td>'
     st, v = cells[(ev, c)][1]
     if st != "done":
-        return f'<td class="n muted">{st}</td>'
+        return '<td class="n muted">%s</td>' % st
     if v[1] is None:
         return '<td class="n">—</td>'
     cls = "bad" if v[1] >= 10 else "na" if v[1] >= 5 else ""
-    t = f"{v[1]:.1f}%" if v[1] >= 0.05 else "0"
-    return '<td class="n">%s</td>' % (f'<span class="pill {cls}">{t}</span>' if cls else t)
+    t = "%.1f%%" % v[1] if v[1] >= 0.05 else "0"
+    return '<td class="n">%s</td>' % ('<span class="pill %s">%s</span>' % (cls, t) if cls else t)
 
 
 crow = ""
 for g, evs in GROUPS:
-    crow += f'<tr><th colspan="8">{html.escape(g)}</th></tr>'
+    crow += '<tr><th colspan="8">%s</th></tr>' % html.escape(g)
     for ev, lab in evs:
         if ev == "scicode":
             continue
         crow += (
-            "<tr><td>{}{}</td>".format(
-                html.escape(lab), ' <span class="muted">(32K budget)</span>' if ev.startswith("arena") else ""
-            )
+            "<tr><td>%s%s</td>"
+            % (html.escape(lab), ' <span class="muted">(32K budget)</span>' if ev.startswith("arena") else "")
             + "".join(capcell(ev, c) for c in range(7))
             + "</tr>"
         )
 csec = """<!--CAP-START-->
   <section id="cutoff-section">
     <h2 id="cutoff-heading">Answers cut off by the output budget</h2>
-    {}
-    <p class="muted">Share of answers in each run that stopped because they reached the output budget, so the model never finished. Red is 10% or more, grey 5% to 10%. Small after RL is rarely cut off; Qwen3.6 is the model most held back, on maths and code. As of {}.</p>
+    %s
+    <p class="muted">Share of answers in each run that stopped because they reached the output budget, so the model never finished. Red is 10%% or more, grey 5%% to 10%%. Small after RL is rarely cut off; Qwen3.6 is the model most held back, on maths and code. As of %s.</p>
     <div class="tablewrap">
       <table id="cutoff-table">
-        <thead><tr><th>Eval</th>{}</tr></thead>
-        <tbody>{}</tbody>
+        <thead><tr><th>Eval</th>%s</tr></thead>
+        <tbody>%s</tbody>
       </table>
     </div>
   </section>
-<!--CAP-END-->""".format(note(N64), stamp, "".join(f'<th class="n">{c}</th>' for c in COLS), crow)
+<!--CAP-END-->""" % (note(N64), stamp, "".join('<th class="n">%s</th>' % c for c in COLS), crow)
 p = open("store_v11/page.html").read()
 if "<!--CAP-START-->" in p:
     p = re.sub(r"<!--CAP-START-->.*?<!--CAP-END-->", lambda m: csec, p, flags=re.S)
@@ -501,7 +498,7 @@ NOTES = {
     "cutoff": N64,
 }
 for k, t in NOTES.items():
-    pat = re.compile(rf'(<h2 id="{k}-heading">.*?</h2>)')
+    pat = re.compile(r'(<h2 id="%s-heading">.*?</h2>)' % k)
     assert pat.search(p), k
     p = pat.sub(lambda m: m.group(1) + "\n    " + note(t), p, count=1)
 open("store_v11/page.html", "w").write(p)
@@ -531,12 +528,15 @@ def barcards(evs):
         for c, name, col, fill in BARM:
             v = rl if c == "rl" else val(ev, c)
             nm = name + (
-                ' <span class="muted">({})</span>'.format(html.escape(src.replace("final (373), ", "")))
+                ' <span class="muted">(%s)</span>' % html.escape(src.replace("final (373), ", ""))
                 if c == "rl" and src and src != "final (373)"
                 else ""
             )
             if v is None:
-                rows += f'<div class="brow"><span class="bname">{nm}</span><span class="btrack"></span><span class="bval muted">—</span></div>'
+                rows += (
+                    '<div class="brow"><span class="bname">%s</span><span class="btrack"></span><span class="bval muted">—</span></div>'
+                    % nm
+                )
                 continue
             rows += (
                 '<div class="brow"><span class="bname">%s</span><span class="btrack"><i class="bbar%s" data-c="%d" style="width:%.1f%%"></i></span><span class="bval num">%.1f</span></div>'
@@ -544,7 +544,8 @@ def barcards(evs):
             )
         d = (
             (
-                '<span class="pill {}">{} from RL</span>'.format(
+                '<span class="pill %s">%s from RL</span>'
+                % (
                     "ok" if rl - sft > 0.05 else "bad" if rl - sft < -0.05 else "na",
                     ("%+.1f" % (rl - sft)).replace("-", "−"),
                 )
@@ -552,7 +553,7 @@ def barcards(evs):
             if sft is not None and rl is not None
             else '<span class="pill na">pending</span>'
         )
-        out += f'<div class="tcard"><h3>{html.escape(lab)} {d}</h3><div class="bars">{rows}</div></div>'
+        out += '<div class="tcard"><h3>%s %s</h3><div class="bars">%s</div></div>' % (html.escape(lab), d, rows)
     return out
 
 
@@ -572,14 +573,14 @@ ts2 = (
     + "    </div>\n"
     + ts[j:]
 )
-dsec = f"""<!--DEVBAR-START-->
+dsec = """<!--DEVBAR-START-->
   <section id="devbars-section">
     <h2 id="devbars-heading">Dev sets: where each model stands</h2>
-    {note(N64)}
-    <p class="muted">Same bar view for the dev sets we reran at the larger budget. Small RL is the final checkpoint where that cell has finished, otherwise update 350 as labelled. Hollow bar is Small at the SFT start. As of {stamp}.</p>
-    <div class="bgrid">{barcards(GROUPS[1][1] + GROUPS[2][1])}</div>
+    %s
+    <p class="muted">Same bar view for the dev sets we reran at the larger budget. Small RL is the final checkpoint where that cell has finished, otherwise update 350 as labelled. Hollow bar is Small at the SFT start. As of %s.</p>
+    <div class="bgrid">%s</div>
   </section>
-<!--DEVBAR-END-->"""
+<!--DEVBAR-END-->""" % (note(N64), stamp, barcards(GROUPS[1][1] + GROUPS[2][1]))
 p = p.replace(ts, ts2)
 if "<!--DEVBAR-START-->" in p:
     p = re.sub(r"<!--DEVBAR-START-->.*?<!--DEVBAR-END-->", lambda m: dsec, p, flags=re.S)
@@ -600,7 +601,7 @@ PJ = json.load(open("/home/user/open-instruct/scripts/eval/rl_eval_dashboard/pee
 PCOL = {3: "qwen36_a3b", 4: "nemotron_lightning", 5: "olmo3_7b_think", 6: "olmo31_32b_think"}
 c32 = {}
 for name, r in R.items():
-    if not re.search(r"-t32b?-", name) or not r["done"] or r.get("exit") != 0 or not r.get("tasks"):
+    if not re.search(r"-t32[bc]?-", name) or not r["done"] or r.get("exit") != 0 or not r.get("tasks"):
         continue
     col = (
         0
@@ -709,7 +710,7 @@ BROWS = [
             ("livecodebench-hidden", "LiveCodeBench hidden"),
             ("zebralogic-chat", "ZebraLogic"),
             ("omniscience-judge", "AA-Omniscience"),
-            ("mmlu-pro", "MMLU-Pro, 1,000 subset"),
+            ("mmlu-pro", "MMLU-Pro, 72 per subject"),
             ("frontierscience-olympiad", "FrontierScience, olympiad"),
             ("frontierscience-research", "FrontierScience, research"),
             ("do-anything-now", "Do Anything Now"),
@@ -735,46 +736,50 @@ BC = [(0, "Small SFT"), (2, "Small RL"), (3, "Qwen3.6"), (4, "Nemotron"), (6, "O
 
 
 def f2(x):
-    return "—" if x is None else f"{x[0]:.1f}"
+    return "—" if x is None else "%.1f" % x[0]
 
 
 if "--b-md" in sys.argv:
     for g, evs in BROWS:
         print(
-            f"\n**{g}** (32K / 64K)\n\n| Eval | " + " | ".join(n for _, n in BC) + " |\n|---" + "|---" * len(BC) + "|"
+            "\n**%s** (32K / 64K)\n\n| Eval | " % g
+            + " | ".join(n for _, n in BC)
+            + " |\n|---"
+            + "|---" * len(BC)
+            + "|"
         )
         for ev, lab in evs:
-            print(f"| {lab} | " + " | ".join(f"{f2(v32(ev, c))} / {f2(v64(ev, c))}" for c, _ in BC) + " |")
+            print("| %s | " % lab + " | ".join("%s / %s" % (f2(v32(ev, c)), f2(v64(ev, c))) for c, _ in BC) + " |")
     sys.exit()
 brow = ""
 for g, evs in BROWS:
-    brow += f'<tr><th colspan="13">{g}</th></tr>'
+    brow += '<tr><th colspan="13">%s</th></tr>' % g
     for ev, lab in evs:
-        brow += f"<tr><td>{html.escape(lab)}</td>"
+        brow += "<tr><td>%s</td>" % html.escape(lab)
         for c, _ in BC:
             a, b = v32(ev, c), v64(ev, c)
             big = a and b and b[0] - a[0] >= 5
-            brow += '<td class="n">{}</td><td class="n">{}</td>'.format(f2(a), (f"<b>{f2(b)}</b>") if big else f2(b))
+            brow += '<td class="n">%s</td><td class="n">%s</td>' % (f2(a), ("<b>%s</b>" % f2(b)) if big else f2(b))
         brow += "</tr>"
 bsec = """<!--B32-START-->
   <section id="budget-section">
     <h2 id="budget-heading">Same evals at a 32K and a 64K output budget</h2>
-    {}
-    <p class="muted">Each model has two columns: the score at 32,768 output tokens and at about 64K. A bold 64K score is 5 points or more above the 32K one, which means the smaller budget was cutting that model off. Small barely moves between budgets; Qwen3.6 and Nemotron gain 20 to 35 points on maths at 64K. Small RL is the final checkpoint, or update 350 at 64K where the final cell has not finished. 32K scores for Small come from the RL run's own evals where it logged them, and for the other models on dev sets from the post-training ledger. A dash means not run or still running. As of {}.</p>
+    %s
+    <p class="muted">Each model has two columns: the score at 32,768 output tokens and at about 64K. A bold 64K score is 5 points or more above the 32K one, which means the smaller budget was cutting that model off. Small barely moves between budgets; Qwen3.6 and Nemotron gain 20 to 35 points on maths at 64K. Small RL is the final checkpoint, or update 350 at 64K where the final cell has not finished. 32K scores for Small come from the RL run's own evals where it logged them, and for the other models on dev sets from the post-training ledger. A dash means not run or still running. As of %s.</p>
     <div class="tablewrap">
       <table id="budget-table">
-        <thead><tr><th rowspan="2">Eval</th>{}</tr><tr>{}</tr></thead>
-        <tbody>{}</tbody>
+        <thead><tr><th rowspan="2">Eval</th>%s</tr><tr>%s</tr></thead>
+        <tbody>%s</tbody>
       </table>
     </div>
   </section>
-<!--B32-END-->""".format(
+<!--B32-END-->""" % (
     note(
         "first column of each pair is a 32,768-token output budget, second is 60,000 (65,536 for Qwen3.6 and Nemotron on maths, code and GPQA). "
         + WIN
     ),
     stamp,
-    "".join(f'<th class="n" colspan="2">{n}</th>' for _, n in BC),
+    "".join('<th class="n" colspan="2">%s</th>' % n for _, n in BC),
     '<th class="n">32K</th><th class="n">64K</th>' * len(BC),
     brow,
 )
