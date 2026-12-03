@@ -143,6 +143,36 @@ for spec, m in sorted(meta.items(), key=lambda kv: kv[1]["order"]):
         row.update(cap=None, c18=None, rl=None, delta=None, delta_lo=None, delta_hi=None, paired=None, c18_cap_hit=None, rl_cap_hit=None, items=None, clear=None)
     rl.append(row)
 
+# ---- MMLU-Pro overall: item-weighted over the 14 subjects, each at its highest cap run
+OV = "MMLU-Pro overall"
+subj = [s for s in meta if s.startswith("mmlu_pro_")]
+ovec = {}
+for model in MODELS:
+    parts = []
+    for spec in subj:
+        bs = sorted(b for (mm, s, b) in vecs if mm == model and s == spec)
+        if bs: parts.append((spec, bs[-1]))
+    if len(parts) != len(subj):
+        continue
+    v = {spec + "/" + k: x for spec, b in parts for k, x in vecs[(model, spec, b)].items()}
+    ovec[model] = v
+    lo, hi = ci(list(v.values()))
+    caps = sorted({b for _, b in parts})
+    scores.append({"id": f"{model} | {OV} | mixed", "model": model, "spec": "mmlu_pro (14 subjects)", "eval": OV, "group": "MMLU-Pro", "unit": "%", "order": 6.5,
+                   "budget": None, "cap": "mixed", "caps_used": "/".join(CAPS[b] for b in caps), "score": round(float(np.mean(list(v.values()))) * 100, 2),
+                   "cap_hit": None, "no_answer": None, "items": len(v), "eval_id": "", "score_lo": lo, "score_hi": hi, "aggregate": True})
+if RL in ovec and "C18 final" in ovec:
+    lo, hi, paired, _ = diff_ci(ovec["C18 final"], ovec[RL])
+    g = lambda m: next((r for r in scores if r["model"] == m and r["eval"] == OV), None)
+    a, z, q, l = g("C18 final"), g(RL), g("Qwen3.6-35B-A3B"), g("Nemotron 3.5 Lightning")
+    rl.append({"id": OV, "spec": a["spec"], "eval": OV, "group": "MMLU-Pro", "unit": "%", "order": 6.5, "status": "final", "aggregate": True,
+               "qwen": q and q["score"], "qwen_cap": q and q["caps_used"], "lightning": l and l["score"], "lightning_cap": l and l["caps_used"],
+               "cap": "mixed", "c18": a["score"], "rl": z["score"], "delta": round(z["score"] - a["score"], 2), "delta_lo": lo, "delta_hi": hi, "paired": paired,
+               "c18_cap_hit": None, "rl_cap_hit": None, "items": z["items"], "clear": bool(lo > 0 or hi < 0)})
+    rl.sort(key=lambda r: r["order"])
+scores.sort(key=lambda r: (r["order"], MODELS.index(r["model"]), r["budget"] or 0))
+print("MMLU-Pro overall", [(r["model"], r["score"], r["score_lo"], r["score_hi"], r["caps_used"], r["items"]) for r in scores if r["eval"] == OV], [(r["delta"], r["delta_lo"], r["delta_hi"]) for r in rl if r["eval"] == OV])
+
 # ---- dev: H287's recorded dev and agentic read, update 373 minus C18 final
 DEV = [
     ("swebench_verified__vanillux_t10p95__tpl0aacc457_swesmith__d4__noeager__modal", "resolved", "SWE-bench Verified", "Agentic", "302 clean instances, 4 draws"),
