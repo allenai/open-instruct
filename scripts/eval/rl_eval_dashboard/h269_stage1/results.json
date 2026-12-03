@@ -6499,38 +6499,38 @@
  },
  "small-rl-ho1k-u0-mmlu-pro-cot": {
   "id": "01M8WDRCJW961BHR3MGAF6N32A",
-  "exit": null,
-  "done": false,
+  "exit": 143,
+  "done": true,
   "attempts": 1
  },
  "small-rl-ho1k-u350-mmlu-pro-cot": {
   "id": "01M8WDRJW9KFZQPNTRETJCA2KS",
-  "exit": null,
-  "done": false,
+  "exit": 143,
+  "done": true,
   "attempts": 1
  },
  "peer-rl-ho1k-qwen36-mmlu-pro-cot": {
   "id": "01M8WDRKB39MPKC7MDF8ZR1NR4",
-  "exit": null,
-  "done": false,
+  "exit": 143,
+  "done": true,
   "attempts": 1
  },
  "peer-rl-ho1k-lightning-mmlu-pro-cot": {
   "id": "01M8WDRST4ZBFTK5SZR2HTAT9T",
-  "exit": null,
-  "done": false,
+  "exit": 143,
+  "done": true,
   "attempts": 1
  },
  "peer-rl-ho1k-olmo3-32b-think-mmlu-pro-cot": {
   "id": "01M8WDS098SXQDG02WRJYSS669",
-  "exit": null,
-  "done": false,
+  "exit": 143,
+  "done": true,
   "attempts": 1
  },
  "peer-rl-ho1k-olmo3-7b-think-mmlu-pro-cot": {
   "id": "01M8WDS6JYMQFAHWSTNMDJPMAD",
-  "exit": null,
-  "done": false,
+  "exit": 143,
+  "done": true,
   "attempts": 1
  },
  "small-rl-test-u350-omniscience-judge": {
@@ -6867,8 +6867,8 @@
  },
  "small-rl-test-u373-mmlu-pro-cot": {
   "id": "01M8WG43XET438NP5KEDXMG5Z5",
-  "exit": null,
-  "done": false,
+  "exit": 143,
+  "done": true,
   "attempts": 1
  },
  "small-rl-test-u373-gpqa-diamond-cot": {
@@ -9286,8 +9286,8 @@
  },
  "small-rl-t32-u0-mmlu-pro-cot": {
   "id": "01M8X3B6B53RRW264R9GKFDC92",
-  "exit": null,
-  "done": false,
+  "exit": 143,
+  "done": true,
   "attempts": 1
  },
  "small-rl-dev64-u373-hmmt-nov-2025-pass-at-32": {
@@ -9332,9 +9332,43 @@
  },
  "small-rl-dev64-u373-hmmt-feb-2026-pass-at-32": {
   "id": "01M8X3BS67PKF74W60ZQRGPVDA",
-  "exit": null,
-  "done": false,
-  "attempts": 1
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "hmmt_feb_2026:pass_at_32",
+    "n": 33,
+    "primary": "pass_at_1:minerva_math_flex",
+    "metrics": {
+     "accuracy": {
+      "minerva_math_flex": 0.696969696969697
+     },
+     "pass_at_1": {
+      "minerva_math_flex": 0.4696969696969697
+     },
+     "pass_at_4": {
+      "minerva_math_flex": 0.5613712205480837
+     },
+     "pass_at_8": {
+      "minerva_math_flex": 0.6051627653852348
+     },
+     "pass_at_16": {
+      "minerva_math_flex": 0.6511406238881211
+     },
+     "pass_at_32": {
+      "minerva_math_flex": 0.696969696969697
+     }
+    },
+    "gen": {
+     "generations": 1056,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
  },
  "peer-rl-test-t32-qwen36-zebralogic-chat": {
   "id": "01M8X3C60CPW52QAFZ6708D9KB",
@@ -10448,14 +10482,39 @@
  },
  "peer-rl-t32-qwen36-livecodebench-hidden": {
   "id": "01M8X3PM9D1PQX45FGNGYDA968",
-  "exit": null,
-  "done": false,
-  "attempts": 1
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "livecodebench_hidden",
+    "n": 443,
+    "primary": "pass_at_1:code_exec",
+    "metrics": {
+     "pass_at_1": {
+      "code_exec": 0.6115124153498871
+     },
+     "pass_at_5": {
+      "code_exec": 0.7447687126016698
+     },
+     "pass_at_10": {
+      "code_exec": 0.7832957110609481
+     }
+    },
+    "gen": {
+     "generations": 4430,
+     "cap_hit": 1577,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
  },
  "peer-rl-t32-qwen36-mmlu-pro-cot": {
   "id": "01M8X3PTJG39MDN9CE4WQX4RKQ",
-  "exit": null,
-  "done": false,
+  "exit": 143,
+  "done": true,
   "attempts": 1
  },
  "peer-rl-t32-lightning-aime-2025-pass-at-32": {
@@ -10540,9 +10599,34 @@
  },
  "peer-rl-t32-lightning-livecodebench-hidden": {
   "id": "01M8X3QDD1AY0KNRXP0D36Z8JA",
-  "exit": null,
-  "done": false,
-  "attempts": 1
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "livecodebench_hidden",
+    "n": 443,
+    "primary": "pass_at_1:code_exec",
+    "metrics": {
+     "pass_at_1": {
+      "code_exec": 0.6108352144469527
+     },
+     "pass_at_5": {
+      "code_exec": 0.7067702174925651
+     },
+     "pass_at_10": {
+      "code_exec": 0.7291196388261851
+     }
+    },
+    "gen": {
+     "generations": 4430,
+     "cap_hit": 1656,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
  },
  "peer-rl-t32-olmo3-32b-think-aime-2025-pass-at-32": {
   "id": "01M8X3QT2XQ3279TAMMB2X2QBB",
@@ -10592,21 +10676,89 @@
  },
  "peer-rl-t32-olmo3-32b-think-mmlu-pro-cot": {
   "id": "01M8X3RD25PE3JJC89A444J6M6",
-  "exit": null,
-  "done": false,
+  "exit": 143,
+  "done": true,
   "attempts": 1
  },
  "peer-rl-t32-olmo3-7b-think-aime-2025-pass-at-32": {
   "id": "01M8X3RKGN2SPAK03CJ7VWNH3G",
-  "exit": null,
-  "done": false,
-  "attempts": 1
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "aime_2025:pass_at_32",
+    "n": 30,
+    "primary": "pass_at_1:minerva_math_flex",
+    "metrics": {
+     "accuracy": {
+      "minerva_math_flex": 0.8666666666666667
+     },
+     "pass_at_1": {
+      "minerva_math_flex": 0.6739583333333333
+     },
+     "pass_at_4": {
+      "minerva_math_flex": 0.7965711902113459
+     },
+     "pass_at_8": {
+      "minerva_math_flex": 0.8239714782807108
+     },
+     "pass_at_16": {
+      "minerva_math_flex": 0.8461221360645842
+     },
+     "pass_at_32": {
+      "minerva_math_flex": 0.8666666666666667
+     }
+    },
+    "gen": {
+     "generations": 960,
+     "cap_hit": 113,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
  },
  "peer-rl-t32-olmo3-7b-think-aime-2026-pass-at-32": {
   "id": "01M8X3RSTMC3VAHQ4PRKP5H94M",
-  "exit": null,
-  "done": false,
-  "attempts": 1
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "aime_2026:pass_at_32",
+    "n": 30,
+    "primary": "pass_at_1:minerva_math_flex",
+    "metrics": {
+     "accuracy": {
+      "minerva_math_flex": 0.8666666666666667
+     },
+     "pass_at_1": {
+      "minerva_math_flex": 0.6958333333333333
+     },
+     "pass_at_4": {
+      "minerva_math_flex": 0.8352808676307008
+     },
+     "pass_at_8": {
+      "minerva_math_flex": 0.8561250835844828
+     },
+     "pass_at_16": {
+      "minerva_math_flex": 0.8649793213184014
+     },
+     "pass_at_32": {
+      "minerva_math_flex": 0.8666666666666667
+     }
+    },
+    "gen": {
+     "generations": 960,
+     "cap_hit": 80,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
  },
  "peer-rl-t32-olmo3-7b-think-livecodebench-hidden": {
   "id": "01M8X3S03W9CD9YMZEMWH0GC34",
@@ -10616,8 +10768,8 @@
  },
  "peer-rl-t32-olmo3-7b-think-mmlu-pro-cot": {
   "id": "01M8X3S6E2K5S4JHTCCKSM14ZA",
-  "exit": null,
-  "done": false,
+  "exit": 143,
+  "done": true,
   "attempts": 1
  },
  "small-rl-t32-u373-livecodebench-hidden": {
@@ -10653,8 +10805,8 @@
  },
  "peer-rl-t32-lightning-mmlu-pro-cot": {
   "id": "01M8X3T6NE83ZCJSYB3DDMAZHT",
-  "exit": null,
-  "done": false,
+  "exit": 143,
+  "done": true,
   "attempts": 1
  },
  "peer-rl-t32-olmo3-32b-think-aime-2026-pass-at-32": {
@@ -10705,56 +10857,3037 @@
  },
  "small-rl-t32b-u373-frontierscience-olympiad": {
   "id": "01M8XCVSY65SSJ19NEHJTWR7NA",
-  "exit": null,
-  "done": false,
-  "attempts": 1
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "frontierscience_olympiad",
+    "n": 100,
+    "primary": "accuracy:frontierscience_judge",
+    "metrics": {
+     "accuracy": {
+      "frontierscience_judge": 0.41
+     },
+     "accuracy_biology": {
+      "frontierscience_judge": 0.2
+     },
+     "accuracy_chemistry": {
+      "frontierscience_judge": 0.575
+     },
+     "accuracy_physics": {
+      "frontierscience_judge": 0.32
+     }
+    },
+    "gen": {
+     "generations": 100,
+     "cap_hit": 59,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
  },
  "small-rl-t32b-u373-frontierscience-research": {
   "id": "01M8XCWKWA7Z4F8M3V9J6WFGCB",
-  "exit": null,
-  "done": false,
-  "attempts": 1
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "frontierscience_research",
+    "n": 60,
+    "primary": "success_rate:frontierscience_judge",
+    "metrics": {
+     "success_rate": {
+      "frontierscience_judge": 0.05
+     },
+     "rubric_score": {
+      "frontierscience_judge": 0.24854166666666666
+     },
+     "success_rate_biology": {
+      "frontierscience_judge": 0.05
+     },
+     "success_rate_chemistry": {
+      "frontierscience_judge": 0.05
+     },
+     "success_rate_physics": {
+      "frontierscience_judge": 0.05
+     },
+     "rubric_score_biology": {
+      "frontierscience_judge": 0.3245
+     },
+     "rubric_score_chemistry": {
+      "frontierscience_judge": 0.24125000000000002
+     },
+     "rubric_score_physics": {
+      "frontierscience_judge": 0.179875
+     }
+    },
+    "gen": {
+     "generations": 60,
+     "cap_hit": 5,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
  },
  "small-rl-t32b-u373-mmlu-pro-cot": {
   "id": "01M8XCXE69TPN5KH7XVSHXHTVM",
-  "exit": null,
-  "done": false,
+  "exit": 143,
+  "done": true,
   "attempts": 1
  },
  "small-rl-dev64b-u373-omega-500-hillclimb": {
   "id": "01M8XCY89KA41M9YTCG3YP5QRP",
-  "exit": null,
-  "done": false,
-  "attempts": 1
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "omega_500:hillclimb",
+    "n": 500,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.236
+     },
+     "exact_match_flex": {
+      "exact_match_flex": 0.568
+     }
+    },
+    "gen": {
+     "generations": 500,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
  },
  "small-rl-dev64b-u373-omega-500-out": {
   "id": "01M8XCZ26KHQGMSQJDEKCR7D69",
-  "exit": null,
-  "done": false,
-  "attempts": 1
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "omega_500_out",
+    "n": 500,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.216
+     },
+     "exact_match_flex": {
+      "exact_match_flex": 0.574
+     }
+    },
+    "gen": {
+     "generations": 500,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
  },
  "small-rl-dev64b-u373-ifeval-ood": {
   "id": "01M8XCZW46YQFDY88T3NECS02W",
-  "exit": null,
-  "done": false,
-  "attempts": 1
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "ifeval_ood",
+    "n": 300,
+    "primary": "prompt_level_loose_acc:ifeval",
+    "metrics": {
+     "prompt_level_strict_acc": {
+      "ifeval": 0.7933333333333333
+     },
+     "prompt_level_loose_acc": {
+      "ifeval": 0.8133333333333334
+     },
+     "inst_level_strict_acc": {
+      "ifeval": 0.8197674418604651
+     },
+     "inst_level_loose_acc": {
+      "ifeval": 0.8372093023255814
+     }
+    },
+    "gen": {
+     "generations": 300,
+     "cap_hit": 10,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
  },
  "small-rl-dev64b-u373-livecodebench-lite": {
   "id": "01M8XD0P7RF7DP7WQ336C29EEA",
-  "exit": null,
-  "done": false,
-  "attempts": 1
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "livecodebench:lite",
+    "n": 612,
+    "primary": "pass_at_1:code_exec",
+    "metrics": {
+     "pass_at_1": {
+      "code_exec": 0.8055555555555556
+     }
+    },
+    "gen": {
+     "generations": 612,
+     "cap_hit": 9,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
  },
  "small-rl-test4-u350-hle-text-verified": {
   "id": "01M8XD1GQHPFWVPZNMM9A6160K",
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "hle:text:verified",
+    "n": 575,
+    "primary": "accuracy:hle_judge",
+    "metrics": {
+     "accuracy": {
+      "hle_judge": 0.11826086956521739
+     },
+     "calibration_error_all_bins": {
+      "hle_judge": 0.8125901339016403
+     },
+     "truncation_rate": {
+      "hle_judge": 0.20869565217391303
+     },
+     "accuracy_math": {
+      "hle_judge": 0.155893536121673
+     },
+     "accuracy_physics": {
+      "hle_judge": 0.043478260869565216
+     },
+     "accuracy_chemistry": {
+      "hle_judge": 0.0
+     },
+     "accuracy_biology_medicine": {
+      "hle_judge": 0.13559322033898305
+     },
+     "accuracy_computer_science_ai": {
+      "hle_judge": 0.06493506493506493
+     },
+     "accuracy_engineering": {
+      "hle_judge": 0.26666666666666666
+     },
+     "accuracy_humanities_social_science": {
+      "hle_judge": 0.09433962264150944
+     },
+     "accuracy_other": {
+      "hle_judge": 0.061224489795918366
+     },
+     "accuracy_exact_match": {
+      "hle_judge": 0.10199004975124377
+     },
+     "accuracy_multiple_choice": {
+      "hle_judge": 0.15606936416184972
+     }
+    },
+    "gen": {
+     "generations": 575,
+     "cap_hit": 120,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
+ },
+ "small-rl-test4-u373-hle-text-verified": {
+  "id": "01M8XD1PZ33227F7D1XFSA3HN8",
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "hle:text:verified",
+    "n": 575,
+    "primary": "accuracy:hle_judge",
+    "metrics": {
+     "accuracy": {
+      "hle_judge": 0.09739130434782609
+     },
+     "calibration_error_all_bins": {
+      "hle_judge": 0.8248746130200449
+     },
+     "truncation_rate": {
+      "hle_judge": 0.2417391304347826
+     },
+     "accuracy_math": {
+      "hle_judge": 0.11406844106463879
+     },
+     "accuracy_physics": {
+      "hle_judge": 0.0
+     },
+     "accuracy_chemistry": {
+      "hle_judge": 0.0
+     },
+     "accuracy_biology_medicine": {
+      "hle_judge": 0.11864406779661017
+     },
+     "accuracy_computer_science_ai": {
+      "hle_judge": 0.07792207792207792
+     },
+     "accuracy_engineering": {
+      "hle_judge": 0.13333333333333333
+     },
+     "accuracy_humanities_social_science": {
+      "hle_judge": 0.1509433962264151
+     },
+     "accuracy_other": {
+      "hle_judge": 0.061224489795918366
+     },
+     "accuracy_exact_match": {
+      "hle_judge": 0.06965174129353234
+     },
+     "accuracy_multiple_choice": {
+      "hle_judge": 0.16184971098265896
+     }
+    },
+    "gen": {
+     "generations": 575,
+     "cap_hit": 139,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
+ },
+ "small-rl-m72-u0-mmlu-pro-cot": {
+  "id": "01M8XDDFXK3KXQ1T4N5SVXHGF6",
   "exit": null,
   "done": false,
   "attempts": 1
  },
- "small-rl-test4-u373-hle-text-verified": {
-  "id": "01M8XD1PZ33227F7D1XFSA3HN8",
-  "exit": null,
-  "done": false,
-  "attempts": 1
+ "small-rl-m72-u373-mmlu-pro-cot": {
+  "id": "01M8XDE56ARPDQMFNN5HXVR866",
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "mmlu_pro_biology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8611111111111112
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_history:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6805555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_chemistry:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9444444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_law:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.5416666666666666
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_physics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9027777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_computer_science:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8611111111111112
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_engineering:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.75
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_economics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8333333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_psychology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8333333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_business:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.875
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_other:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6805555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_math:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9444444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_health:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8194444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_philosophy:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6388888888888888
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
+ },
+ "small-rl-t32c-u0-mmlu-pro-cot": {
+  "id": "01M8XDETCMF41HHKTCY899X7CN",
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "mmlu_pro_biology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8888888888888888
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_history:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.5694444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_chemistry:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8888888888888888
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 3,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_law:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.5277777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 3,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_physics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.875
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 4,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_computer_science:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8472222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 4,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_engineering:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6388888888888888
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 20,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_economics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7916666666666666
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_psychology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7777777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_business:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.875
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 4,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_other:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7083333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_math:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8472222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 4,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_health:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7916666666666666
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_philosophy:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.5972222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
+ },
+ "small-rl-t32c-u373-mmlu-pro-cot": {
+  "id": "01M8XDFFV62NC58QZ5P3MBEAWR",
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "mmlu_pro_biology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.875
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_history:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6111111111111112
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_chemistry:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9027777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 5,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_law:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.4861111111111111
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 3,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_physics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8888888888888888
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 5,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_computer_science:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8194444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 2,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_engineering:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6944444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 13,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_economics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7916666666666666
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_psychology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8194444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_business:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.875
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 2,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_other:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7083333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_math:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9444444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 2,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_health:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8194444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_philosophy:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.625
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
+ },
+ "peer-rl-m72-qwen36-mmlu-pro-cot": {
+  "id": "01M8XDFZ37VGG4FNQCYR2D56W3",
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "mmlu_pro_biology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9166666666666666
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_history:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7361111111111112
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_chemistry:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9305555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_law:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7083333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_physics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9583333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_computer_science:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8888888888888888
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_engineering:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8333333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_economics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8055555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_psychology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8611111111111112
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_business:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9027777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_other:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8055555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_math:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9444444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_health:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8055555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_philosophy:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8055555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
+ },
+ "peer-rl-m72-lightning-mmlu-pro-cot": {
+  "id": "01M8XDGEB9MEGDQE7055J678KW",
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "mmlu_pro_biology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8611111111111112
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_history:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6805555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_chemistry:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9166666666666666
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_law:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.625
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_physics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9444444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_computer_science:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8194444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_engineering:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7916666666666666
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_economics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8333333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_psychology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8472222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_business:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8888888888888888
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_other:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8333333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_math:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9583333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_health:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7777777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_philosophy:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6944444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
+ },
+ "peer-rl-m72-olmo3-32b-think-mmlu-pro-cot": {
+  "id": "01M8XDGXJ0BXTC3HN3N5RZ2VMS",
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "mmlu_pro_biology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8194444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_history:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.5972222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_chemistry:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9027777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_law:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.4861111111111111
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_physics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8888888888888888
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_computer_science:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8194444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_engineering:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7777777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_economics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7916666666666666
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_psychology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7777777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_business:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8472222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_other:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7222222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_math:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9166666666666666
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_health:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7361111111111112
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_philosophy:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6388888888888888
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
+ },
+ "peer-rl-m72-olmo3-7b-think-mmlu-pro-cot": {
+  "id": "01M8XDHD3R9J26GXHFDV2GTYQ2",
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "mmlu_pro_biology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8472222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_history:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.4166666666666667
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_chemistry:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8611111111111112
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_law:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.2777777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_physics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8333333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_computer_science:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7083333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_engineering:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.5972222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_economics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7083333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_psychology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6805555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_business:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7777777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_other:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.4583333333333333
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_math:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9027777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_health:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.5555555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_philosophy:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.4444444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
+ },
+ "peer-rl-t32c-qwen36-mmlu-pro-cot": {
+  "id": "01M8XDHWC70N5PP3M79F3J43S5",
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "mmlu_pro_biology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9305555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_history:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7222222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_chemistry:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9444444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_law:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.5972222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_physics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9583333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 3,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_computer_science:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8888888888888888
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 2,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_engineering:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.75
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 2,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_economics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8194444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_psychology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8611111111111112
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_business:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9027777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_other:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8333333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_math:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9583333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_health:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7916666666666666
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_philosophy:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7777777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
+ },
+ "peer-rl-t32c-lightning-mmlu-pro-cot": {
+  "id": "01M8XDJBNSH5D7WP6FEGT24MXR",
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "mmlu_pro_biology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8472222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_history:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6527777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_chemistry:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9305555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 2,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_law:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.625
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 2,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_physics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9305555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 2,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_computer_science:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8611111111111112
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 6,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_engineering:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7222222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 12,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_economics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8194444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_psychology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8194444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_business:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9305555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_other:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8055555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_math:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9166666666666666
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 3,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_health:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7777777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_philosophy:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6944444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
+ },
+ "peer-rl-t32c-olmo3-32b-think-mmlu-pro-cot": {
+  "id": "01M8XDJTXBRFZTMFRREJR4J0SJ",
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "mmlu_pro_biology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8472222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_history:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6111111111111112
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_chemistry:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9305555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_law:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.4444444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_physics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8888888888888888
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_computer_science:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8194444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_engineering:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6805555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_economics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7638888888888888
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_psychology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7916666666666666
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_business:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8333333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_other:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6388888888888888
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_math:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9305555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_health:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7222222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_philosophy:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.5972222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
+ },
+ "peer-rl-t32c-olmo3-7b-think-mmlu-pro-cot": {
+  "id": "01M8XDKAATZ7NG5NZ8DP4PSYGH",
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "mmlu_pro_biology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8472222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_history:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.4166666666666667
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_chemistry:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.875
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_law:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.2916666666666667
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_physics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8472222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_computer_science:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7222222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_engineering:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6111111111111112
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_economics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6666666666666666
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_psychology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.625
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_business:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7222222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_other:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.5277777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_math:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.875
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_health:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.4861111111111111
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_philosophy:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.3472222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
  }
 }

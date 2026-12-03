@@ -83,6 +83,22 @@ def norm(ev):
     return ev
 
 
+def merged(r):
+    """One task record per cell: a suite cell (MMLU-Pro) is averaged over its subject tasks."""
+    ts = r["tasks"]
+    if len(ts) == 1:
+        return ts[0]
+    k = ts[0]["primary"].split(":")[0]
+    g = {x: sum((t.get("gen") or {}).get(x, 0) for t in ts) for x in ("generations", "cap_hit")}
+    return {
+        "task": "suite",
+        "n": sum(t["n"] for t in ts),
+        "primary": ts[0]["primary"],
+        "gen": g,
+        "metrics": {k: {"macro": sum(list(t["metrics"][k].values())[0] for t in ts) / len(ts)}},
+    }
+
+
 cells = {}
 FLEX = {}
 for name, r in R.items():
@@ -105,7 +121,7 @@ for name, r in R.items():
     elif r.get("exit") != 0 or not r.get("tasks"):
         state = ("failed", None)
     else:
-        t = r["tasks"][0]
+        t = merged(r)
         mt = t["metrics"]
         k = next((k for k in PRIMARY if k in mt), None)
         if k is None and t.get("primary") and t["primary"].split(":")[0] in mt:
@@ -612,7 +628,7 @@ for name, r in R.items():
     )
     m = re.search(r"-u\d+-|qwen36-|lightning-|olmo3-7b-think-|olmo3-32b-think-", name)
     ev = norm(name[m.end() :])
-    t = r["tasks"][0]
+    t = merged(r)
     mt = t["metrics"]
     k = next((k for k in PRIMARY if k in mt), None) or t["primary"].split(":")[0]
     g = t.get("gen") or {}
