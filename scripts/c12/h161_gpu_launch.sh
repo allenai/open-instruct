@@ -42,7 +42,7 @@
 # numpy_sft/bf82a8fab8-6068a350-rowaligned -> the frozen C12 cache (made 2026-10-30). EXPECTED_NUMPY_CACHE makes any
 # other resolution die before tokenizing or touching a GPU.
 set -euo pipefail
-ARM="${1:?hero, ctrl, b1r, h247off or h247on}"
+ARM="${1:?hero, ctrl, b1r, h247off, h247on, h290off or h290on}"
 SEED="${2:?data loader seed 34521 or 34522}"
 MODE="${3:?smoke or train}"
 case "$SEED" in 34521|34522) ;; *) echo "seed must be 34521 or 34522" >&2; exit 1 ;; esac
@@ -68,7 +68,7 @@ LR=5e-5
 EXTRA_ARGS=""
 DESC="ledger H161 GPU companion (draft)"
 case "$ARM" in
-    b1r|h247off|h247on) MODEL=/weka/olmo-3p5-post-checkpoints/bases/olmo35-small-mm-ckpt1-64k/step20000-lm-olmocore/model_and_optim
+    b1r|h247off|h247on|h290off|h290on) MODEL=/weka/olmo-3p5-post-checkpoints/bases/olmo35-small-mm-ckpt1-64k/step20000-lm-olmocore/model_and_optim
          HF_REF=/weka/olmo-3p5-post-checkpoints/bases/olmo35-small-mm-ckpt1-64k/h161-b1-step20000-c12seed
          LR=2e-4; EXTRA_ARGS="--extra_numpy_dirs /weka/olmo-3p5-post-checkpoints/abhishekr/h182/replay-b1c12r"
          OUT_ROOT=/weka/olmo-3p5-post-checkpoints/abhishekr/h182-gpu; DESC="ledger H182 b1-c12r-gpu"
@@ -83,6 +83,20 @@ RUN_NAME="h161gpu-${ARM}-s${SEED}"
 H247_NORMALIZE_REF=0
 H247_ENV=""
 SECRET_OWNER=abhishekr
+# Ledger H290's registered seed rows: <|im_start|>, <|im_end|>, <|pad|> from their text's base-vocab pieces.
+H290_ROWS="100264:27,91,318,5011,91,29 100265:27,91,318,6345,91,29 100277:27,91,13545,91,29"
+H290_SEED_REF=""
+if [[ "$ARM" == h290off || "$ARM" == h290on ]]; then
+    RUN_NAME="H290-b1-c12r-${ARM#h290}-s${SEED}"
+    OUT_ROOT=/weka/olmo-3p5-post-checkpoints/chrisg/h290
+    DESC="ledger H290 Tiny zero chat-row seeding"
+    SECRET_OWNER=chrisg
+    EXTRA_ARGS="$EXTRA_ARGS --embedding_diagnostics"
+    if [[ "$ARM" == h290on ]]; then
+        EXTRA_ARGS="$EXTRA_ARGS --seed_zero_input_rows $H290_ROWS"
+        H290_SEED_REF="$H290_ROWS"
+    fi
+fi
 if [[ "$ARM" == h247off || "$ARM" == h247on ]]; then
     RUN_NAME="H247-b1-c12r-${ARM#h247}-s${SEED}"
     OUT_ROOT=/weka/olmo-3p5-post-checkpoints/chrisg/h247
@@ -110,6 +124,10 @@ if [[ "$ARM" == h247off || "$ARM" == h247on ]]; then
     H247_ENV='{"name": "WANDB_RUN_GROUP", "value": "'$RUN_NAME'"},
     {"name": "H247_NORMALIZE_REF", "value": "'$H247_NORMALIZE_REF'"},
     {"name": "H247_TOKENIZER_LIMIT", "value": "100278"},'
+fi
+if [[ "$ARM" == h290off || "$ARM" == h290on ]]; then
+    H247_ENV='{"name": "WANDB_RUN_GROUP", "value": "'$RUN_NAME'"},
+    {"name": "H290_SEED_ROWS", "value": "'$H290_SEED_REF'"},'
 fi
 TIMEOUT="${TIMEOUT:-${HOURS}h}"
 OUTPUT_DIR="$OUT_ROOT/$RUN_NAME"

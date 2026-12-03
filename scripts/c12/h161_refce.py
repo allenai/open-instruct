@@ -42,6 +42,11 @@ print("LOSS-TOKENS", ntok, "CROSS-BOUNDARY", cross, flush=True)
 m = AutoModelForCausalLM.from_pretrained(HF, dtype=torch.bfloat16, trust_remote_code=True).cuda().eval()
 if os.environ.get("H247_NORMALIZE_REF") == "1":
     embedding_normalization.normalize_input_rows(m.get_input_embeddings().weight, int(os.environ["H247_TOKENIZER_LIMIT"]))
+if os.environ.get("H290_SEED_ROWS"):
+    with torch.no_grad():
+        embedding_normalization.seed_reference_rows(
+            m.get_input_embeddings().weight, embedding_normalization.parse_seed_rows(os.environ["H290_SEED_ROWS"].split())
+        )
 W = m.lm_head.weight
 tot, n_in, per_row, t0 = 0.0, 0, [], time.time()
 with torch.no_grad():

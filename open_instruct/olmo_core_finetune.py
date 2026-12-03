@@ -422,6 +422,10 @@ class SFTConfig:
     """Unit-normalize untied input embedding rows once, after promoted-token initialization."""
     embedding_diagnostics: bool = False
     """Log input-embedding hashes, norm distributions and sampled one-step updates."""
+    seed_zero_input_rows: list[str] = dataclasses.field(default_factory=list)
+    """`target:source,source,...` specs (ledger H290). Once, on a fresh start after promoted-token
+    initialization, set each exactly-zero target row of the untied input embedding to the fp32 mean of
+    its source rows. The output head is left alone. Fails if a target is nonzero or a source zero."""
     extra_numpy_dirs: list[str] = dataclasses.field(default_factory=list)
     """Local pretokenized numpy dirs to train on alongside the chat cache, in the converter's layout:
     `token_ids_part_XXXX.npy` (raw tokens in the dtype OLMo-core picks for the vocab, uint32 for Olmo)
@@ -431,12 +435,17 @@ class SFTConfig:
     startup, which logs token and loss-token totals for the cache and the extras."""
 
 
+# <|im_start|>, <|im_end|>, <|pad|> in the Olmo 3.5 tokenizer: zero input rows in Tiny B1 (ledger H290).
+_CHAT_DELIMITER_IDS = (100264, 100265, 100277)
+
+
 class EmbeddingDiagnostics(callbacks.Callback):
     """Report norms and effective updates on the replicated DDP input tensor."""
 
-    def __init__(self, weight, promoted_ids, last_step):
+    def __init__(self, weight, promoted_ids, last_step, named_ids=()):
         self.weight = weight
         self.promoted_ids = promoted_ids
+        self.named_ids = list(named_ids)
         self.sample_steps = {1, 10, 100, 1000, last_step // 2, last_step}
         self.before = None
 
@@ -453,10 +462,17 @@ class EmbeddingDiagnostics(callbacks.Callback):
                     f"min/p01/p50/p99/max={quantiles}"
                 )
 
+    def _report_named(self, kind, norms):
+        if self.named_ids:
+            logger.info(
+                f"H290 step {self.step} {kind} named rows: {dict(zip(self.named_ids, norms[self.named_ids].tolist()))}"
+            )
+
     @torch.no_grad()
     def pre_train(self):
         norms = torch.linalg.vector_norm(self.weight, dim=1, dtype=torch.float64)
         self._report("initial-norm", norms, norms.ne(0))
+        self._report_named("initial-norm", norms)
 
     @torch.no_grad()
     def pre_optim_step(self):
@@ -470,7 +486,9 @@ class EmbeddingDiagnostics(callbacks.Callback):
         old, new = self.before.float(), self.weight.float()
         norms = torch.linalg.vector_norm(old, dim=1, dtype=torch.float64)
         active = norms.ne(0)
-        self._report("norm", torch.linalg.vector_norm(new, dim=1, dtype=torch.float64), active)
+        new_norms = torch.linalg.vector_norm(new, dim=1, dtype=torch.float64)
+        self._report("norm", new_norms, active)
+        self._report_named("norm", new_norms)
         updates = torch.linalg.vector_norm(new - old, dim=1, dtype=torch.float64)
         self._report("relative-update", updates / norms.masked_fill(~active, 1), active)
         self.before = None
@@ -789,7 +807,10 @@ def main(args: SFTArguments, tc: dataset_transformation.TokenizerConfig) -> None
         # LR schedule position, data order).
         trainer.load_checkpoint(args.model.model_name_or_path, load_trainer_state=False, load_optim_state=False)
 
-    if args.sft.normalize_input_embeddings or args.sft.embedding_diagnostics:
+    if args.sft.normalize_input_embeddings and args.sft.seed_zero_input_rows:
+        raise ValueError("--normalize_input_embeddings and --seed_zero_input_rows are separate interventions")
+    seed_rows = embedding_normalization.parse_seed_rows(args.sft.seed_zero_input_rows)
+    if args.sft.normalize_input_embeddings or args.sft.embedding_diagnostics or seed_rows:
         # The DDP train module wraps the model (MultiGroupDistributedDataParallel), forwarding
         # attribute access to it; check the unwrapped model's type.
         inner_model = getattr(train_module.model, "module", train_module.model)
@@ -828,6 +849,21 @@ def main(args: SFTArguments, tc: dataset_transformation.TokenizerConfig) -> None
                     f"H247 input after normalization: {embedding_normalization.tensor_sha256(weight)}; "
                     f"vocabulary limit {vocab_limit}; unchanged zero rows {zero_rows}"
                 )
+        if seed_rows:
+            if global_rank == 0:
+                logger.info(f"H290 input before seeding: {embedding_normalization.tensor_sha256(weight)}")
+            expected = embedding_normalization.seeded_row_values(weight, seed_rows)
+            model_utils.seed_embedding_rows(weight, seed_rows)
+            olmo_core_utils.sync_optimizer_main_params(train_module.optim, [weight])
+            for target, value in expected.items():
+                if not torch.equal(weight[target], value):
+                    raise ValueError(f"Seeded input row {target} does not equal its fp32 source mean")
+            if global_rank == 0:
+                norms = {target: float(value.float().norm()) for target, value in expected.items()}
+                logger.info(
+                    f"H290 input after seeding: {embedding_normalization.tensor_sha256(weight)}; "
+                    f"rows {seed_rows}; seeded norms {norms}"
+                )
         if args.sft.embedding_diagnostics and global_rank == 0:
             logger.info(f"H247 initialized input embedding: {embedding_normalization.tensor_sha256(weight)}")
         if row_check is not None:
@@ -836,7 +872,10 @@ def main(args: SFTArguments, tc: dataset_transformation.TokenizerConfig) -> None
 
     if args.sft.embedding_diagnostics and global_rank == 0:
         promoted_ids = [target for target, _ in model_utils.promoted_token_rows(tc.tokenizer)]
-        trainer.add_callback("embedding_diagnostics", EmbeddingDiagnostics(weight, promoted_ids, effective_steps))
+        named_ids = [target for target, _ in seed_rows] or list(_CHAT_DELIMITER_IDS)
+        trainer.add_callback(
+            "embedding_diagnostics", EmbeddingDiagnostics(weight, promoted_ids, effective_steps, named_ids)
+        )
 
     logger.info("Starting training...")
     trainer.fit()
