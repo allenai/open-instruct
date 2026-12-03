@@ -17,6 +17,7 @@ tasks:
       - {name: OLMO_EVAL_DIR, value: "@OLMO_EVAL_DIR@"}
       - {name: OLMO_CONFIG, value: "@OLMO_CONFIG@"}
       - {name: HF_HUB_OFFLINE, value: "1"}
+      - {name: OCCE_MODES, value: "@OCCE_MODES@"}
     datasets:
       - {mountPath: /weka/olmo-3p5-post-checkpoints, source: {weka: olmo-3p5-post-checkpoints}}
       - {mountPath: /weka/oe-training-default, source: {weka: oe-training-default}}

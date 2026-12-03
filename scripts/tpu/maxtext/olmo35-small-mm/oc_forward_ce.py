@@ -125,7 +125,7 @@ def main():
     cfg = json.load(open(os.path.join(a.step, "config.json")))
     mcfg = MultimodalLMConfig.from_dict(with_torch_attention(cfg["model"]))
     t0 = time.time()
-    model = mcfg.build(init_device="cpu")
+    model = mcfg.build(init_device="meta")  # no buffers; every parameter comes from the DCP (assign=True below)
     names = list(model.state_dict())
     dcp = os.path.join(a.step, "model_and_optim")
     sd = {}
