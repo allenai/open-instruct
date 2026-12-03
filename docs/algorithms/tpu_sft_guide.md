@@ -19,9 +19,10 @@ data, the base, how many epochs, and how the slice is split. Everything else is 
 | Image | `us-docker.pkg.dev/ai2-olmo/olmo/maxtext@sha256:263edba9209b1e4002f485cb35d439ca4c12933c23a9f225a44125d6620b9469` (MaxText `abhishekraok/maxtext@263bc64b` at `/deps`) |
 | Base: Small after 256K midtraining | `gs://ai2-olmo-dev/olmo-3p5-maxtext/runs/olmo35-small-mt256k-run9-v4-8x8x48-hero/checkpoints/14105/items` |
 | C18's text, packed: two epochs of 530,224 rows of 65,536 tokens | `gs://ai2-olmo-dev/post-training/data/h269-streams/c18` |
-| C18's documents before packing (chat parquet, with a README) | `gs://posttraining-data/olmo3.5/c18` |
+| C18's documents before packing (chat parquet, with a README; its "262,144-token rows" are 65,536) | `gs://posttraining-data/olmo3.5/c18` |
+| The tokenizer C18 was tokenized with ([Your own data](#your-own-data)) | `gs://ai2-olmo-dev/post-training/tokenizers/olmo35-03c29652-c12rf-promoted` |
 
-The image, base and stream are in Ai2's `ai2-olmo` project; ask Ai2 for read access.
+The image, base, stream and tokenizer are in Ai2's `ai2-olmo` project; ask Ai2 for read access.
 
 Run it on every host of the slice. Two epochs of C18 at C18's 96 rows a step, on v4's 3,072 chips:
 
@@ -74,10 +75,28 @@ xpk workload create --cluster <cluster> --tpu-type <type> --workload c18-text-s0
    the loss looked normal; the launcher refuses it. `--no-v4-flags` drops the launcher's v4 `LIBTPU_INIT_ARGS` and
    `TPU_MEGACORE`, which other TPU generations may reject.
 
+### Your own data
+
+`prepare.py`, beside `train.sh`, turns chat parquet and an epoch count into a stream, with C18's own tokenization and
+packing. It needs CPUs only and runs in this repository's environment:
+
+```bash
+gcloud storage cp -r gs://ai2-olmo-dev/post-training/tokenizers/olmo35-03c29652-c12rf-promoted tokenizer
+uv run python scripts/tpu/maxtext/olmo35-small-sft/prepare.py --data my-chats/ --epochs 2 \
+  --tokenizer tokenizer --output my-stream
+gcloud storage cp -r my-stream/MANIFEST.json my-stream/SHA256SUMS my-stream/steps gs://<bucket>/my-stream
+```
+
+- **Input:** parquet rows with `messages` (`role`, `content`, and optionally `reasoning_content` and `tool_calls`),
+  and optionally `tools`, `id` and `source`, as in C18's upload. `--data` takes files, directories and globs; epoch 1
+  keeps their order, and each later epoch is shuffled.
+- **Output:** files of 16 rows of 65,536 tokens, each row whole documents. A longer document keeps its first 65,536
+  tokens; `MANIFEST.json` counts them. Upload `steps/`, `MANIFEST.json` and `SHA256SUMS`; `render/` is scratch.
+- **Checked against C18:** `--data text/ --data medical/ --data 'agentic/pool-*.parquet'` over C18's upload gives
+  epoch 1 of C18's stream byte for byte. That rebuild TIMING_PLACEHOLDER.
+
 ### Known gaps
 
-- **Your own data.** A `prepare` step that turns chat parquet into a stream with C18's own tokenization and packing is
-  next. Until then, Ai2 builds streams on request.
 - **Starting from an SFT checkpoint.** The config resets the `<think>` and `</think>` embedding rows whenever a run
   starts at step 0, which is right for a base and wrong for a trained model. Continuing from a trained save, pass
   `--extra "olmo_seed_token_rows=[]"`.

@@ -12,7 +12,7 @@
 #
 # --stream  a prepacked stream: <stream>/MANIFEST.json ("files", "rows", "epochs": {"E1": files, ...}) and
 #           <stream>/steps/step00001.npz ... (input_ids and label_mask [rows, 65536], doc_lens), read row by row in
-#           file order. gs:// or a local path.
+#           file order. gs:// or a local path. prepare.py, beside this script, makes one from chat parquet.
 # --epochs  how much of the stream to train, in epochs of it (default: all of it). Steps = floor(epochs x rows per
 #           epoch / --rows); the LR schedule spans exactly those steps (3% warmup, one step at peak, then linear to 0).
 # --rows    sequences of 65,536 tokens per step (default 96, C18's). --lr defaults to 1.8e-4 x sqrt(rows / 96):
