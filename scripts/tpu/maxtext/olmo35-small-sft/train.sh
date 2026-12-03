@@ -12,7 +12,7 @@
 #
 # --stream  a prepacked stream: <stream>/MANIFEST.json ("files", "rows", "epochs": {"E1": files, ...}) and
 #           <stream>/steps/step00001.npz ... (input_ids and label_mask [rows, 65536], doc_lens), read row by row in
-#           file order. gs:// or a local path.
+#           file order. gs:// or a local path. prepare.py, beside this script, makes one from chat parquet.
 # --epochs  how much of the stream to train, in epochs of it (default: all of it). Steps = floor(epochs x rows per
 #           epoch / --rows); the LR schedule spans exactly those steps (3% warmup, one step at peak, then linear to 0).
 # --rows    sequences of 65,536 tokens per step (default 96, C18's). --lr defaults to 1.8e-4 x sqrt(rows / 96):
@@ -28,7 +28,8 @@
 #
 # Rerunning the same command with the same --output and --name resumes from the latest checkpoint; the loader starts at
 # the restored step. Rerunning a finished run fails at once: MaxText refuses a checkpoint already at the last step.
-# Every host copies /tmp/tpu_logs/tpu_driver.ERROR and the tail of its log to <output>/<name>/host-logs/ on exit.
+# Every host copies /tmp/tpu_logs/tpu_driver.ERROR and the tail of its log to <output>/<name>/host-logs/ on exit
+# (a gs:// --output only).
 # Environment: LIBTPU_INIT_ARGS and TPU_MEGACORE default to C18's v4 values (--no-v4-flags leaves both unset);
 # WANDB_API_KEY, if set, turns on Weights & Biases (WANDB_PROJECT, default olmo35-maxtext). The image has no wandb,
 # so the launcher pip-installs it (WANDB_VERSION, default 0.30.0).

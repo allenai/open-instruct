@@ -19,9 +19,10 @@ data, the base, how many epochs, and how the slice is split. Everything else is 
 | Image | `us-docker.pkg.dev/ai2-olmo/olmo/maxtext@sha256:263edba9209b1e4002f485cb35d439ca4c12933c23a9f225a44125d6620b9469` (MaxText `abhishekraok/maxtext@263bc64b` at `/deps`) |
 | Base: Small after 256K midtraining | `gs://ai2-olmo-dev/olmo-3p5-maxtext/runs/olmo35-small-mt256k-run9-v4-8x8x48-hero/checkpoints/14105/items` |
 | C18's text, packed: two epochs of 530,224 rows of 65,536 tokens | `gs://ai2-olmo-dev/post-training/data/h269-streams/c18` |
-| C18's documents before packing (chat parquet, with a README) | `gs://posttraining-data/olmo3.5/c18` |
+| C18's documents before packing (chat parquet, with a README; its "262,144-token rows" are 65,536) | `gs://posttraining-data/olmo3.5/c18` |
+| The tokenizer C18 was tokenized with ([Your own data](#your-own-data)) | `gs://ai2-olmo-dev/post-training/tokenizers/olmo35-03c29652-c12rf-promoted` |
 
-The image, base and stream are in Ai2's `ai2-olmo` project; ask Ai2 for read access.
+The image, base, stream and tokenizer are in Ai2's `ai2-olmo` project; ask Ai2 for read access.
 
 Run it on every host of the slice. Two epochs of C18 at C18's 96 rows a step, on v4's 3,072 chips:
 
@@ -57,7 +58,8 @@ xpk workload create --cluster <cluster> --tpu-type <type> --workload c18-text-s0
 - **Resume** by rerunning the same command with the same `--output` and `--name`; the loader starts at the restored
   step. Rerunning a run that already finished fails at once.
 - **W&B:** set `WANDB_API_KEY`. The launcher then installs wandb, which needs PyPI access from every host.
-- **On exit,** each host copies its libtpu error log and the tail of its log to `<output>/<name>/host-logs/`.
+- **On exit,** each host copies its libtpu error log and the tail of its log to `<output>/<name>/host-logs/`, only
+  when `--output` is a `gs://` path.
 
 ### Before trusting a run on new hardware
 
@@ -74,10 +76,33 @@ xpk workload create --cluster <cluster> --tpu-type <type> --workload c18-text-s0
    the loss looked normal; the launcher refuses it. `--no-v4-flags` drops the launcher's v4 `LIBTPU_INIT_ARGS` and
    `TPU_MEGACORE`, which other TPU generations may reject.
 
+### Your own data
+
+`prepare.py`, beside `train.sh`, turns chat parquet and an epoch count into a stream, with C18's own tokenization and
+packing. It needs CPUs only and runs in this repository's environment:
+
+```bash
+gcloud storage cp -r gs://ai2-olmo-dev/post-training/tokenizers/olmo35-03c29652-c12rf-promoted tokenizer
+uv run python scripts/tpu/maxtext/olmo35-small-sft/prepare.py --data my-chats/ --epochs 2 \
+  --tokenizer tokenizer --output my-stream
+gcloud storage cp -r my-stream/steps my-stream/SHA256SUMS gs://<bucket>/my-stream
+gcloud storage cp my-stream/MANIFEST.json gs://<bucket>/my-stream  # last: train.sh reads it as "complete"
+```
+
+- **Input:** parquet rows with `messages` (`role`, `content`, and optionally `reasoning_content` and `tool_calls`),
+  and optionally `tools`, `id` and `source`, as in C18's upload. A chat opens with a system or user turn and holds an
+  assistant turn. A row whose only message has role `document` is plain text, trained throughout (C18's
+  long-context replay). `--data` takes files, directories and globs; epoch 1 keeps their order, and each later epoch
+  is shuffled.
+- **Output:** files of 16 rows of 65,536 tokens, each row whole documents. A longer document keeps its first 65,536
+  tokens; `MANIFEST.json` counts them, and the conversations left with no trained token (an assistant span
+  MaxText's check rejects, or answers cut off). `render/` is scratch.
+- **Checked against C18:** `--data text/ --data medical/ --data 'agentic/pool-*.parquet' --epochs 2` over C18's
+  upload gives C18's stream byte for byte. With `--workers 64`, tokenizing took 5.2 hours and each epoch's 33,139
+  files 10 minutes; `render/` held 171 GB and each epoch's files 35 GB.
+
 ### Known gaps
 
-- **Your own data.** A `prepare` step that turns chat parquet into a stream with C18's own tokenization and packing is
-  next. Until then, Ai2 builds streams on request.
 - **Starting from an SFT checkpoint.** The config resets the `<think>` and `</think>` embedding rows whenever a run
   starts at step 0, which is right for a base and wrong for a trained model. Continuing from a trained save, pass
   `--extra "olmo_seed_token_rows=[]"`.
