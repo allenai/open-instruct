@@ -19,8 +19,9 @@ session and are kept for reproducibility; they are not a maintained tool.
   dashboard page, which is specific to the session that built it.
 - `launch_small_grid.py DIR PREFIX "update|receipt task|task|max_tokens" ...`: launches
   Small checkpoints through the RL evaluator image. `DIR` must hold `evaluate_remote.py`
-  (from `open_instruct/miles/evaluation/`) and `rc0/`, the eval receipts of the run's
-  update-0 evaluation.
+  (the standalone evaluation worker embedded in the run's `miles-eval-*` Beaker
+  experiments; it is not in this branch) and `rc0/`, the eval receipts of the run's
+  update-0 evaluation, taken from the same experiments.
 - `launch_peer_grid.py DIR VERSION model=task ...`: the same path for the other models,
   with generic SGLang provider settings.
 - `getpred.py OUTDIR NAME...`: downloads a cell's predictions file.
