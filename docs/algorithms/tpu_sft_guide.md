@@ -88,8 +88,8 @@ gcloud storage cp -r my-stream/MANIFEST.json my-stream/SHA256SUMS my-stream/step
 ```
 
 - **Input:** parquet rows with `messages` (`role`, `content`, and optionally `reasoning_content` and `tool_calls`),
-  and optionally `tools`, `id` and `source`, as in C18's upload. `--data` takes files, directories and globs; epoch 1
-  keeps their order, and each later epoch is shuffled.
+  and optionally `tools`, `id` and `source`, as in C18's upload; a chat opens with a system or user turn. `--data`
+  takes files, directories and globs; epoch 1 keeps their order, and each later epoch is shuffled.
 - **Output:** files of 16 rows of 65,536 tokens, each row whole documents. A longer document keeps its first 65,536
   tokens; `MANIFEST.json` counts them. Upload `steps/`, `MANIFEST.json` and `SHA256SUMS`; `render/` is scratch.
 - **Checked against C18:** `--data text/ --data medical/ --data 'agentic/pool-*.parquet'` over C18's upload gives

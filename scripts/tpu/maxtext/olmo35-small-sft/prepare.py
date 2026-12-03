@@ -21,10 +21,9 @@
 
 Tokenization: the chat template renders the whole conversation once; assistant turns are trained (the spans come
 from rendered prefixes, as MaxText's loader computes them with MAXTEXT_SFT_LABELS=prefix), everything else is not,
-and no document's first token is trained. A conversation that opens with an assistant turn is trained from its
-first token, template preamble included (MaxText's rule, kept as C18 ran it), so start chats with a system or user
-turn. A document longer than 65,536 tokens keeps its first 65,536 (MANIFEST.json
-counts them as `truncated`). Packing, per epoch: whole documents into rows of 65,536 tokens by best-fit decreasing,
+and no document's first token is trained. A conversation must open with a system or user turn (MaxText would train
+an opening assistant turn from the template's preamble on; C18 has none). A document longer than 65,536 tokens keeps
+its first 65,536 (MANIFEST.json counts them as `truncated`). Packing, per epoch: whole documents into rows of 65,536 tokens by best-fit decreasing,
 with as many rows (a multiple of 16) as hold the epoch's tokens at 98%, or as best-fit needs if that is more, then a
 seeded shuffle of the rows (seed k - 1 for epoch k); 16 rows per file, so epoch k's files follow epoch k - 1's.
 
@@ -313,6 +312,8 @@ def init(tokenizer_dir):
 
 
 def render_one(messages):
+    if messages and messages[0]["role"] == "assistant":
+        raise ValueError("it opens with an assistant turn; start it with a system or user turn")
     for idx, message in enumerate(messages):
         if message["role"] == "system" and idx != 0:
             raise ValueError(f"System message found at index {idx}. System messages must be at index 0.")
@@ -355,7 +356,10 @@ def render_file(job):
         for batch in pq.ParquetFile(source).iter_batches(batch_size=256, columns=columns):
             out = []
             for row in batch.to_pylist():
-                values, mask, uncapped = render_one(template_messages(row))
+                try:
+                    values, mask, uncapped = render_one(template_messages(row))
+                except ValueError as error:
+                    raise SystemExit(f"--data: {source} row {rows}: {error}") from error
                 ids.write(values.tobytes())
                 masks.write(mask.tobytes())
                 loss = int(mask.sum())

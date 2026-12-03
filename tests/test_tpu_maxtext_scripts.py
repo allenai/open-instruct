@@ -894,6 +894,7 @@ def test_prepare_packing_is_c18s():
         ("empty", "holds no documents"),
         ("changed", "rendered from other contents"),
         ("arguments", "as JSON strings"),
+        ("assistant-first", "row 0: it opens with an assistant turn"),
     ],
 )
 def test_prepare_refuses_bad_inputs(prepare, tmp_path, case, message):
@@ -913,6 +914,8 @@ def test_prepare_refuses_bad_inputs(prepare, tmp_path, case, message):
         write_chats(
             tmp_path / "a" / "x.parquet", [{**chat, "messages": [{"role": "assistant", "tool_calls": [call]}]}]
         )
+    if case == "assistant-first":
+        write_chats(tmp_path / "a" / "x.parquet", [{**chat, "messages": chat["messages"][1:]}] * 20)
     if case == "names":
         write_chats(tmp_path / "b" / "x.parquet", [chat])
         data += ["--data", str(tmp_path / "b")]
