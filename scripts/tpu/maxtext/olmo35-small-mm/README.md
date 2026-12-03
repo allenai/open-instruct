@@ -26,5 +26,5 @@ the OLMo-core config (`olmo_core.nn.maxtext` mapping, `ScanLayout` from the conf
 `olmoe3_vision.py`). Every weight stays fp32 (MaxText trains fp32 weights), router weights included.
 
 Session (C18): staged params at `/weka/oe-training-default/jasonr/c18mm/items`, CPU venv
-`/weka/oe-training-default/jasonr/c18mm/venv` (MaxText @8425c22cb = the H269 hero image's code, OLMo-core 7074cf4,
+`/weka/oe-training-default/jasonr/c18mm/venv-job` (build_venv.sh; self-contained CPython under c18mm/uvpython) (MaxText @8425c22cb = the H269 hero image's code, OLMo-core 7074cf4,
 jax 0.12.1 cpu, torch 2.13 cpu), output `/weka/olmo-3p5-post-checkpoints/jasonr/h269-c18-mm/step13121`.

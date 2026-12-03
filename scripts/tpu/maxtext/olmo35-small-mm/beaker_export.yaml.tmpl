@@ -12,7 +12,7 @@ tasks:
         set -o pipefail; bash @OI@/scripts/tpu/maxtext/olmo35-small-mm/export_job.sh @ITEMS@ @DCP@ @BATCH@ @WORK@ "@STAGES@"
         2>&1 | tee /output/export_job.log
     envVars:
-      - {name: CPU_PY, value: "@CPU_PY@"}
+      - {name: MT_REQS, value: "@MT_REQS@"}
       - {name: MAXTEXT_SRC, value: "@MAXTEXT_SRC@"}
       - {name: OLMO_CORE_DIR, value: "@OLMO_CORE_DIR@"}
       - {name: OLMO_EVAL_DIR, value: "@OLMO_EVAL_DIR@"}

@@ -23,7 +23,7 @@ ITEMS=${1:?}; DCP=${2:?}; BATCH=${3:?}; WORK=${4:?}
 STAGES=${5:-convert verify mtce occe export sanity}
 HERE=$(cd "$(dirname "$0")" && pwd)
 MM=$HERE/../olmo35-mm
-CPU_PY=${CPU_PY:?}; OC=${OLMO_CORE_DIR:?}; OE=${OLMO_EVAL_DIR:?}; CFG=${OLMO_CONFIG:?}
+OC=${OLMO_CORE_DIR:?}; OE=${OLMO_EVAL_DIR:?}; CFG=${OLMO_CONFIG:?}
 MAXTEXT_SRC=${MAXTEXT_SRC:?}
 TOK=${OLMO35_TOKENIZER:-/weka/oe-training-default/jasonr/mmsft-eval/tokenizers/dolma2-tokenizer-olmo35-8b97170}
 IMG=${SANITY_IMAGE:-/weka/oe-training-default/jasonr/mmsft-eval/tpu/sanity/coco_153632.jpg}
@@ -31,6 +31,14 @@ mkdir -p "$WORK"
 has() { [[ " $STAGES " == *" $1 "* ]]; }
 log() { echo "C18MM $(date -u +%FT%TZ) $*"; }
 log START stages="$STAGES"; nproc; free -g | head -2; nvidia-smi -L || true
+# CPU_PY unset: build the CPU venv on the node's local disk (build_venv.sh; MT_REQS = MaxText's requirements list)
+if [[ -z ${CPU_PY:-} ]]; then
+  LOCAL=${LOCAL_DIR:-/tmp/c18mm}; mkdir -p "$LOCAL"
+  log "building CPU venv in $LOCAL/venv"
+  UV_CACHE_DIR=$LOCAL/uvcache UV_PYTHON_INSTALL_DIR=$LOCAL/uvpython bash "$HERE/build_venv.sh" "$LOCAL/venv" \
+    "$(dirname "$MAXTEXT_SRC")" "$OC" "${MT_REQS:?}" > "$WORK/venv.log" 2>&1 || { log VENV-FAIL; tail -20 "$WORK/venv.log"; exit 6; }
+  CPU_PY=$LOCAL/venv/bin/python; grep VENV-OK "$WORK/venv.log"
+fi
 cpu() { env JAX_PLATFORMS=cpu PYTHONPATH="$MM:$HERE:$MAXTEXT_SRC" "$CPU_PY" "$@"; }
 
 if has mtce; then
