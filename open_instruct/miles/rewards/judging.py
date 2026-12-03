@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from open_instruct.miles.configuration import constraints, validation
 from open_instruct.miles.errors import InputError
+from open_instruct.miles.rewards import pilot_rubrics
 
 REGISTRY_ENV = "OI_MILES_JUDGE_REGISTRY"
 DEFAULT_REQUEST_TIMEOUT = 600
@@ -18,6 +19,8 @@ PROFILES = {
     "open-instruct/" + name: name
     for name in ("general-quality", "general-quality_ref", "general-web_instruct_general_verifier")
 }
+PROFILES[pilot_rubrics.BOXED_PROFILE] = pilot_rubrics.BOXED_KIND
+PROFILES[pilot_rubrics.CRITERIA_PROFILE] = pilot_rubrics.CRITERIA_KIND
 PROFILES["nvidia/qa-abstention-v1"] = "nemo_abstention_v1"
 PROFILES["nvidia/math-with-judge-v1"] = "nemo_math_with_judge_v1"
 
@@ -112,7 +115,12 @@ def parse(document):
         if rubric.get("profile") not in PROFILES:
             raise InputError("rubric requires a supported judge profile")
         rubric.setdefault("max_response_tokens", 2048)
-        default_temp = 0.2 if rubric.get("profile") == "nvidia/math-with-judge-v1" else 1.0
+        profile = rubric["profile"]
+        default_temp = {
+            "nvidia/math-with-judge-v1": 0.2,
+            pilot_rubrics.BOXED_PROFILE: 0.0,
+            pilot_rubrics.CRITERIA_PROFILE: 0.0,
+        }.get(profile, 1.0)
         rubric.setdefault("temperature", default_temp)
         validation.integer(rubric["max_response_tokens"], f"rubrics.{name}.max_response_tokens")
         validation.number(rubric["temperature"], f"rubrics.{name}.temperature")

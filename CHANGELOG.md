@@ -71,6 +71,7 @@ All notable changes to this project will be documented in this file.
 - MILES retains the strict standalone/training scoring check: drift above `core.scoring_check_tolerance` (default 0.001) stops training; eager scoring uses the same activation arithmetic as training (https://github.com/allenai/open-instruct/pull/2187).
 
 ### Added
+- Add opt-in MILES judge bindings for boxed QA and per-criterion instruction following (https://github.com/allenai/open-instruct/pull/2373).
 - Add `scripts/data/mask_replay_final_eos.py`, which writes a copy of a long-context replay dir (built by the ledger's replay build, for `--extra_numpy_dirs`) with no loss on each replay document's final `<|endoftext|>`, the fix of ledger H270, and `scripts/data/check_replay_eos_mask.py` to check one on real data against the build's pinned inventory (https://github.com/allenai/open-instruct/pull/2328).
 - Add opt-in MILES `core.refresh_min_group_size` (refresh only): keep a prompt group when enough members succeed and mask the transport-failed ones as dummies, which the default reward exclusion leaves out of the group baseline; the default `None` keeps whole-group requeue (https://github.com/allenai/open-instruct/pull/2299).
 - Add opt-in MILES historical-priority sampling that visits groups 1–4 in order each epoch, with deterministic within-group shuffle, optional source weights inside the active group, validated labels, and recoverable epoch cursors (https://github.com/allenai/open-instruct/pull/2251).
