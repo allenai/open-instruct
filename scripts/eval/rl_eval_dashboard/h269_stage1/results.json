@@ -10762,8 +10762,8 @@
  },
  "peer-rl-t32-olmo3-7b-think-livecodebench-hidden": {
   "id": "01M8X3S03W9CD9YMZEMWH0GC34",
-  "exit": null,
-  "done": false,
+  "exit": 143,
+  "done": true,
   "attempts": 1
  },
  "peer-rl-t32-olmo3-7b-think-mmlu-pro-cot": {
@@ -10851,9 +10851,34 @@
  },
  "small-rl-t32b-u373-zebralogic-chat": {
   "id": "01M8XCTZYPPMF4B3A90Y1WHW4E",
-  "exit": null,
-  "done": false,
-  "attempts": 1
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "zebralogic:chat",
+    "n": 1000,
+    "primary": "puzzle_accuracy:puzzle_accuracy",
+    "metrics": {
+     "puzzle_accuracy": {
+      "puzzle_accuracy": 0.614
+     },
+     "cell_accuracy": {
+      "cell_accuracy": 0.6407038888888889
+     },
+     "parsed": {
+      "parsed": 0.657
+     }
+    },
+    "gen": {
+     "generations": 1000,
+     "cap_hit": 161,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
  },
  "small-rl-t32b-u373-frontierscience-olympiad": {
   "id": "01M8XCVSY65SSJ19NEHJTWR7NA",
@@ -11180,9 +11205,249 @@
  },
  "small-rl-m72-u0-mmlu-pro-cot": {
   "id": "01M8XDDFXK3KXQ1T4N5SVXHGF6",
-  "exit": null,
-  "done": false,
-  "attempts": 1
+  "exit": 0,
+  "done": true,
+  "attempts": 1,
+  "tasks": [
+   {
+    "task": "mmlu_pro_biology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8472222222222222
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_history:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.5555555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_chemistry:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8888888888888888
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_law:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.625
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_physics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8611111111111112
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_computer_science:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7777777777777778
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_engineering:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7083333333333334
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 3,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_economics:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8055555555555556
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_psychology:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8194444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_business:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.8194444444444444
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 1,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_other:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.6388888888888888
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_math:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.9166666666666666
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 3,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_health:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.7916666666666666
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   },
+   {
+    "task": "mmlu_pro_philosophy:cot",
+    "n": 72,
+    "primary": "exact_match:exact_match",
+    "metrics": {
+     "exact_match": {
+      "exact_match": 0.625
+     }
+    },
+    "gen": {
+     "generations": 72,
+     "cap_hit": 0,
+     "empty": 0,
+     "unclosed_think": 0,
+     "finish_reason_unknown": 0
+    }
+   }
+  ]
  },
  "small-rl-m72-u373-mmlu-pro-cot": {
   "id": "01M8XDE56ARPDQMFNN5HXVR866",
@@ -13889,5 +14154,11 @@
     }
    }
   ]
+ },
+ "peer-rl-t32b-olmo3-7b-think-livecodebench-hidden": {
+  "id": "01M8XN3R9WVFZ62EM5GZKS06QN",
+  "exit": null,
+  "done": false,
+  "attempts": 1
  }
 }
