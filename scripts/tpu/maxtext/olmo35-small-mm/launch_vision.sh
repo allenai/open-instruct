@@ -31,11 +31,11 @@ for spec in "docs24|chart_qa doc_qa text_vqa info_qa|max_crops=24|" "core|ai2d c
   [[ " $JOBS " == *" $tag "* ]] || continue
   args=()
   for t in $tasks; do args+=(-t "$t"); [[ -n $limit ]] && args+=(-o "limit=$limit"); done
-  for k in $kw; do args+=(-o "provider.kwargs.$k"); done
+  prov=(); for k in $kw; do prov+=(-o "provider.kwargs.$k"); done
   log=$(mktemp)
   (cd "$OE" && PYTHONPATH=$OE/src "${OLMO_EVAL_PY:-/root/olmo-eval/.venv/bin/python}" -c "from olmo_eval.cli import main; main()" \
     beaker launch -n "$NAME-$tag" -m "$MODEL" "${args[@]}" \
-    --harness default -o provider.kind=olmo_core_vlm -o provider.num_instances="$GPUS" \
+    --harness default -o provider.kind=olmo_core_vlm -o provider.num_instances="$GPUS" "${prov[@]}" \
     -o provider.kwargs.prompt_format=olmo35 -o "provider.tokenizer=$TOK" -o provider.kwargs.thinking=generate \
     -o "provider.package=https://github.com/allenai/OLMo-core.git@$OLMO_CORE_SHA" \
     -o 'provider.dependencies=["flash-linear-attention==0.5.2"]' \
