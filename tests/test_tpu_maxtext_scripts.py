@@ -619,3 +619,76 @@ else:
     assert any(call[0].endswith("resize_vocab.py") for call in calls)
     assert (tmp_path / "out").is_dir()
     assert not list((tmp_path / "scratch").iterdir())
+
+
+SMALL_ONE_COMMAND = SCRIPTS / "olmo35-small-sft/train.sh"
+C18_MANIFEST = {"files": 66278, "rows": 1060448, "epochs": {"E1": 33139, "E2": 33139}}
+
+
+def run_small_one_command(tmp_path, *extra, env=None, manifest=C18_MANIFEST):
+    (tmp_path / "MANIFEST.json").write_text(json.dumps(manifest))
+    args = ["--stream", str(tmp_path), "--base", "gs://b/items", "--output", "gs://o/runs", "--name", "c18-text-s0"]
+    args += ["--chips", "3072", "--mesh", "ici_data_parallelism=24 ici_fsdp_parallelism=4 ici_expert_parallelism=32"]
+    return subprocess.run(
+        ["bash", str(SMALL_ONE_COMMAND), "--dry-run", *args, *extra],
+        env={**os.environ, **(env or {})},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def dry_run_args(stdout):
+    line = next(line for line in stdout.splitlines() if line.startswith("DRY_RUN:"))
+    return dict(arg.split("=", 1) for arg in line.rstrip(")").split() if "=" in arg)
+
+
+@pytest.mark.parametrize(
+    "extra,steps,lr,rows_trained",
+    [
+        ((), 11046, 1.8e-4, 11046 * 96),  # two epochs of C18 at 96 rows
+        (("--epochs", "0.5", "--rows", "16", "--chips", "512"), 16569, 7.3e-5, 16569 * 16),
+        (("--epochs", "1", "--rows", "32", "--chips", "1024"), 16569, 1.8e-4 * math.sqrt(32 / 96), 16569 * 32),
+    ],
+)
+def test_small_one_command_schedule_follows_epochs_and_rows(tmp_path, extra, steps, lr, rows_trained):
+    result = run_small_one_command(tmp_path, *extra)
+    assert result.returncode == 0, result.stdout + result.stderr
+    args = dry_run_args(result.stdout)
+    assert (
+        int(args["steps"])
+        == int(args["learning_rate_schedule_steps"])
+        == int(args["OLMO_MM_TEXT_ROWS"]) // (rows_trained // steps)
+        == steps
+    )
+    assert int(args["OLMO_MM_TEXT_ROWS"]) == rows_trained <= C18_MANIFEST["rows"]
+    assert math.isclose(float(args["learning_rate"]), lr)
+    warmup, decay = float(args["warmup_steps_fraction"]), float(args["wsd_decay_steps_fraction"])
+    assert int(steps * warmup) == int(steps * 0.03) and int(steps * warmup) + int(steps * decay) == steps - 1
+    assert int(args["skip_guard_max_skips"]) == round(steps / 100)
+    assert args["load_parameters_path"] == "gs://b/items" and args["base_output_directory"] == "gs://o/runs"
+
+
+@pytest.mark.parametrize(
+    "extra,env,manifest,message",
+    [
+        (("--epochs", "3"), {}, C18_MANIFEST, "0 < epochs <= 2"),
+        (("--mesh", "per_device_batch_size=1"), {}, C18_MANIFEST, "per_device_batch_size comes from"),
+        ((), {"LIBTPU_INIT_ARGS": "--xla_tpu_enable_async_ragged_all_to_all=true"}, C18_MANIFEST, "must not set"),
+        ((), {}, {"files": 3, "rows": 48, "epochs": {"E1": 2, "E2": 1}}, "equal epochs"),
+        (("--name", "../x"), {}, C18_MANIFEST, "--name must start"),
+    ],
+)
+def test_small_one_command_refuses_bad_settings(tmp_path, extra, env, manifest, message):
+    result = run_small_one_command(tmp_path, *extra, env=env, manifest=manifest)
+    assert result.returncode != 0
+    assert message in result.stdout + result.stderr
+    assert "DRY_RUN:" not in result.stdout
+
+
+def test_small_one_command_v4_flags_are_optional(tmp_path):
+    on = run_small_one_command(tmp_path, env={"LIBTPU_INIT_ARGS": "", "TPU_MEGACORE": ""})
+    off = run_small_one_command(tmp_path, "--no-v4-flags", env={"LIBTPU_INIT_ARGS": "", "TPU_MEGACORE": ""})
+    assert on.returncode == off.returncode == 0, on.stderr + off.stderr
+    assert "TPU_MEGACORE MEGACORE_DENSE" in on.stdout and "xla_tpu_scoped_vmem_limit_kib" in on.stdout
+    assert "libtpu     : <unset>; TPU_MEGACORE <unset>" in off.stdout

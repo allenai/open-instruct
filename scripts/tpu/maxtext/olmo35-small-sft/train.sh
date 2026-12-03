@@ -1,0 +1,217 @@
+#!/bin/bash
+# Olmo 3.5 Small text SFT on TPU in one command: C18's trainer and recipe on a prepacked text stream.
+#
+# Run it on every host of a TPU slice (xpk --command, a JobSet, gcloud ... ssh --worker=all) inside the image below.
+# It trains MaxText's pre_train trainer with configs/olmo/olmo35_small_mm_sft_64k.yml, the config of the Olmo 3.5 Small
+# release SFT (the ledger's H269, arm C18), text only: the C18 run with its image rows left out. What is fixed here is
+# the recipe; what you choose is where it runs (--chips, --mesh) and what it trains on (--stream, --epochs, --base).
+#
+#   bash train.sh --stream gs://.../c18 --epochs 2 --base gs://.../checkpoints/14105/items \
+#     --output gs://.../runs --name c18-text-s0 --chips 3072 \
+#     --mesh "ici_data_parallelism=24 ici_fsdp_parallelism=4 ici_expert_parallelism=32"
+#
+# --stream  a prepacked stream: <stream>/MANIFEST.json ("files", "rows", "epochs": {"E1": files, ...}) and
+#           <stream>/steps/step00001.npz ... (input_ids and label_mask [rows, 65536], doc_lens), read row by row in
+#           file order. gs:// or a local path.
+# --epochs  how much of the stream to train, in epochs of it (default: all of it). Steps = floor(epochs x rows per
+#           epoch / --rows); the LR schedule spans exactly those steps (3% warmup, then linear to 0).
+# --rows    sequences of 65,536 tokens per step (default 96, C18's). --lr defaults to 1.8e-4 x sqrt(rows / 96):
+#           1.8e-4 at 96 rows (C18) and 7.3e-5 at 16 rows (the 512-chip runs); other values are that rule, not a
+#           measured optimum.
+# --chips   chips in the slice; per_device_batch_size = rows / chips.
+# --mesh    MaxText ici_* axes. On v4 (32 GiB of HBM) a 64K row needs 32 chips (expert 32) with this config's
+#           zero-drop MoE buffer (ragged_buffer_factor 14); the C18 mesh on 3,072 chips is data 24 x fsdp 4 x expert 32,
+#           and 512 chips run data 4 x fsdp 4 x expert 32 at 16 rows. Chips with more HBM can split rows fewer ways.
+# --extra   further MaxText overrides, last on the command line (e.g. ragged_buffer_factor=..., remat_policy=...).
+# --dry-run print the settings and the command, then exit without touching TPUs.
+#
+# Rerunning the same command with the same --output and --name resumes from the latest checkpoint.
+# Every host copies /tmp/tpu_logs/tpu_driver.ERROR and the tail of its log to <output>/<name>/host-logs/ on exit.
+# Environment: LIBTPU_INIT_ARGS and TPU_MEGACORE default to C18's v4 values (--no-v4-flags leaves both unset);
+# WANDB_API_KEY, if set, turns on Weights & Biases (WANDB_PROJECT, default olmo35-maxtext).
+#
+# Image (MaxText abhishekraok/maxtext@263bc64b at /deps, as C18 ran):
+#   us-docker.pkg.dev/ai2-olmo/olmo/maxtext@sha256:263edba9209b1e4002f485cb35d439ca4c12933c23a9f225a44125d6620b9469
+set -euo pipefail
+
+usage() {
+  sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'
+  exit "${1:-2}"
+}
+
+STREAM="" EPOCHS="" BASE="" OUTPUT="" NAME="" ROWS=96 CHIPS="" MESH="" LR="" EXTRA="" CHECKPOINT_PERIOD=500
+DRY_RUN="${DRY_RUN:-}" V4_FLAGS=1
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --stream) STREAM="$2"; shift 2 ;;
+    --epochs) EPOCHS="$2"; shift 2 ;;
+    --base) BASE="$2"; shift 2 ;;
+    --output) OUTPUT="$2"; shift 2 ;;
+    --name) NAME="$2"; shift 2 ;;
+    --rows) ROWS="$2"; shift 2 ;;
+    --chips) CHIPS="$2"; shift 2 ;;
+    --mesh) MESH="$2"; shift 2 ;;
+    --lr) LR="$2"; shift 2 ;;
+    --extra) EXTRA="$2"; shift 2 ;;
+    --checkpoint-period) CHECKPOINT_PERIOD="$2"; shift 2 ;;
+    --no-v4-flags) V4_FLAGS=""; shift ;;
+    --dry-run) DRY_RUN=1; shift ;;
+    -h|--help) usage 0 ;;
+    *) echo "unknown argument: $1" >&2; usage ;;
+  esac
+done
+for v in STREAM BASE OUTPUT NAME CHIPS MESH; do
+  if [[ -z "${!v}" ]]; then
+    echo "--$(tr '[:upper:]' '[:lower:]' <<<"$v") is required" >&2
+    usage
+  fi
+done
+if [[ ! "$NAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  echo "--name must start with a letter or digit and hold only letters, digits, '.', '_' and '-'" >&2
+  exit 2
+fi
+if [[ "$MESH" == *per_device_batch_size* ]]; then
+  echo "--mesh sets the ici_* axes only; per_device_batch_size comes from --rows / --chips" >&2
+  exit 2
+fi
+STREAM="${STREAM%/}"
+OUTPUT="${OUTPUT%/}"
+
+# The schedule, from the stream's MANIFEST.json: steps, LR, warmup and decay fractions, the skip-guard cap.
+read -r STEPS PDBS LR WARMUP DECAY MAX_SKIPS TEXT_ROWS STREAM_EPOCHS < <(
+  python3 - "$STREAM/MANIFEST.json" "$EPOCHS" "$ROWS" "$CHIPS" "$LR" <<'PY'
+import json, math, sys
+from fractions import Fraction
+
+path, epochs, rows, chips, lr = sys.argv[1:]
+if path.startswith("gs://"):
+  from google.cloud import storage
+  bucket, _, name = path[len("gs://"):].partition("/")
+  manifest = json.loads(storage.Client().bucket(bucket).blob(name).download_as_bytes())
+else:
+  manifest = json.loads(open(path).read())
+files, total = int(manifest["files"]), int(manifest["rows"])
+per_epoch = sorted(set(int(v) for v in manifest["epochs"].values()))
+n_epochs = len(manifest["epochs"])
+if total % files or len(per_epoch) != 1 or per_epoch[0] * n_epochs != files:
+  sys.exit(f"MANIFEST.json: expected equal epochs of whole files, got files={files} rows={total} epochs={manifest['epochs']}")
+rows_per_epoch = per_epoch[0] * (total // files)
+rows, chips = int(rows), int(chips)
+epochs = Fraction(epochs) if epochs else Fraction(n_epochs)
+if rows <= 0 or chips <= 0 or not 0 < epochs <= n_epochs:
+  sys.exit(f"need rows > 0, chips > 0 and 0 < epochs <= {n_epochs} (the stream's epochs); got {rows}, {chips}, {epochs}")
+pdbs = Fraction(rows, chips)
+steps = int(epochs * rows_per_epoch // rows)
+if steps < 1:
+  sys.exit(f"{epochs} epochs of {rows_per_epoch} rows is less than one step of {rows} rows")
+measured_lr = dict([(96, 1.8e-4), (16, 7.3e-5)])  # no brace literals: bash 3.2 brace-expands them in this heredoc
+lr = float(lr) if lr else measured_lr.get(rows, 1.8e-4 * math.sqrt(rows / 96))
+warmup = int(steps * 0.03)
+warmup_frac = (warmup + 0.5) / steps  # int(steps * f) == warmup exactly; decay covers the rest but one step
+print(steps, float(pdbs), repr(lr), repr(warmup_frac), repr(1 - warmup_frac), max(1, round(steps / 100)),
+      steps * rows, n_epochs)
+PY
+)
+
+export OLMO_MM_TEXT_NPZ_DIR="$STREAM/steps"
+export OLMO_MM_IMAGE_ROWS=0
+export OLMO_MM_SCHEDULE_STEPS="$STEPS"
+export OLMO_MM_TEXT_ROWS="$TEXT_ROWS" # the loader refuses to start if steps x rows differs
+export OLMOE3_ENABLE_2STAGE_RS="${OLMOE3_ENABLE_2STAGE_RS:-0}"
+export OLMOE3_FAST_HOST_LOOP="${OLMOE3_FAST_HOST_LOOP:-1}"
+export OLMOE3_FAST_SC_DEVICE_PUT="${OLMOE3_FAST_SC_DEVICE_PUT:-1}"
+export ENABLE_PJRT_COMPATIBILITY="${ENABLE_PJRT_COMPATIBILITY:-true}"
+export JAX_PLATFORMS="${JAX_PLATFORMS:-tpu,cpu}"
+if [[ -n "$V4_FLAGS" ]]; then
+  export LIBTPU_INIT_ARGS="${LIBTPU_INIT_ARGS:---xla_tpu_spmd_rng_bit_generator_unsafe=true --xla_tpu_bf16_emission_mode=NATIVE_EMISSION --xla_tpu_scoped_vmem_limit_kib=16384 --xla_tpu_overlap_compute_collective_tc=true --xla_enable_async_all_gather=true --xla_enable_async_collective_permute=true --xla_jf_rematerialization_percent_shared_memory_limit=98 --xla_tpu_user_reserved_hbm_bytes=0}"
+  export TPU_MEGACORE="${TPU_MEGACORE:-MEGACORE_DENSE}"
+fi
+# It corrupted an MoE router gradient on a v4 8x8x8 (docs/algorithms/tpu_sft_guide.md).
+if [[ "${LIBTPU_INIT_ARGS:-}" == *xla_tpu_enable_async_ragged_all_to_all* ]]; then
+  echo "ERROR: LIBTPU_INIT_ARGS must not set --xla_tpu_enable_async_ragged_all_to_all" >&2
+  exit 1
+fi
+
+CONFIG=/deps/src/maxtext/configs/olmo/olmo35_small_mm_sft_64k.yml
+HOST="${JOB_COMPLETION_INDEX:-${TPU_WORKER_ID:-$(hostname)}}"
+LOG=/tmp/train.log
+cat <<INFO
+=== Olmo 3.5 Small text SFT (C18 recipe), host $HOST ===
+  run        : $OUTPUT/$NAME (checkpoint every $CHECKPOINT_PERIOD steps)
+  base       : $BASE
+  stream     : $STREAM ($EPOCHS${EPOCHS:+ of }$STREAM_EPOCHS epochs)
+  schedule   : $STEPS steps x $ROWS rows x 65,536 tokens; LR $LR, warmup fraction $WARMUP, linear to 0
+  slice      : $CHIPS chips, per_device_batch_size $PDBS, $MESH
+  extra      : ${EXTRA:-<none>}
+  libtpu     : ${LIBTPU_INIT_ARGS:-<unset>}; TPU_MEGACORE ${TPU_MEGACORE:-<unset>}
+INFO
+
+wandb_args=()
+if [[ -n "${WANDB_API_KEY:-}" ]]; then
+  export WANDB_RUN_ID="${WANDB_RUN_ID:-$NAME}"
+  wandb_args=(enable_wandb=true wandb_project_name="${WANDB_PROJECT:-olmo35-maxtext}" wandb_run_name="$NAME")
+fi
+
+set -f # overrides may hold [..] lists; no globbing
+# shellcheck disable=SC2206 # MESH and EXTRA are meant to split.
+cmd=(python3 -m maxtext.trainers.pre_train.train "$CONFIG"
+  run_name="$NAME" base_output_directory="$OUTPUT" load_parameters_path="$BASE"
+  steps="$STEPS" learning_rate_schedule_steps="$STEPS" learning_rate="$LR"
+  warmup_steps_fraction="$WARMUP" wsd_decay_steps_fraction="$DECAY"
+  per_device_batch_size="$PDBS" $MESH
+  checkpoint_period="$CHECKPOINT_PERIOD" checkpoint_storage_use_ocdbt=false checkpoint_storage_use_zarr3=false
+  remat_policy=full skip_guard=true skip_guard_cap_counts_spikes=false skip_guard_max_skips="$MAX_SKIPS"
+  abort_on_nan_loss=false abort_on_inf_loss=false olmo_mm_text_replay_eos_mask=true
+  log_period=1 enable_single_replica_ckpt_restoring=false jax_cache_dir="$OUTPUT/jax_cache"
+  ${wandb_args[@]+"${wandb_args[@]}"}
+  $EXTRA)
+if [[ -n "$DRY_RUN" ]]; then
+  echo "DRY_RUN: OLMO_MM_TEXT_NPZ_DIR=$OLMO_MM_TEXT_NPZ_DIR OLMO_MM_TEXT_ROWS=$OLMO_MM_TEXT_ROWS (cd /deps && ${cmd[*]})"
+  exit 0
+fi
+if [[ ! -f "$CONFIG" ]]; then
+  echo "ERROR: $CONFIG is not in this image; use the image named at the top of $0" >&2
+  exit 1
+fi
+
+upload_logs() {
+  local rc=$?
+  set +e
+  if [[ "$OUTPUT" == gs://* ]]; then
+    python3 - "$OUTPUT/$NAME/host-logs" "$HOST" "$LOG" <<'PY' || true
+import os, sys
+from google.cloud import storage
+dest, host, log = sys.argv[1:]
+bucket_name, _, prefix = dest[len("gs://"):].partition("/")
+bucket = storage.Client().bucket(bucket_name)
+for src, name in (("/tmp/tpu_logs/tpu_driver.ERROR", "tpu_driver.ERROR"), (log, "train.log.tail")):
+  if os.path.isfile(src):
+    data = open(src, "rb").read()
+    bucket.blob(f"{prefix}/host-{host}-{name}").upload_from_string(data[-2_000_000:] if name.endswith(".tail") else data)
+PY
+  fi
+  exit "$rc"
+}
+trap upload_logs EXIT
+
+# Hosts that build the loader before the checkpoint load reach Orbax's barrier minutes late; its default is 300 s.
+orbax_multihost=$(python3 -c 'import orbax.checkpoint.experimental.v1._src.synchronization.multihost as m; print(m.__file__)')
+sed -i "s/^_DEFAULT_BARRIER_TIMEOUT = .*/_DEFAULT_BARRIER_TIMEOUT = ${OLMO_ORBAX_BARRIER_TIMEOUT:-3600}/" "$orbax_multihost"
+ulimit -c 0 # an aborting host would write ~75 GB of core to the container's disk
+export PYTHONUNBUFFERED=1
+cd /deps
+set +e
+"${cmd[@]}" 2>&1 | tee "$LOG"
+rc=${PIPESTATUS[0]}
+set -e
+if [[ $rc -ne 0 ]]; then
+  echo "train exited with $rc" >&2
+  exit "$rc"
+fi
+# A clean exit that trained nothing (a data iterator that ended at once) is a failure.
+last=$(grep -oE 'completed step: [0-9]+' "$LOG" | tail -1 | grep -oE '[0-9]+$' || true)
+if [[ -z "$last" ]]; then
+  echo "STEP-GUARD: train exited 0 but no step completed" >&2
+  exit 3
+fi
+echo "STEP-GUARD: last completed step $last (steps $STEPS)"
