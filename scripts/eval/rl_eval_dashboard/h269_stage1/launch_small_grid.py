@@ -63,7 +63,7 @@ for update, src, task, mt in CELLS:
                 "resources": {"gpuCount": 1 + r["tasks"][0].get("auxiliary_gpus", 0), "sharedMemory": "32 GiB"},
                 "context": {"priority": "urgent", "minRuntime": "2h0m0s", "autoResume": True},
                 "constraints": {"cluster": ["ai2/holmes"]},
-                "timeout": "12h0m0s",
+                "timeout": "72h0m0s",
             }
         ],
     }

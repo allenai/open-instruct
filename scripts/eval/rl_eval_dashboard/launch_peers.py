@@ -203,7 +203,7 @@ def main() -> None:
     parser.add_argument("--cluster", default="ai2/holmes")
     parser.add_argument("--priority", default="urgent")
     parser.add_argument("--min-runtime", default="1h0m0s")
-    parser.add_argument("--timeout", default="12h0m0s")
+    parser.add_argument("--timeout", default="72h0m0s")
     parser.add_argument("--gpus", type=int, default=1)
     parser.add_argument("--user", required=True, help="Beaker user; names the <user>_* secrets")
     parser.add_argument("--hf-secret", required=True, help="Workspace secret holding the Hugging Face token")
