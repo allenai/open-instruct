@@ -880,6 +880,8 @@ def test_prepare_packing_is_c18s():
     # Where whole documents need more rows than 98% plus C18's 2% of growth, the epoch takes the rows best-fit needs.
     bins = module.layout([module.Doc(0, i, 40_000, 0) for i in range(1024)], seed=0)
     assert len(bins) == 1024 > module.rows_for(1024 * 40_000) * 1.02 and sorted(map(len, bins)) == [1] * 1024
+    # Documents that fill whole files exactly, fewer than the 98% count: one file.
+    assert len(module.layout([module.Doc(0, i, 65_536, 0) for i in range(16)], seed=0)) == 16
 
 
 @pytest.mark.parametrize(
@@ -891,6 +893,7 @@ def test_prepare_packing_is_c18s():
         ("few", "cannot fill"),
         ("empty", "holds no documents"),
         ("changed", "rendered from other contents"),
+        ("arguments", "as JSON strings"),
     ],
 )
 def test_prepare_refuses_bad_inputs(prepare, tmp_path, case, message):
@@ -905,6 +908,11 @@ def test_prepare_refuses_bad_inputs(prepare, tmp_path, case, message):
     data = ["--data", str(tmp_path / "a")]
     if case == "schema":
         write_chats(tmp_path / "a" / "stats.parquet", [{"id": "x"}])
+    if case == "arguments":
+        call = {"function": {"name": "f", "arguments": {"x": 1}}}
+        write_chats(
+            tmp_path / "a" / "x.parquet", [{**chat, "messages": [{"role": "assistant", "tool_calls": [call]}]}]
+        )
     if case == "names":
         write_chats(tmp_path / "b" / "x.parquet", [chat])
         data += ["--data", str(tmp_path / "b")]

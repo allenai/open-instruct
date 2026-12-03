@@ -50,7 +50,7 @@ from pathlib import Path
 
 import numpy as np
 import pyarrow as pa
-import pyarrow.parquet as pq
+from pyarrow import parquet as pq
 from transformers import AutoTokenizer
 
 SEQ = 65_536
@@ -480,12 +480,14 @@ def layout(docs, seed):
 
     As many rows as hold the tokens at 98%, rounded up to a file, or as best-fit needs if that is more. (C18's packer
     grew the count 16 rows at a time from the first until best-fit fitted, so the two agree wherever it succeeded.)
-    Rows are then split, one document at a time from a seeded choice of multi-document rows, to reach the count, and
-    shuffled with the same seed.
+    With too few documents to split into the 98% count, the most whole files they can fill. Rows are then split, one
+    document at a time from a seeded choice of multi-document rows, to reach the count, and shuffled with the same
+    seed.
     """
     lengths = [d.length for d in docs]
     bins = best_fit(lengths)
-    total_rows = max(rows_for(sum(lengths)), math.ceil(len(bins) / ROWS_PER_FILE) * ROWS_PER_FILE)
+    target = min(rows_for(sum(lengths)), len(lengths) // ROWS_PER_FILE * ROWS_PER_FILE)
+    total_rows = max(target, math.ceil(len(bins) / ROWS_PER_FILE) * ROWS_PER_FILE)
     if len(lengths) < total_rows:
         raise SystemExit(f"{len(lengths)} documents cannot fill {total_rows} rows; a stream needs at least that many")
     rng = random.Random(seed)
@@ -539,6 +541,23 @@ def write_file(path, rows, docs, banks):
 # --- Command.
 
 
+def lossy_structs(schema):
+    """Whether `tools` or a tool call's `arguments` is an Arrow struct, which reads keys a row lacks back as nulls."""
+    if "tools" in schema.names and not pa.types.is_string(schema.field("tools").type):
+        return True
+    stack = [schema.field("messages").type]
+    while stack:
+        t = stack.pop()
+        if pa.types.is_list(t) or pa.types.is_large_list(t):
+            stack.append(t.value_type)
+        elif pa.types.is_struct(t):
+            for field in t:
+                if field.name == "arguments" and pa.types.is_struct(field.type):
+                    return True
+                stack.append(field.type)
+    return False
+
+
 def inputs(patterns):
     files = []
     for pattern in patterns:
@@ -551,8 +570,13 @@ def inputs(patterns):
     if len(set(stems)) != len(stems):
         raise SystemExit("--data: two input files share a name; render/ keys files by name")
     for f in files:
-        if "messages" not in pq.read_schema(f).names:
+        schema = pq.read_schema(f)
+        if "messages" not in schema.names:
             raise SystemExit(f"--data: {f} has no `messages` column")
+        if lossy_structs(schema):
+            raise SystemExit(
+                f"--data: {f}: store `tools` and tool-call `arguments` as JSON strings, not Arrow structs"
+            )
     return files
 
 
