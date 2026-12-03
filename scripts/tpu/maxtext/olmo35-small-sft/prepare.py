@@ -631,7 +631,7 @@ def main(argv=None):
     if not docs:
         raise SystemExit("--data holds no documents")
     tokens, supervised = sum(d.length for d in docs), sum(d.supervised for d in docs)
-    untrained = sum(d.supervised == 0 for d in docs)  # assistant spans MaxText's check could not line up
+    untrained = sum(d.supervised == 0 for d in docs)  # a span MaxText's check rejected, or answers cut at 65,536
     print(f"{len(docs):,} documents, {tokens:,} tokens, {supervised:,} trained; {untrained:,} untrained", flush=True)
     if not supervised:
         raise SystemExit("--data trains no token: every assistant turn was masked or cut at 65,536 tokens")

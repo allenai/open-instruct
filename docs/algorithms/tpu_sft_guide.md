@@ -95,7 +95,8 @@ gcloud storage cp my-stream/MANIFEST.json gs://<bucket>/my-stream  # last: train
   long-context replay). `--data` takes files, directories and globs; epoch 1 keeps their order, and each later epoch
   is shuffled.
 - **Output:** files of 16 rows of 65,536 tokens, each row whole documents. A longer document keeps its first 65,536
-  tokens; `MANIFEST.json` counts them, and the conversations left untrained. `render/` is scratch.
+  tokens; `MANIFEST.json` counts them, and the conversations left with no trained token (an assistant span
+  MaxText's check rejects, or answers cut off). `render/` is scratch.
 - **Checked against C18:** `--data text/ --data medical/ --data 'agentic/pool-*.parquet' --epochs 2` over C18's
   upload gives C18's stream byte for byte. With `--workers 64`, tokenizing took 5.2 hours and each epoch's 33,139
   files 10 minutes; `render/` held 171 GB and each epoch's files 35 GB.
