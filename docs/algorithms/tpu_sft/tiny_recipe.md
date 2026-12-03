@@ -76,7 +76,7 @@ arm and seed into 512 files with `experiments/h067/shard.py` in olmo-post-traini
 
 The tokenizer is a directory on the bucket. For Olmo 3.5, `olmo35/tok_oi35.py` saves H045's tokenizer and template
 (`allenai/dolma2-tokenizer-olmo35` @8b971706, `olmo35`). For Olmo 3, save
-`PreTrainedTokenizerFast.from_pretrained("allenai/olmo-3-tokenizer-instruct-dev")` (see Traps).
+`PreTrainedTokenizerFast.from_pretrained("allenai/olmo-3-tokenizer-instruct-dev")` (see [traps](traps.md#traps)).
 
 Plain-text rows (long-context replay documents) need `scripts/tpu/maxtext/image-olmo35-dr/`: a conversation of exactly
 one `{"role": "document"}` message is tokenized without the chat template, gets one EOS and is trained on every token

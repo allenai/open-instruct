@@ -49,12 +49,13 @@ xpk workload create --cluster <cluster> --tpu-type <type> --workload c18-text-s0
     32 GiB of HBM, a 64K row takes 32 chips (expert 32). 512 chips run data 4 × fsdp 4 × expert 32 at `--rows 16`.
     Chips with more HBM can split a row fewer ways.
   - `--extra` passes further MaxText overrides. `--dry-run` prints the settings and the command.
-- **Data order is the stream's, not the slice's.** Step k trains rows (k-1)·rows to k·rows-1 of the stream, in file
-  order, so runs on different slices see the same batches whenever `--rows` matches.
+- **Data order is the stream's, not the slice's.** Step k (from 1) trains the stream's rows (k-1)·rows to k·rows-1,
+  numbered from 0 in file order, so runs on different slices see the same batches whenever `--rows` matches.
 - **Speed on v4's 3,072 chips:** the release run, with images, took 9.3 s a step. Text-only through this config is
   not yet timed. It may cost nearly as much, because the config sizes the vision encoder's input at 512 crop slots
   a row whether a row holds an image or not; text-only runs on the older Tunix trainer took 5.21 s a step there.
-- **Resume** by rerunning the same command with the same `--output` and `--name`.
+- **Resume** by rerunning the same command with the same `--output` and `--name`; the loader starts at the restored
+  step.
 - **On exit,** each host copies its libtpu error log and the tail of its log to `<output>/<name>/host-logs/`.
 
 ### Before trusting a run on new hardware

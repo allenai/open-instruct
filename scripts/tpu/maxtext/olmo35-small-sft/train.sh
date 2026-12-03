@@ -14,7 +14,7 @@
 #           <stream>/steps/step00001.npz ... (input_ids and label_mask [rows, 65536], doc_lens), read row by row in
 #           file order. gs:// or a local path.
 # --epochs  how much of the stream to train, in epochs of it (default: all of it). Steps = floor(epochs x rows per
-#           epoch / --rows); the LR schedule spans exactly those steps (3% warmup, then linear to 0).
+#           epoch / --rows); the LR schedule spans exactly those steps (3% warmup, one step at peak, then linear to 0).
 # --rows    sequences of 65,536 tokens per step (default 96, C18's). --lr defaults to 1.8e-4 x sqrt(rows / 96):
 #           1.8e-4 at 96 rows (C18) and 7.3e-5 at 16 rows (the 512-chip runs); other values are that rule, not a
 #           measured optimum.
@@ -23,9 +23,11 @@
 #           zero-drop MoE buffer (ragged_buffer_factor 14); the C18 mesh on 3,072 chips is data 24 x fsdp 4 x expert 32,
 #           and 512 chips run data 4 x fsdp 4 x expert 32 at 16 rows. Chips with more HBM can split rows fewer ways.
 # --extra   further MaxText overrides, last on the command line (e.g. ragged_buffer_factor=..., remat_policy=...).
+# --checkpoint-period  steps between checkpoints (default 500).
 # --dry-run print the settings and the command, then exit without touching TPUs.
 #
-# Rerunning the same command with the same --output and --name resumes from the latest checkpoint.
+# Rerunning the same command with the same --output and --name resumes from the latest checkpoint; the loader starts at
+# the restored step. Rerunning a finished run fails at once: MaxText refuses a checkpoint already at the last step.
 # Every host copies /tmp/tpu_logs/tpu_driver.ERROR and the tail of its log to <output>/<name>/host-logs/ on exit.
 # Environment: LIBTPU_INIT_ARGS and TPU_MEGACORE default to C18's v4 values (--no-v4-flags leaves both unset);
 # WANDB_API_KEY, if set, turns on Weights & Biases (WANDB_PROJECT, default olmo35-maxtext). The image has no wandb,
@@ -77,6 +79,12 @@ if [[ "$MESH" == *per_device_batch_size* ]]; then
 fi
 STREAM="${STREAM%/}"
 OUTPUT="${OUTPUT%/}"
+# The trainer runs from /deps, so local paths become absolute against the caller's directory; gs:// stays as given.
+for v in STREAM BASE OUTPUT; do
+  if [[ "${!v}" != gs://* && "${!v}" != /* ]]; then
+    printf -v "$v" '%s/%s' "$PWD" "${!v}"
+  fi
+done
 
 # The schedule, from the stream's MANIFEST.json: steps, LR, warmup and decay fractions, the skip-guard cap.
 read -r STEPS PDBS LR WARMUP DECAY MAX_SKIPS TEXT_ROWS STREAM_EPOCHS < <(
@@ -102,13 +110,16 @@ epochs = Fraction(epochs) if epochs else Fraction(n_epochs)
 if rows <= 0 or chips <= 0 or not 0 < epochs <= n_epochs:
   sys.exit(f"need rows > 0, chips > 0 and 0 < epochs <= {n_epochs} (the stream's epochs); got {rows}, {chips}, {epochs}")
 pdbs = Fraction(rows, chips)
+if int(chips * float(pdbs)) != rows:  # MaxText's own arithmetic for the global batch
+  sys.exit(f"--rows {rows} / --chips {chips} = {float(pdbs)!r} per device, which MaxText turns into {int(chips * float(pdbs))} rows")
 steps = int(epochs * rows_per_epoch // rows)
 if steps < 1:
   sys.exit(f"{epochs} epochs of {rows_per_epoch} rows is less than one step of {rows} rows")
 measured_lr = dict([(96, 1.8e-4), (16, 7.3e-5)])  # no brace literals: bash 3.2 brace-expands them in this heredoc
 lr = float(lr) if lr else measured_lr.get(rows, 1.8e-4 * math.sqrt(rows / 96))
 warmup = int(steps * 0.03)
-warmup_frac = (warmup + 0.5) / steps  # int(steps * f) == warmup exactly; decay covers the rest but one step
+# int(steps * f) == warmup despite float rounding; decay covers the rest but one step at peak, as C18's schedule did.
+warmup_frac = (warmup + 0.5) / steps
 print(steps, float(pdbs), repr(lr), repr(warmup_frac), repr(1 - warmup_frac), max(1, round(steps / 100)),
       steps * rows, n_epochs)
 PY
@@ -127,7 +138,7 @@ if [[ -n "$V4_FLAGS" ]]; then
   export LIBTPU_INIT_ARGS="${LIBTPU_INIT_ARGS:---xla_tpu_spmd_rng_bit_generator_unsafe=true --xla_tpu_bf16_emission_mode=NATIVE_EMISSION --xla_tpu_scoped_vmem_limit_kib=16384 --xla_tpu_overlap_compute_collective_tc=true --xla_enable_async_all_gather=true --xla_enable_async_collective_permute=true --xla_jf_rematerialization_percent_shared_memory_limit=98 --xla_tpu_user_reserved_hbm_bytes=0}"
   export TPU_MEGACORE="${TPU_MEGACORE:-MEGACORE_DENSE}"
 fi
-# It corrupted an MoE router gradient on a v4 8x8x8 (docs/algorithms/tpu_sft_guide.md).
+# It corrupted an MoE router gradient on a v4 8x8x8 (docs/algorithms/tpu_sft/traps.md, "Changing the recipe").
 if [[ "${LIBTPU_INIT_ARGS:-}" == *xla_tpu_enable_async_ragged_all_to_all* ]]; then
   echo "ERROR: LIBTPU_INIT_ARGS must not set --xla_tpu_enable_async_ragged_all_to_all" >&2
   exit 1
@@ -158,6 +169,7 @@ set -f # overrides may hold [..] lists; no globbing
 cmd=(python3 -m maxtext.trainers.pre_train.train "$CONFIG"
   run_name="$NAME" base_output_directory="$OUTPUT" load_parameters_path="$BASE"
   steps="$STEPS" learning_rate_schedule_steps="$STEPS" learning_rate="$LR"
+  lr_schedule_type=wsd wsd_decay_style=linear learning_rate_final_fraction=0.0
   warmup_steps_fraction="$WARMUP" wsd_decay_steps_fraction="$DECAY"
   per_device_batch_size="$PDBS" $MESH
   checkpoint_period="$CHECKPOINT_PERIOD" checkpoint_storage_use_ocdbt=false checkpoint_storage_use_zarr3=false

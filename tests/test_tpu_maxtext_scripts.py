@@ -665,8 +665,33 @@ def test_small_one_command_schedule_follows_epochs_and_rows(tmp_path, extra, ste
     assert math.isclose(float(args["learning_rate"]), lr)
     warmup, decay = float(args["warmup_steps_fraction"]), float(args["wsd_decay_steps_fraction"])
     assert int(steps * warmup) == int(steps * 0.03) and int(steps * warmup) + int(steps * decay) == steps - 1
+    assert (args["lr_schedule_type"], args["wsd_decay_style"], args["learning_rate_final_fraction"]) == (
+        "wsd",
+        "linear",
+        "0.0",
+    )
     assert int(args["skip_guard_max_skips"]) == round(steps / 100)
     assert args["load_parameters_path"] == "gs://b/items" and args["base_output_directory"] == "gs://o/runs"
+
+
+def test_small_one_command_makes_local_paths_absolute(tmp_path):
+    # The trainer runs from /deps, so a relative path must not be read against it.
+    (tmp_path / "c18").mkdir()
+    (tmp_path / "c18" / "MANIFEST.json").write_text(json.dumps(C18_MANIFEST))
+    args = ["--stream", "c18/", "--base", "base/items", "--output", "runs", "--name", "c18-text-s0", "--chips", "3072"]
+    result = subprocess.run(
+        ["bash", str(SMALL_ONE_COMMAND), "--dry-run", *args, "--mesh", "ici_expert_parallelism=32"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    dry = dry_run_args(result.stdout)
+    root = os.path.realpath(tmp_path)
+    assert os.path.realpath(dry["OLMO_MM_TEXT_NPZ_DIR"]) == os.path.join(root, "c18", "steps")
+    assert os.path.realpath(dry["load_parameters_path"]) == os.path.join(root, "base", "items")
+    assert os.path.realpath(dry["base_output_directory"]) == os.path.join(root, "runs")
 
 
 @pytest.mark.parametrize(
@@ -677,6 +702,7 @@ def test_small_one_command_schedule_follows_epochs_and_rows(tmp_path, extra, ste
         ((), {"LIBTPU_INIT_ARGS": "--xla_tpu_enable_async_ragged_all_to_all=true"}, C18_MANIFEST, "must not set"),
         ((), {}, {"files": 3, "rows": 48, "epochs": {"E1": 2, "E2": 1}}, "equal epochs"),
         (("--name", "../x"), {}, C18_MANIFEST, "--name must start"),
+        (("--rows", "29", "--chips", "100"), {}, C18_MANIFEST, "MaxText turns into 28 rows"),
     ],
 )
 def test_small_one_command_refuses_bad_settings(tmp_path, extra, env, manifest, message):
