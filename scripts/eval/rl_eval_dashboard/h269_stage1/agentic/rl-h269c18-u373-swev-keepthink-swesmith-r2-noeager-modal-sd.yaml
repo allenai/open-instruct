@@ -1,0 +1,114 @@
+description: 'Olmo 3.5 Small RL update 373 (h269-c18-v12 stage 1): swev, cloned from 01M8QX5MMDMP4F05J12S5Y71KR with only the model path changed'
+tasks:
+- arguments:
+  - bash
+  - -c
+  - export PATH=/opt/nopodman:$PATH; M=/weka/olmo-3p5-post-checkpoints/robertb/miles/h269-c18-v12-8n-stage1-lr7e6-s420/eval-snapshots/update-00000373/hf; echo "$(sha256sum $M/chat_template.jinja)" | grep -q ^131eee0286746cb61d4008ca04bb947c97e9a692b2922b54c25aa7a9d5f5e13a && echo TEMPLATE-EXPORT-SHA-OK 131eee0286746cb61d4008ca04bb947c97e9a692b2922b54c25aa7a9d5f5e13a || { echo TEMPLATE-EXPORT-SHA-MISMATCH; sha256sum $M/chat_template.jinja; exit 3; }; echo "$(sha256sum /templates/olmo35_keepthink_nov2025.jinja)" | grep -q ^0aacc4577538b99393c2556cffd1b9de96825e53e1acec6849a1d75ecb404cf4 && echo TEMPLATE-SERVED-SHA-OK 0aacc4577538b99393c2556cffd1b9de96825e53e1acec6849a1d75ecb404cf4 || { echo TEMPLATE-SERVED-SHA-MISMATCH; sha256sum /templates/olmo35_keepthink_nov2025.jinja; exit 5; }; D=$(find $M -maxdepth 1 -xtype l); [ -z "$D" ] || { echo EXPORT-DANGLING-SYMLINKS $D; exit 4; }; export TRITON_PTXAS_PATH=$(ls /opt/vllm-venv/lib/python*/site-packages/triton/backends/nvidia/bin/ptxas | head -1); exec olmo-eval run-external -m /weka/olmo-3p5-post-checkpoints/robertb/miles/h269-c18-v12-8n-stage1-lr7e6-s420/eval-snapshots/update-00000373/hf -e swe_bench_verified -O /results -a sandbox_mode=modal --provider vllm_server -a scaffold=vanillux -a task_frame=swesmith -a max_turns=64 -a temperature=1.0 -a top_p=0.95 -a max_tokens=16384 -a max_concurrency=4 -a agent_timeout=3600 -a command_timeout=120 -a image_source=ghcr -a instance_ids=astropy__astropy-7166,astropy__astropy-7671,astropy__astropy-8707,astropy__astropy-8872,django__django-10097,django__django-10554,django__django-10880,django__django-10914,django__django-10999,django__django-11066,django__django-11095,django__django-11119,django__django-11138,django__django-11141,django__django-11149,django__django-11163,django__django-11179,django__django-11292,django__django-11299,django__django-11333,django__django-11400,django__django-11433,django__django-11451,django__django-11477,django__django-11490,django__django-11551,django__django-11555,django__django-11603,django__django-11728,django__django-11734,django__django-11740,django__django-11749,django__django-11790,django__django-11815,django__django-11820,django__django-11885,django__django-11951,django__django-11964,django__django-12039,django__django-12050,django__django-12143,django__django-12155,django__django-12209,django__django-12262,django__django-12273,django__django-12276,django__django-12304,django__django-12308,django__django-12325,django__django-12406,django__django-12419,django__django-12708,django__django-12713,django__django-12741,django__django-12774,django__django-12858,django__django-12965,django__django-13012,django__django-13023,django__django-13028,django__django-13112,django__django-13128,django__django-13158,django__django-13279,django__django-13297,django__django-13315,django__django-13343,django__django-13344,django__django-13346,django__django-13401,django__django-13406,django__django-13417,django__django-13512,django__django-13516,django__django-13551,django__django-13568,django__django-13569,django__django-13590,django__django-13658,django__django-13670,django__django-13741,django__django-13794,django__django-13809,django__django-13810,django__django-13820,django__django-13821,django__django-13837,django__django-14007,django__django-14011,django__django-14034,django__django-14122,django__django-14170,django__django-14311,django__django-14315,django__django-14404,django__django-14500,django__django-14534,django__django-14539,django__django-14580,django__django-14608,django__django-14631,django__django-14672,django__django-14725,django__django-14765,django__django-14771,django__django-14792,django__django-14855,django__django-14915,django__django-14999,django__django-15022,django__django-15037,django__django-15127,django__django-15128,django__django-15161,django__django-15278,django__django-15315,django__django-15382,django__django-15467,django__django-15499,django__django-15525,django__django-15554,django__django-15561,django__django-15563,django__django-15569,django__django-15629,django__django-15695,django__django-15732,django__django-15863,django__django-15916,django__django-15930,django__django-15957,django__django-15973,django__django-16082,django__django-16100,django__django-16139,django__django-16145,django__django-16256,django__django-16263,django__django-16315,django__django-16333,django__django-16454,django__django-16485,django__django-16502,django__django-16527,django__django-16595,django__django-16631,django__django-16642,django__django-16661,django__django-16662,django__django-16801,django__django-16819,django__django-16901,django__django-16938,django__django-16950,django__django-17029,django__django-17084,django__django-17087,django__django-7530,django__django-9296,matplotlib__matplotlib-14623,matplotlib__matplotlib-20826,matplotlib__matplotlib-21568,matplotlib__matplotlib-22719,matplotlib__matplotlib-22871,matplotlib__matplotlib-23299,matplotlib__matplotlib-23314,matplotlib__matplotlib-23412,matplotlib__matplotlib-23476,matplotlib__matplotlib-24149,matplotlib__matplotlib-24177,matplotlib__matplotlib-24627,matplotlib__matplotlib-24637,matplotlib__matplotlib-24870,matplotlib__matplotlib-25287,matplotlib__matplotlib-25311,matplotlib__matplotlib-25332,matplotlib__matplotlib-25479,matplotlib__matplotlib-25775,matplotlib__matplotlib-26113,matplotlib__matplotlib-26208,matplotlib__matplotlib-26291,matplotlib__matplotlib-26342,matplotlib__matplotlib-26466,mwaskom__seaborn-3069,mwaskom__seaborn-3187,psf__requests-1142,psf__requests-2931,psf__requests-5414,psf__requests-6028,pydata__xarray-3095,pydata__xarray-3993,pydata__xarray-4075,pydata__xarray-4094,pydata__xarray-6599,pydata__xarray-6721,pydata__xarray-6744,pydata__xarray-6938,pydata__xarray-7229,pylint-dev__pylint-4551,pylint-dev__pylint-4604,pylint-dev__pylint-4661,pylint-dev__pylint-6903,pytest-dev__pytest-10356,pytest-dev__pytest-5787,pytest-dev__pytest-5809,pytest-dev__pytest-5840,pytest-dev__pytest-6197,pytest-dev__pytest-6202,pytest-dev__pytest-7205,pytest-dev__pytest-7324,pytest-dev__pytest-7432,pytest-dev__pytest-7490,pytest-dev__pytest-7521,pytest-dev__pytest-7571,pytest-dev__pytest-7982,pytest-dev__pytest-8399,scikit-learn__scikit-learn-10908,scikit-learn__scikit-learn-11578,scikit-learn__scikit-learn-12682,scikit-learn__scikit-learn-13496,scikit-learn__scikit-learn-13779,scikit-learn__scikit-learn-14141,scikit-learn__scikit-learn-25102,scikit-learn__scikit-learn-25931,scikit-learn__scikit-learn-25973,scikit-learn__scikit-learn-26194,sphinx-doc__sphinx-10323,sphinx-doc__sphinx-10435,sphinx-doc__sphinx-10449,sphinx-doc__sphinx-10614,sphinx-doc__sphinx-10673,sphinx-doc__sphinx-11510,sphinx-doc__sphinx-7440,sphinx-doc__sphinx-7454,sphinx-doc__sphinx-7748,sphinx-doc__sphinx-7757,sphinx-doc__sphinx-7889,sphinx-doc__sphinx-7910,sphinx-doc__sphinx-8035,sphinx-doc__sphinx-8120,sphinx-doc__sphinx-8269,sphinx-doc__sphinx-8459,sphinx-doc__sphinx-8475,sphinx-doc__sphinx-8548,sphinx-doc__sphinx-8551,sphinx-doc__sphinx-8593,sphinx-doc__sphinx-8595,sphinx-doc__sphinx-8621,sphinx-doc__sphinx-8638,sphinx-doc__sphinx-8721,sphinx-doc__sphinx-9230,sphinx-doc__sphinx-9258,sphinx-doc__sphinx-9281,sphinx-doc__sphinx-9320,sphinx-doc__sphinx-9461,sphinx-doc__sphinx-9591,sphinx-doc__sphinx-9602,sphinx-doc__sphinx-9658,sphinx-doc__sphinx-9673,sphinx-doc__sphinx-9698,sphinx-doc__sphinx-9711,sympy__sympy-11618,sympy__sympy-12096,sympy__sympy-12489,sympy__sympy-13551,sympy__sympy-13615,sympy__sympy-13798,sympy__sympy-13852,sympy__sympy-13878,sympy__sympy-14248,sympy__sympy-14531,sympy__sympy-14976,sympy__sympy-15345,sympy__sympy-15349,sympy__sympy-15599,sympy__sympy-15809,sympy__sympy-16450,sympy__sympy-16597,sympy__sympy-16886,sympy__sympy-17318,sympy__sympy-17630,sympy__sympy-18189,sympy__sympy-18199,sympy__sympy-18211,sympy__sympy-18763,sympy__sympy-19040,sympy__sympy-19346,sympy__sympy-19495,sympy__sympy-19637,sympy__sympy-20428,sympy__sympy-20590,sympy__sympy-20801,sympy__sympy-20916,sympy__sympy-21379,sympy__sympy-21596,sympy__sympy-22080,sympy__sympy-22914,sympy__sympy-23262,sympy__sympy-23413,sympy__sympy-24443,sympy__sympy-24562,sympy__sympy-24661 -K seed=18002 -K tool_call_parser=qwen3_xml -K chat_template=/templates/olmo35_keepthink_nov2025.jinja -K enable_auto_tool_choice=true -K dtype=bfloat16 -K max_model_len=65536 -K enforce_eager=false -K mamba_ssm_cache_dtype=float32 -K trust_remote_code=true -K enable_prefix_caching=false -K attention_backend=FLASH_ATTN -K enable_flashinfer_autotune=false -K startup_timeout=3600 --experiment-group h269-rl --experiment-name rl-h269c18-u373-swev-keepthink-swesmith-r2-noeager-modal-sd
+  command:
+  - bash
+  - /gantry/entrypoint.sh
+  constraints:
+    cluster:
+    - ai2/holmes
+  context:
+    autoResume: true
+    minRuntime: 4h0m0s
+    priority: urgent
+  datasets:
+  - mountPath: /gantry
+    source:
+      beaker: 01KX215ZWZ04FZ5XBWS5QY1R86
+  - mountPath: /weka/oe-training-default
+    source:
+      weka: oe-training-default
+  - mountPath: /weka/oe-eval-default
+    source:
+      weka: oe-eval-default
+  - mountPath: /weka/oe-adapt-default
+    source:
+      weka: oe-adapt-default
+  - mountPath: /weka/olmo-3p5-post-checkpoints
+    source:
+      weka: olmo-3p5-post-checkpoints
+  - mountPath: /weka/olmo-3p5-checkpoints
+    source:
+      weka: olmo-3p5-checkpoints
+  - mountPath: /templates
+    source:
+      beaker: 01M824J5DW26DGCTS7MEABG882
+  envVars:
+  - name: GANTRY_VERSION
+    value: 3.7.0
+  - name: GITHUB_REPO
+    value: allenai/olmo-eval
+  - name: GANTRY_TASK_NAME
+    value: main
+  - name: RESULTS_DIR
+    value: /results
+  - name: GANTRY_RUNTIME_DIR
+    value: /gantry-runtime
+  - name: GANTRY_EXEC_METHOD
+    value: exec
+  - name: GANTRY_NO_PYTHON
+    value: '1'
+  - name: GANTRY_INSTALL_CMD
+    value: mkdir -p /opt/nopodman && for b in podman docker skopeo buildah; do printf '#!/bin/sh\necho PODMAN-BLOCKED $0 "$@" >&2\nexit 97\n' > /opt/nopodman/$b; chmod +x /opt/nopodman/$b; done && export PATH=/opt/nopodman:$PATH && export UV_PROJECT_ENVIRONMENT=/opt/venv && export UV_CACHE_DIR=/weka/oe-eval-default/olmo-eval-pypi-cache && uv pip freeze -q | grep -E '^(torch(==| @ )|nvidia-)' | grep -vE '^nvidia-cutlass-dsl' > /tmp/cuda-constraints.txt && uv venv /opt/vllm-venv && for pkg in /opt/venv/lib/python*/site-packages/torch* /opt/venv/lib/python*/site-packages/nvidia*; do ln -sf "$pkg" /opt/vllm-venv/lib/python*/site-packages/; done && cd /gantry-runtime && uv export --extra vllm --no-default-groups --no-hashes --no-emit-project --no-header --no-annotate --frozen 2>/dev/null | grep -vE '^(torch|nvidia-)' | grep -vE ' @ ' > /tmp/vllm-lock-constraints.txt && cd /gantry-runtime && uv pip install --python /opt/vllm-venv/bin/python --cache-dir "$UV_CACHE_DIR" -c /tmp/vllm-lock-constraints.txt -e '.[vllm]' && export VLLM_PYTHON=/opt/vllm-venv/bin/python && cd /gantry-runtime && uv pip install -e '.[s3,sandbox,clients,hf,beaker,swebench]' -c /tmp/cuda-constraints.txt && echo "12117833da3cc502df5be6bef511165e7a4536090e7956bf4414a88b1a5a822f  /weka/oe-adapt-default/abhishekr/handoff/termination-2x2/ladders-3542d99.tar" | sha256sum -c - && mkdir -p /tmp/hero-ladder && tar -xf /weka/oe-adapt-default/abhishekr/handoff/termination-2x2/ladders-3542d99.tar -C /tmp/hero-ladder && git clone --quiet https://github.com/allenai/OLMo-core.git /tmp/hero-core && git -C /tmp/hero-core checkout --quiet 0c85d71c9ff2b8bf9aa34b279639d6514e1715a8 && uv pip install --python /opt/vllm-venv/bin/python --cache-dir "$UV_CACHE_DIR" 'flash-linear-attention==0.5.2' 'transformers==5.16.1' 'huggingface_hub==1.16.1' -e /tmp/hero-core -e /tmp/hero-ladder/ladders/olmoe3/vllm_plugin -e /tmp/hero-ladder/ladders/olmoe3/transformers_plugin && /opt/vllm-venv/bin/python -c 'import vllm, transformers, fla; print("vllm", vllm.__version__, "transformers", transformers.__version__)'
+  - name: OLMO_PASTA_HOST_IP
+    value: 169.254.1.2
+  - name: OLMO_RESULT_DIR
+    value: /results
+  - name: OLMO_S3_BUCKET
+    value: ai2-llm
+  - name: OLMO_S3_PREFIX
+    value: olmo-eval
+  - name: BEAKER_AUTHOR
+    value: kevinfarhat
+  - name: HF_HOME
+    value: /weka/oe-eval-default/oyvindt/hf-cache
+  - name: HF_HUB_CACHE
+    value: /weka/oe-eval-default/oyvindt/hf-cache
+  - name: INSPECT_CACHE_DIR
+    value: /weka/oe-training-default/olmo-eval/inspect-cache
+  - name: UV_LINK_MODE
+    value: copy
+  - name: UV_CACHE_DIR
+    value: /weka/oe-eval-default/olmo-eval-pypi-cache
+  - name: HF_TOKEN
+    secret: kevinfarhat_HF_TOKEN_fg
+  - name: BEAKER_TOKEN
+    secret: kevinfarhat_BEAKER_TOKEN
+  - name: UV_LOCK_TIMEOUT
+    value: '3600'
+  - name: GIT_REF
+    value: 8ab38d765563d1edfc76793959a6d00db38888d9
+  - name: GIT_BRANCH
+    value: modal-swe-run-581ba14
+  - name: BEAKER_WORKSPACE
+    value: ai2/olmo-rl
+  - name: OLMO_MODAL_NATIVE_IMAGES
+    value: '1'
+  - name: MODAL_IMAGE_BUILDER_VERSION
+    value: '2025.06'
+  - name: MODAL_ENVIRONMENT
+    value: oe-eval
+  - name: OLMO_MODAL_SANDBOX_KWARGS
+    value: '{"cpu": 4, "memory": 16384}'
+  - name: OLMO_TRIAL_INFRA_RETRIES
+    value: '2'
+  - name: MODAL_TOKEN_ID
+    secret: kevinfarhat_MODAL_TOKEN_ID
+  - name: MODAL_TOKEN_SECRET
+    secret: kevinfarhat_MODAL_TOKEN_SECRET
+  hostNetworking: false
+  image:
+    beaker: 01KVTPSG86RYVXV13FGQDM9GXT
+  name: rl-h269c18-u373-swev-keepthink-swesmith-r2-noeager-modal-sd
+  propagateFailure: false
+  propagatePreemption: false
+  resources:
+    gpuCount: 1
+    sharedMemory: 10 GiB
+  result:
+    path: /results
+  timeout: 72h0m0s
+version: v2
