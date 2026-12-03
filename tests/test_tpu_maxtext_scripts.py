@@ -17,6 +17,7 @@ from pathlib import Path
 
 import datasets
 import numpy as np
+import pyarrow as pa
 import pytest
 import torch
 import yaml
@@ -861,6 +862,13 @@ def test_prepare_labels_and_tool_conversion(prepare, tmp_path):
         "<tool_call>\n<function=f>\n<parameter=x>\n1\n</parameter>\n<parameter=y>\na b\n</parameter>\n</function>\n</tool_call>"
     ]
     assert user == {"role": "user", "content": "q", "reasoning_content": None, "tool_calls": None}
+    # Tools as JSON text (or none) keep exactly what each row held; a struct reads keys a row lacks back as nulls.
+    messages = pa.list_(pa.struct([("role", pa.string()), ("content", pa.string())]))
+    for tools in (pa.null(), pa.string(), pa.large_string()):
+        assert not prepare.lossy_structs(pa.schema([("messages", messages), ("tools", tools)]))
+    assert prepare.lossy_structs(
+        pa.schema([("messages", messages), ("tools", pa.list_(pa.struct([("n", pa.int64())])))])
+    )
 
 
 def test_prepare_packing_is_c18s():
@@ -895,6 +903,8 @@ def test_prepare_packing_is_c18s():
         ("changed", "rendered from other contents"),
         ("arguments", "as JSON strings"),
         ("assistant-first", "row 0: it opens with an assistant turn"),
+        ("no-assistant", "row 0: it has no assistant turn"),
+        ("untrained", "trains no token"),
     ],
 )
 def test_prepare_refuses_bad_inputs(prepare, tmp_path, case, message):
@@ -914,8 +924,12 @@ def test_prepare_refuses_bad_inputs(prepare, tmp_path, case, message):
         write_chats(
             tmp_path / "a" / "x.parquet", [{**chat, "messages": [{"role": "assistant", "tool_calls": [call]}]}]
         )
-    if case == "assistant-first":
-        write_chats(tmp_path / "a" / "x.parquet", [{**chat, "messages": chat["messages"][1:]}] * 20)
+    if case in ("assistant-first", "no-assistant"):
+        kept = slice(1, None) if case == "assistant-first" else slice(0, 1)
+        write_chats(tmp_path / "a" / "x.parquet", [{**chat, "messages": chat["messages"][kept]}] * 20)
+    if case == "untrained":  # the prompt fills the window, so truncation cuts every answer
+        long = [{"role": "user", "content": " ".join(["w1"] * 65_536)}, chat["messages"][1]]
+        write_chats(tmp_path / "a" / "x.parquet", [{**chat, "messages": long}] * 2)
     if case == "names":
         write_chats(tmp_path / "b" / "x.parquet", [chat])
         data += ["--data", str(tmp_path / "b")]

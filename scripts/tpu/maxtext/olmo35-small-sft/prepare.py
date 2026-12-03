@@ -22,10 +22,11 @@
 Tokenization: the chat template renders the whole conversation once; assistant turns are trained (the spans come
 from rendered prefixes, as MaxText's loader computes them with MAXTEXT_SFT_LABELS=prefix), everything else is not,
 and no document's first token is trained. A conversation must open with a system or user turn (MaxText would train
-an opening assistant turn from the template's preamble on; C18 has none). A document longer than 65,536 tokens keeps
-its first 65,536 (MANIFEST.json counts them as `truncated`). Packing, per epoch: whole documents into rows of 65,536 tokens by best-fit decreasing,
-with as many rows (a multiple of 16) as hold the epoch's tokens at 98%, or as best-fit needs if that is more, then a
-seeded shuffle of the rows (seed k - 1 for epoch k); 16 rows per file, so epoch k's files follow epoch k - 1's.
+an opening assistant turn from the template's preamble on; C18 has none) and hold an assistant turn. A document
+longer than 65,536 tokens keeps its first 65,536 (MANIFEST.json counts them as `truncated`). Packing, per epoch: whole
+documents into rows of 65,536 tokens by best-fit decreasing, with as many rows (a multiple of 16) as hold the epoch's
+tokens at 98%, or as best-fit needs if that is more, then a seeded shuffle of the rows (seed k - 1 for epoch k); 16
+rows per file, so epoch k's files follow epoch k - 1's.
 
 Ported from the chain that built C18 (Olmo 3.5 Small's release SFT stream), unchanged in what it writes:
 render_control.py (sha256 7c4da7fc...) with prerender.py's tool conversion (4f5b6291...), the packer
@@ -318,6 +319,8 @@ def render_one(messages):
         if message["role"] == "system" and idx != 0:
             raise ValueError(f"System message found at index {idx}. System messages must be at index 0.")
     segments = split_conversation(TOKENIZER, list(messages))
+    if not segments:  # MaxText's loader drops a chat with nothing to train
+        raise ValueError("it has no assistant turn")
     tokens = np.zeros(SEQ, dtype="<i4")
     labels = np.zeros(SEQ, dtype=np.uint8)
     pos = 0
@@ -547,7 +550,8 @@ def write_file(path, rows, docs, banks):
 
 def lossy_structs(schema):
     """Whether `tools` or a tool call's `arguments` is an Arrow struct, which reads keys a row lacks back as nulls."""
-    if "tools" in schema.names and not pa.types.is_string(schema.field("tools").type):
+    tools = schema.field("tools").type if "tools" in schema.names else pa.null()
+    if not (pa.types.is_null(tools) or pa.types.is_string(tools) or pa.types.is_large_string(tools)):
         return True
     stack = [schema.field("messages").type]
     while stack:
@@ -613,6 +617,8 @@ def main(argv=None):
         raise SystemExit("--data holds no documents")
     tokens, supervised = sum(d.length for d in docs), sum(d.supervised for d in docs)
     print(f"{len(docs):,} documents, {tokens:,} tokens, {supervised:,} trained", flush=True)
+    if not supervised:
+        raise SystemExit("--data trains no token: every assistant turn was masked or cut at 65,536 tokens")
     steps = args.output / "steps"
     steps.mkdir(parents=True, exist_ok=True)
     per_epoch, sums = {}, []
