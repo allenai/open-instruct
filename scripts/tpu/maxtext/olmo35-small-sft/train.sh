@@ -28,7 +28,8 @@
 # Rerunning the same command with the same --output and --name resumes from the latest checkpoint.
 # Every host copies /tmp/tpu_logs/tpu_driver.ERROR and the tail of its log to <output>/<name>/host-logs/ on exit.
 # Environment: LIBTPU_INIT_ARGS and TPU_MEGACORE default to C18's v4 values (--no-v4-flags leaves both unset);
-# WANDB_API_KEY, if set, turns on Weights & Biases (WANDB_PROJECT, default olmo35-maxtext).
+# WANDB_API_KEY, if set, turns on Weights & Biases (WANDB_PROJECT, default olmo35-maxtext). The image has no wandb,
+# so the launcher pip-installs it (WANDB_VERSION, default 0.30.0).
 #
 # Image (MaxText abhishekraok/maxtext@263bc64b at /deps, as C18 ran):
 #   us-docker.pkg.dev/ai2-olmo/olmo/maxtext@sha256:263edba9209b1e4002f485cb35d439ca4c12933c23a9f225a44125d6620b9469
@@ -173,6 +174,11 @@ if [[ ! -f "$CONFIG" ]]; then
   echo "ERROR: $CONFIG is not in this image; use the image named at the top of $0" >&2
   exit 1
 fi
+if [[ ${#wandb_args[@]} -gt 0 ]] && ! python3 -c 'import wandb' 2>/dev/null; then
+  # The image has no wandb; pin it so pip changes none of the image's own packages.
+  pip list --format=freeze >/tmp/image-packages.txt
+  pip install --quiet --root-user-action=ignore -c /tmp/image-packages.txt "wandb==${WANDB_VERSION:-0.30.0}"
+fi
 
 upload_logs() {
   local rc=$?
@@ -208,10 +214,11 @@ if [[ $rc -ne 0 ]]; then
   echo "train exited with $rc" >&2
   exit "$rc"
 fi
-# A clean exit that trained nothing (a data iterator that ended at once) is a failure.
+# The trainer exits 0 when the stream stops early (an unreadable step file becomes StopTraining), so require the
+# final step. Its log counts steps from 0: the last of $STEPS is $((STEPS - 1)).
 last=$(grep -oE 'completed step: [0-9]+' "$LOG" | tail -1 | grep -oE '[0-9]+$' || true)
-if [[ -z "$last" ]]; then
-  echo "STEP-GUARD: train exited 0 but no step completed" >&2
+if [[ "$last" != "$((STEPS - 1))" ]]; then
+  echo "STEP-GUARD: train exited 0 but its last completed step is ${last:-none}, not $((STEPS - 1))" >&2
   exit 3
 fi
-echo "STEP-GUARD: last completed step $last (steps $STEPS)"
+echo "STEP-GUARD: completed all $STEPS steps"
