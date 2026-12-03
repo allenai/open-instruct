@@ -77,8 +77,8 @@ if has occe; then
   MEM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
   NG=$(nvidia-smi -L | wc -l)
   for mode in ${OCCE_MODES:-fp32 bf16 bf16_router_fp32}; do
-    need=600000; [[ $mode != fp32 ]] && need=300000  # headroom: GPU 0 also holds the ViT, connector, embeddings
-    g=$(( (need + MEM - 1) / MEM )); (( g < 2 )) && g=2; [[ $mode == fp32 ]] && (( g < 4 )) && g=4; (( g > NG )) && g=$NG
+    need=600000; [[ $mode != fp32 ]] && need=250000  # headroom: GPU 0 also holds the ViT, connector, embeddings
+    g=$(( (need + MEM - 1) / MEM )); [[ $mode == fp32 ]] && (( g < 4 )) && g=4; (( g > NG )) && g=$NG
     log "occe $mode start"
     python "$HERE/oc_forward_ce.py" "$DCP" "$BATCH" "$WORK/occe_$mode.json" --mode $mode --gpus $g > "$WORK/occe_$mode.log" 2>&1
     log "occe $mode exit $?"; grep OCCE "$WORK/occe_$mode.log" | tail -8

@@ -129,7 +129,9 @@ def main():
     from olmo_eval.inference.providers.olmo_core_vlm import moe_fallback
 
     moe_fallback.install_torch_moe_permutation()
-    if a.mode == "fp32":
+    if a.mode == "fp32" or a.gpus > 1:
+        # fp32: torch's grouped_mm is bf16-only. Split over GPUs, the native bf16 grouped_mm hit an illegal memory access
+        # (B300, torch 2.13); the per-expert loop computes the same products.
         setattr(F, "grouped_mm", moe_fallback.grouped_mm_loop)
     patch_torch_backend_doc_masks()
 
