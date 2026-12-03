@@ -813,3 +813,42 @@ for a, b in [
     p = p.replace(a, b)
 open("store_v11/page.html", "w").write(p)
 json.dump({"text": p}, open("store_v11/page_update.json", "w"))
+
+# Written summary at the top of the page. Numbers are the final checkpoint (update 373) as collected on 3 Dec 2026.
+ssec = (
+    """<!--SUM-START-->
+  <section id="summary-section">
+    <h2 id="summary-heading">Summary</h2>
+    <p class="muted ctxnote">Final checkpoint (update 373) against the SFT start, temperature 1.0, top-p 0.95. Scores are at the larger output budget (60,000 tokens for Olmo models, 65,536 for Qwen3.6 and Nemotron on maths, code and GPQA) unless a line says 32K. As of %s.</p>
+    <p><b>RL improved Small on almost every eval, but only instruction following reaches peer level.</b> With a 64K output budget, Qwen3.6 and Nemotron still lead on maths, code and reasoning by 15 to 20 points.</p>
+    <ul>
+      <li><b>Instruction following is the clear win.</b> IFEval OOD went from 67.3 to 81.3, above every other model here (Nemotron 70.7, Olmo 3.1 32B 70.0, Qwen3.6 66.0).</li>
+      <li><b>Maths, code and reasoning gained a few points each.</b> AIME 2025 65.5 to 69.8, AIME 2026 73.0 to 73.5, HMMT mean 48.9 to 52.7, LiveCodeBench hidden 52.6 to 55.5, LiveCodeBench lite 76.0 to 80.6, ZebraLogic 60.9 to 67.1, MMLU-Pro 76.3 to 79.8. OMEGA with flexible match gained about 14 points on both splits.</li>
+      <li><b>Chat quality rose sharply from a low start.</b> Arena-Hard v2 hard prompts 13.0 to 33.0 and creative writing 26.5 to 44.2; Qwen3.6 is at 69.0 and 86.2.</li>
+      <li><b>Two regressions.</b> WildJailbreak refusals fell from 75.1 to 62.7, though responses judged harmful stayed low (2.3%% to 4.0%% of harmful prompts). Humanity's Last Exam at 32K went from 11.7 to 9.7.</li>
+      <li><b>The ranking against peers depends on the output budget.</b> At 32K, Small RL beats both peers on AIME 2025 (71.4 against Qwen3.6 54.4 and Nemotron 68.1) and AIME 2026 (74.7 against 59.8 and 67.9), because 30 to 47%% of their answers are cut off. At 64K they reach 86 to 92 and Small does not move.</li>
+      <li><b>Against our own models.</b> Small RL is above Olmo 3 7B Think on every row shown, and above Olmo 3.1 32B Think on IFEval OOD, MMLU-Pro and GPQA Diamond, but below it on AIME, HMMT and LiveCodeBench.</li>
+    </ul>
+    <p><b>Why AIME is still behind after training on maths.</b></p>
+    <ul>
+      <li><b>The gap was there before RL.</b> The SFT start was 19 to 23 points behind Qwen3.6 on AIME at 64K; RL closed 0.5 to 4 points of it in 373 updates.</li>
+      <li><b>Most maths training prompts carried no signal.</b> Maths was the largest trained share (32%%), but Small already solved 69%% of maths prompts on every sample at the start and 79%% by the end, and those are dropped. The hard-maths pool was not sampled at all in this stage, so what was trained on is easier than AIME.</li>
+      <li><b>The run was short and maths was still rising.</b> AIME 2022 to 2024 went 69.6, 70.9, 71.9, 72.6, 74.5 at updates 0, 100, 200, 300, 373, and HMMT 48.2 to 52.1, with no plateau. The run stopped at 373 because the prompt pool ran out, not because gains ended.</li>
+      <li><b>The peers win by reasoning for much longer, and RL did not make Small do that.</b> On AIME 2025 at 32K, 46%% of Qwen3.6's answers and 31%% of Nemotron's hit the cap, against 5%% for Small RL. Given 64K, Qwen3.6 gains 34 points and Small gains none.</li>
+      <li><b>Small's gap is reliability more than reach.</b> Across 32 samples per problem Small RL solves 26 of 30 AIME 2025 problems at least once (Qwen3.6 28, Nemotron 29), but its single-sample rate is 70%% against 88%% and 86%%.</li>
+    </ul>
+    <p class="muted"><b>Not covered yet.</b> Agentic evals (SWE-bench Verified, TB Lite) have not run on the RL checkpoint. The test suite has no instruction-following eval, so the largest gain appears only in the dev sets. WMDP and Nemotron's SciCode are left out as invalid. One seed; small differences are within noise.</p>
+  </section>
+<!--SUM-END-->"""
+    % stamp
+)
+p = open("store_v11/page.html").read()
+if "<!--SUM-START-->" in p:
+    p = re.sub(r"<!--SUM-START-->.*?<!--SUM-END-->", lambda m: ssec, p, flags=re.S)
+else:
+    p = p.replace("<!--TS-START-->", ssec + "\n\n<!--TS-START-->", 1)
+CSS = "  .rl #summary-section ul { margin: 6px 0 14px; padding-left: 1.2em; max-width: 86ch; line-height: 1.5; display: grid; gap: 6px; }\n  .rl #summary-section p { max-width: 86ch; }\n"
+if "#summary-section ul" not in p:
+    p = p.replace("</style>", CSS + "</style>", 1)
+open("store_v11/page.html", "w").write(p)
+json.dump({"text": p}, open("store_v11/page_update.json", "w"))
