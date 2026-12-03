@@ -1,0 +1,49 @@
+#!/bin/bash
+# The full-split multimodal vision suite (olmo-post-training-ledger docs/vision-evals.md) on one OLMo-core
+# olmo-core-export, through olmo-eval's olmo_core_vlm provider: the same olmo-eval command as olmo-eval's
+# scripts/olmo35_mmsft/eval_vision.sh (which run_eval.sh drives at LIMIT=500), with
+#   - full splits (no limit), except VQA v2 at its first 5,000 items (mmsft_vqa2__n5000; the docs' full-split suite)
+#   - experiment names NAME-<tag>, a min runtime (Beaker may not preempt before it) in place of --no-preemptible
+#     (olmo-eval refuses both), the workspace's own budget unless BUDGET is set.
+#   launch_vision.sh NAME EXPORT_DIR
+# Jobs: docs24 (chart_qa doc_qa text_vqa info_qa at max_crops=24), core (ai2d countbench_qa real_world_qa),
+#       vqa2 (vqa2, limit 5000), list (mmmu muir_bench mmiu blink mmmu_pro).
+# Env: OLMO_EVAL_DIR [/root/olmo-eval-wt-mmsft] (pushed, clean: the job runs its HEAD), OLMO_CORE_SHA [7074cf40...],
+#      WORKSPACE [ai2/olmo-instruct], PRIORITY [urgent], CLUSTER [ai2/holmes], GPUS [4], TIMEOUT [24h],
+#      MIN_RUNTIME [24h], GROUP, BUDGET, JOBS [docs24 core vqa2 list], DRY_RUN=1.
+# Prints "<tag> <experiment id>" per launched job.
+set -uo pipefail
+NAME=${1:?usage: launch_vision.sh NAME EXPORT_DIR}; MODEL=${2:?}; MODEL=${MODEL%/}
+OE=${OLMO_EVAL_DIR:-/root/olmo-eval-wt-mmsft}
+OLMO_CORE_SHA=${OLMO_CORE_SHA:-7074cf408a157b71c5c74fbc749c4a757e047367}
+WORKSPACE=${WORKSPACE:-ai2/olmo-instruct}; PRIORITY=${PRIORITY:-urgent}; CLUSTER=${CLUSTER:-ai2/holmes}
+GPUS=${GPUS:-4}; TIMEOUT=${TIMEOUT:-24h}; MIN_RUNTIME=${MIN_RUNTIME:-24h}
+GROUP=${GROUP:-olmo35-mmsft-eval}
+JOBS=${JOBS:-docs24 core vqa2 list}
+TOK=${OLMO35_TOKENIZER:-/weka/oe-training-default/jasonr/mmsft-eval/tokenizers/dolma2-tokenizer-olmo35-8b97170}
+[[ -z $(git -C "$OE" status --porcelain --untracked-files=no) ]] || { echo "olmo-eval checkout $OE is dirty" >&2; exit 2; }
+export OLMO_EVAL_EXTRA_WEKA_BUCKETS=${OLMO_EVAL_EXTRA_WEKA_BUCKETS:-olmo-3p5-post-checkpoints}
+BUD=(); [[ -n ${BUDGET:-} ]] && BUD=(-B "$BUDGET")
+DRY=(--yes); [[ -n ${DRY_RUN:-} ]] && DRY=(--dry-run)
+for spec in "docs24|chart_qa doc_qa text_vqa info_qa|max_crops=24|" "core|ai2d countbench_qa real_world_qa||" \
+  "vqa2|vqa2||5000" "list|mmmu muir_bench mmiu blink mmmu_pro||"; do
+  IFS='|' read -r tag tasks kw limit <<< "$spec"
+  [[ " $JOBS " == *" $tag "* ]] || continue
+  args=()
+  for t in $tasks; do args+=(-t "$t"); [[ -n $limit ]] && args+=(-o "limit=$limit"); done
+  for k in $kw; do args+=(-o "provider.kwargs.$k"); done
+  log=$(mktemp)
+  (cd "$OE" && PYTHONPATH=$OE/src "${OLMO_EVAL_PY:-/root/olmo-eval/.venv/bin/python}" -c "from olmo_eval.cli import main; main()" \
+    beaker launch -n "$NAME-$tag" -m "$MODEL" "${args[@]}" \
+    --harness default -o provider.kind=olmo_core_vlm -o provider.num_instances="$GPUS" \
+    -o provider.kwargs.prompt_format=olmo35 -o "provider.tokenizer=$TOK" -o provider.kwargs.thinking=generate \
+    -o "provider.package=https://github.com/allenai/OLMo-core.git@$OLMO_CORE_SHA" \
+    -o 'provider.dependencies=["flash-linear-attention==0.5.2"]' \
+    -c "$CLUSTER" --gpus "$GPUS" -p "$PRIORITY" --min-runtime "$MIN_RUNTIME" -T "$TIMEOUT" \
+    -w "$WORKSPACE" "${BUD[@]}" -g "$GROUP" \
+    --env OLMO_EVAL_PROVIDER_INIT_TIMEOUT=3600 --env OMP_NUM_THREADS=8 \
+    --no-save-requests --no-follow "${DRY[@]}") > "$log" 2>&1
+  rc=$?
+  id=$(sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -oE '01[A-Z0-9]{24}' | head -1)
+  echo "$tag ${id:-NONE} rc=$rc log=$log"
+done

@@ -11,13 +11,13 @@ B=/weka/oe-training-default/jasonr/c18mm
 OI=${OI:-$B/oi}
 spec=$(mktemp --suffix .yaml)
 sed -e "s#@DESC@#${DESC:-$NAME: MaxText Small mm -> OLMo-core DCP + verification}#" -e "s#@NAME@#$NAME#" \
-  -e "s#@BUDGET@#${BUDGET:-ai2/oe-other}#" -e "s#@IMAGE@#${IMAGE:-01M28XX5N4KM6PD0G81KC41BDW}#" \
+  -e "s#@IMAGE@#${IMAGE:-01M28XX5N4KM6PD0G81KC41BDW}#" \
   -e "s#@OI@#$OI#" -e "s#@ITEMS@#$ITEMS#" -e "s#@DCP@#$DCP#" -e "s#@BATCH@#$BATCH#" -e "s#@WORK@#$WORK#" \
   -e "s#@STAGES@#$STAGES#" -e "s#@MT_REQS@#${MT_REQS:-$B/mt-reqs.txt}#" \
   -e "s#@MAXTEXT_SRC@#${MAXTEXT_SRC:-$B/maxtext-8425c22cb/src}#" \
   -e "s#@OLMO_CORE_DIR@#${OLMO_CORE_DIR:-/weka/oe-training-default/jasonr/home/OLMo-core-mmsft-7074cf4}#" \
   -e "s#@OLMO_EVAL_DIR@#${OLMO_EVAL_DIR:-/weka/oe-training-default/jasonr/home/olmo-eval-wt-mmsft}#" \
   -e "s#@OLMO_CONFIG@#${OLMO_CONFIG:-$B/small_mm_config.json}#" -e "s#@PRIORITY@#${PRIORITY:-urgent}#" \
-  -e "s#@CLUSTER@#${CLUSTER:-ai2/holmes}#" "$HERE/beaker_export.yaml.tmpl" > "$spec"
+  -e "s#@CLUSTER@#${CLUSTER:-ai2/holmes, ai2/jupiter}#" "$HERE/beaker_export.yaml.tmpl" > "$spec"
 if [[ -n ${DRY_RUN:-} ]]; then cat "$spec"; exit 0; fi
-beaker experiment create "$spec" --workspace "${WORKSPACE:-ai2/oe-olmo3p5-mt}" --name "$NAME"
+beaker experiment create "$spec" --workspace "${WORKSPACE:-ai2/olmo-instruct}" --name "$NAME"

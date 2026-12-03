@@ -72,8 +72,12 @@ if has occe || has export || has sanity; then
   export PYTHONPATH=$OE/src:$OC/src OMP_NUM_THREADS=16
 fi
 if has occe; then
+  # GPUs per run from the GPU memory: fp32 holds 292 GB of weights, bf16 146 GB (B300 288 GB: 4 / 2; H100 80 GB: 8 / 4)
+  MEM=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1)
+  NG=$(nvidia-smi -L | wc -l)
   for mode in fp32 bf16 bf16_router_fp32; do
-    g=4; [[ $mode != fp32 ]] && g=2
+    need=400000; [[ $mode != fp32 ]] && need=200000
+    g=$(( (need + MEM - 1) / MEM )); (( g < 2 )) && g=2; [[ $mode == fp32 ]] && (( g < 4 )) && g=4; (( g > NG )) && g=$NG
     log "occe $mode start"
     python "$HERE/oc_forward_ce.py" "$DCP" "$BATCH" "$WORK/occe_$mode.json" --mode $mode --gpus $g > "$WORK/occe_$mode.log" 2>&1
     log "occe $mode exit $?"; grep OCCE "$WORK/occe_$mode.log" | tail -8
@@ -90,6 +94,10 @@ if has export; then
   (cd "$OC" && OMP_NUM_THREADS=32 python src/scripts/export_multimodal_olmoddp.py "$DCP" "$WORK/olmo-core-export" --verify) > "$WORK/export.log" 2>&1
   grep -E "Verified|Wrote|Error" "$WORK/export.log" | tail -3
   grep -q "Verified all" "$WORK/export.log" && touch "$WORK/olmo-core-export/VERIFIED_OK" && log EXPORT-OK || { log EXPORT-FAIL; exit 5; }
+fi
+if has sanity && (( $(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1) < 200000 )); then
+  log "sanity skipped: olmo_core_vlm serves the bf16 model (146 GB) on one GPU; run scripts/eval/olmo35_mm/sanity_job.sh on a B300 node"
+  STAGES=${STAGES/sanity/}
 fi
 if has sanity; then
   log sanity start
