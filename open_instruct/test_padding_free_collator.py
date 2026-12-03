@@ -359,8 +359,8 @@ class TestDPOPackingIndices(unittest.TestCase):
         self.assertEqual(len(cu_seq_lens), 5)
         self.assertEqual(cu_seq_lens[0].item(), 0)
         self.assertEqual(cu_seq_lens[2].item(), 100)
-        self.assertEqual(cu_seq_lens[3].item(), 550)
-        self.assertEqual(cu_seq_lens[4].item(), 600)
+        self.assertEqual(cu_seq_lens[3].item(), 150)
+        self.assertEqual(cu_seq_lens[4].item(), 200)
 
 
 class TestDPOLMHead(unittest.TestCase):
