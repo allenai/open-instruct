@@ -745,6 +745,8 @@ def prepare(monkeypatch, tmp_path):
     }
     monkeypatch.setattr(module, "TOKENIZER_SHA256", pins)
     monkeypatch.setattr(module, "SPECIAL_IDS", {"<|im_start|>": 1})
+    monkeypatch.setattr(module, "EOS_ID", 3)
+    monkeypatch.setattr(module, "PAD_ID", 0)  # no pad token: the unknown token's id
     return module
 
 
@@ -875,6 +877,9 @@ def test_prepare_packing_is_c18s():
         bins = module.layout(order, seed=epoch - 1)
         assert len(bins) == 480 == module.rows_for(sum(d.length for d in docs))
         assert hashlib.sha256(json.dumps([[order[i].offset for i in b] for b in bins]).encode()).hexdigest() == digest
+    # Where whole documents need more rows than 98% plus C18's 2% of growth, the epoch takes the rows best-fit needs.
+    bins = module.layout([module.Doc(0, i, 40_000, 0) for i in range(1024)], seed=0)
+    assert len(bins) == 1024 > module.rows_for(1024 * 40_000) * 1.02 and sorted(map(len, bins)) == [1] * 1024
 
 
 @pytest.mark.parametrize(
@@ -884,6 +889,8 @@ def test_prepare_packing_is_c18s():
         ("schema", "has no `messages` column"),
         ("names", "share a name"),
         ("few", "cannot fill"),
+        ("empty", "holds no documents"),
+        ("changed", "rendered from other contents"),
     ],
 )
 def test_prepare_refuses_bad_inputs(prepare, tmp_path, case, message):
@@ -893,6 +900,8 @@ def test_prepare_refuses_bad_inputs(prepare, tmp_path, case, message):
         "messages": [{"role": "user", "content": "w1"}, {"role": "assistant", "content": "w2"}],
     }
     write_chats(tmp_path / "a" / "x.parquet", [chat] * (3 if case == "few" else 20))
+    if case == "empty":
+        datasets.Dataset.from_list([chat]).select([]).to_parquet(tmp_path / "a" / "x.parquet")
     data = ["--data", str(tmp_path / "a")]
     if case == "schema":
         write_chats(tmp_path / "a" / "stats.parquet", [{"id": "x"}])
@@ -912,5 +921,9 @@ def test_prepare_refuses_bad_inputs(prepare, tmp_path, case, message):
         "--workers",
         "1",
     ]
+    if case == "changed":  # a render is reused only for the same input bytes
+        prepare.main(args)
+        (tmp_path / "o" / "MANIFEST.json").unlink()
+        write_chats(tmp_path / "a" / "x.parquet", [chat] * 21)
     with pytest.raises(SystemExit, match=message):
         prepare.main(args)

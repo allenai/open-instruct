@@ -12,7 +12,8 @@
 --epochs     whole passes over the documents. Epoch 1 packs them in --data order; epoch k > 1 first shuffles them
              with Random(f"{--seed}-epoch{k}"). The default seed, h269-c18, gives C18's own epoch 2.
 --tokenizer  a directory with the tokenizer C18 rendered with (tokenizer.json 799d80b7..., chat_template.jinja
-             131eee02...), e.g. a copy of gs://ai2-olmo-dev/post-training/tokenizers/olmo35-03c29652-c12rf-promoted.
+             131eee02..., tokenizer_config.json e3be3992...), e.g. a copy of
+             gs://ai2-olmo-dev/post-training/tokenizers/olmo35-03c29652-c12rf-promoted.
 --output     writes steps/step00001.npz ..., SHA256SUMS and, last, MANIFEST.json (its presence means the stream is
              complete), plus render/: the tokenized documents, needed only while preparing. Rerunning resumes:
              finished renders are reused and existing step files are checked against what they should hold.
@@ -20,10 +21,12 @@
 
 Tokenization: the chat template renders the whole conversation once; assistant turns are trained (the spans come
 from rendered prefixes, as MaxText's loader computes them with MAXTEXT_SFT_LABELS=prefix), everything else is not,
-and no document's first token is trained. A document longer than 65,536 tokens keeps its first 65,536 (MANIFEST.json
+and no document's first token is trained. A conversation that opens with an assistant turn is trained from its
+first token, template preamble included (MaxText's rule, kept as C18 ran it), so start chats with a system or user
+turn. A document longer than 65,536 tokens keeps its first 65,536 (MANIFEST.json
 counts them as `truncated`). Packing, per epoch: whole documents into rows of 65,536 tokens by best-fit decreasing,
-with as many rows (a multiple of 16) as hold the epoch's tokens at 98%, then a seeded shuffle of the rows (seed k - 1
-for epoch k); 16 rows per file, so epoch k's files follow epoch k - 1's.
+with as many rows (a multiple of 16) as hold the epoch's tokens at 98%, or as best-fit needs if that is more, then a
+seeded shuffle of the rows (seed k - 1 for epoch k); 16 rows per file, so epoch k's files follow epoch k - 1's.
 
 Ported from the chain that built C18 (Olmo 3.5 Small's release SFT stream), unchanged in what it writes:
 render_control.py (sha256 7c4da7fc...) with prerender.py's tool conversion (4f5b6291...), the packer
@@ -55,8 +58,12 @@ ROWS_PER_FILE = 16
 TOKENIZER_SHA256 = {
     "tokenizer.json": "799d80b76c4c6770c13b5958f4ec2550cb4c640c7004c1bd6a190fd37646efc1",
     "chat_template.jinja": "131eee0286746cb61d4008ca04bb947c97e9a692b2922b54c25aa7a9d5f5e13a",
+    "tokenizer_config.json": "e3be3992b698456e7eb42a6d94076894ef98b7c8045b5da59f095b7977817342",
 }
 SPECIAL_IDS = {"<think>": 100256, "</think>": 100266}
+# End-of-text closes assistant turns and replay documents; padding is never trained. Checked as loaded, so a sidecar
+# file (special_tokens_map.json) cannot change them.
+EOS_ID, PAD_ID = 100257, 100277
 # The pinned template's own default system line. prerender.py had "[CUTOFF_DATE]" here, from an older template; it
 # is used only for a row with `tools` and no system message, and C18's upload has none.
 DEFAULT_SYSTEM = (
@@ -299,6 +306,10 @@ def init(tokenizer_dir):
     PAD = TOKENIZER.pad_token_id
     if PAD is None:
         PAD = TOKENIZER.unk_token_id if TOKENIZER.unk_token_id is not None else -1
+    if (TOKENIZER.eos_token_id, PAD) != (EOS_ID, PAD_ID):
+        raise SystemExit(
+            f"--tokenizer: end-of-text and padding ids {TOKENIZER.eos_token_id}, {PAD}, not {EOS_ID}, {PAD_ID}"
+        )
 
 
 def render_one(messages):
@@ -326,12 +337,13 @@ def render_one(messages):
 
 def render_file(job):
     source, root = job
+    digest = sha256(source)
     complete = root / "COMPLETE.json"
     if complete.exists():
         done = json.loads(complete.read_text())
-        if (done["file"], done["bytes"]) != (str(source.resolve()), source.stat().st_size):
+        if done["sha256"] != digest:
             raise SystemExit(
-                f"{root} was rendered from {done['file']}, not {source}; delete it or use another --output"
+                f"{root} was rendered from other contents ({done['file']}); delete it or use another --output"
             )
         return done
     root.mkdir(parents=True, exist_ok=True)
@@ -349,8 +361,8 @@ def render_file(job):
                 loss = int(mask.sum())
                 out.append(
                     {
-                        "id": row.get("id", f"{source.name}:{rows}"),
-                        "source": row.get("source", source.stem),
+                        "id": f"{source.name}:{rows}" if row.get("id") is None else str(row["id"]),
+                        "source": source.stem if row.get("source") is None else str(row["source"]),
                         "offset": tokens,
                         "length": len(values),
                         "supervised": loss,
@@ -364,7 +376,7 @@ def render_file(job):
     assert ids_file.stat().st_size == 4 * tokens and mask_file.stat().st_size == tokens
     done = {
         "file": str(source.resolve()),
-        "bytes": source.stat().st_size,
+        "sha256": digest,
         "rows": rows,
         "nonpadding": tokens,
         "supervised": supervised,
@@ -407,6 +419,8 @@ def load_documents(parts, workers):
         mask = np.memmap(root / "label_mask.u8", mode="r", dtype="u1")
         banks.append((ids, mask))
         checks += [(ids, done["input_sha256"]), (mask, done["mask_sha256"])]
+        if sha256(root / "rows.parquet") != done["rows_sha256"]:
+            raise SystemExit(f"{root}/rows.parquet differs from its COMPLETE.json; delete the part and rerun")
         meta = pq.read_table(root / "rows.parquet", columns=["offset", "length", "supervised"])
         assert len(meta) == done["rows"], root
         docs.extend(Doc(part, r["offset"], r["length"], r["supervised"]) for r in meta.to_pylist())
@@ -433,8 +447,8 @@ def rows_for(tokens):
     return math.ceil(rows / ROWS_PER_FILE) * ROWS_PER_FILE
 
 
-def packing_order(lengths, total_rows, seed):
-    """Best-fit decreasing over whole documents into exactly `total_rows` rows, then a seeded row shuffle."""
+def best_fit(lengths):
+    """Best-fit decreasing over whole documents: one list of document indices per row."""
     ranked = sorted(range(len(lengths)), key=lambda i: -lengths[i])
     bins = []
     available = 0  # bit c is set when some row has exactly c tokens free
@@ -458,13 +472,27 @@ def packing_order(lengths, total_rows, seed):
         if remainder:
             capacities[remainder].append(position)
             available |= 1 << remainder
-    if len(bins) > total_rows:
-        raise RuntimeError(f"Packed {len(bins):,} rows, over the fixed quota of {total_rows:,}.")
+    return bins
+
+
+def layout(docs, seed):
+    """Rows of document indices for one epoch, in training order.
+
+    As many rows as hold the tokens at 98%, rounded up to a file, or as best-fit needs if that is more. (C18's packer
+    grew the count 16 rows at a time from the first until best-fit fitted, so the two agree wherever it succeeded.)
+    Rows are then split, one document at a time from a seeded choice of multi-document rows, to reach the count, and
+    shuffled with the same seed.
+    """
+    lengths = [d.length for d in docs]
+    bins = best_fit(lengths)
+    total_rows = max(rows_for(sum(lengths)), math.ceil(len(bins) / ROWS_PER_FILE) * ROWS_PER_FILE)
+    if len(lengths) < total_rows:
+        raise SystemExit(f"{len(lengths)} documents cannot fill {total_rows} rows; a stream needs at least that many")
     rng = random.Random(seed)
     splittable = [i for i, item in enumerate(bins) if len(item) > 1]
     rng.shuffle(splittable)
     splittable = deque(splittable)
-    while len(bins) < total_rows:  # fill the quota by moving one document at a time to a row of its own
+    while len(bins) < total_rows:
         index = splittable.pop()
         bucket = bins[index]
         bins.append([bucket.pop()])
@@ -474,22 +502,6 @@ def packing_order(lengths, total_rows, seed):
         item.sort()
     rng.shuffle(bins)
     return bins
-
-
-def layout(docs, seed):
-    """packing_order at rows_for(tokens), grown 16 rows at a time (up to 2%) if best-fit needs more."""
-    lengths = [d.length for d in docs]
-    rows = rows_for(sum(lengths))
-    if len(lengths) < rows:
-        raise SystemExit(f"{len(lengths)} documents cannot fill {rows} rows; a stream needs at least {rows}")
-    cap = rows + max(ROWS_PER_FILE, (rows // 50) // ROWS_PER_FILE * ROWS_PER_FILE)
-    while True:
-        try:
-            return packing_order(lengths, rows, seed)
-        except RuntimeError:
-            rows += ROWS_PER_FILE
-            if rows > cap:
-                raise
 
 
 def write_file(path, rows, docs, banks):
@@ -569,6 +581,8 @@ def main(argv=None):
             rendered = list(pool.map(render_file, jobs))
 
     docs, banks = load_documents([root for _, root in jobs], args.workers)
+    if not docs:
+        raise SystemExit("--data holds no documents")
     tokens, supervised = sum(d.length for d in docs), sum(d.supervised for d in docs)
     print(f"{len(docs):,} documents, {tokens:,} tokens, {supervised:,} trained", flush=True)
     steps = args.output / "steps"
