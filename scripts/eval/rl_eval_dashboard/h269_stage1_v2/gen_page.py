@@ -209,5 +209,41 @@ JS = r'''
 </script>
 '''
 src = src.rstrip() + '\n' + JS
+
+# bar cards: one small card per eval, one bar per model at its highest cap (the first dashboard's bar view)
+rep('<option value="bars">Bars with dots</option>', '<option value="bars">Bars with dots</option>\n        <option value="cards">Bar cards, highest cap</option>')
+rep("  .h291 .findings { padding-left: 1.2em; color: var(--color-fg); }",
+    "  .h291 .findings { padding-left: 1.2em; color: var(--color-fg); }\n  .h291 .bgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--cds-gap-md); }\n  .h291 .bcard { border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-md); min-width: 0; }\n  .h291 .bcard h3 { font-size: var(--cds-font-size-caption); font-weight: var(--cds-font-weight-medium); margin: 0 0 6px; }\n  .h291 .brow { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr) 5.4rem; gap: 6px; align-items: center; font-size: var(--cds-font-size-caption); margin: 3px 0; }\n  .h291 .brow .bname { color: var(--cds-text-secondary); }\n  .h291 .btrack { height: 12px; background: color-mix(in oklab, var(--color-fg) 6%, var(--color-panel)); border-radius: 3px; overflow: hidden; }\n  .h291 .btrack i { display: block; height: 100%; border-radius: 3px; }\n  .h291 .brow .bval { text-align: right; font-variant-numeric: tabular-nums; }\n  .h291 .brow .bval small { color: var(--cds-text-secondary); }\n  .h291 .brow .bpend { grid-column: 2 / 4; color: var(--cds-text-secondary); font-style: italic; }")
+rep("    const W = el.clientWidth, labW = W < 520 ? 76 : 120, right = 92, rowH = H291.state.ci ? 22 : 17, headH = 20, gap = 10, top = 26;\n    const blockH = headH + H291.models.length * rowH + gap;\n    const H = top + evals.length * blockH + 22;",
+    """    if (H291.state.mark === 'cards') {
+      const grid = document.createElement('div'); grid.className = 'bgrid';
+      for (const ev of evals) {
+        const card = document.createElement('div'); card.className = 'bcard';
+        const h = document.createElement('h3'); h.textContent = ev.name; card.appendChild(h);
+        for (const m of H291.models) {
+          const row = document.createElement('div'); row.className = 'brow';
+          const nm = document.createElement('span'); nm.className = 'bname'; nm.textContent = H291.short[m]; row.appendChild(nm);
+          const r = ev.rows.filter((q) => q.model === m).sort((a, b) => b.budget - a.budget)[0];
+          if (!r) {
+            const p = status.get(m + '|' + ev.name);
+            const s = document.createElement('span'); s.className = 'bpend'; s.textContent = p && p.status && p.status !== 'final' ? p.status : 'not run'; row.appendChild(s);
+          } else {
+            const tr = document.createElement('span'); tr.className = 'btrack';
+            const bar = document.createElement('i'); bar.style.width = Math.max(0, Math.min(100, r.score)) + '%'; bar.style.background = H291.mcolor(m); tr.appendChild(bar); row.appendChild(tr);
+            const v = document.createElement('span'); v.className = 'bval'; v.textContent = H291.fmt(r.score) + ' ';
+            const c = document.createElement('small'); c.textContent = r.cap; v.appendChild(c); row.appendChild(v);
+            row.title = r.model + ', ' + r.cap + ' cap: ' + H291.fmt(r.score, 2) + '%' + (r.score_lo == null ? '' : ' (' + H291.fmt(r.score_lo) + ' to ' + H291.fmt(r.score_hi) + ')') + ', cap-hit ' + H291.fmt(r.cap_hit) + '%';
+          }
+          card.appendChild(row);
+        }
+        grid.appendChild(card);
+      }
+      el.replaceChildren(grid);
+      return;
+    }
+    const W = el.clientWidth, labW = W < 520 ? 76 : 120, right = 92, rowH = H291.state.ci ? 22 : 17, headH = 20, gap = 10, top = 26;
+    const blockH = headH + H291.models.length * rowH + gap;
+    const H = top + evals.length * blockH + 22;""")
+rep('One row per model. Each mark is one run of the eval at that cap,', 'One row per model. Choose "Bar cards" under Marks for one bar per model at its highest cap. In the dot view, each mark is one run of the eval at that cap,')
 open(sys.argv[2], 'w').write(src)
 print(len(src))
