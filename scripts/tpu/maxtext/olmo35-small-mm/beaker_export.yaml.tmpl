@@ -1,0 +1,29 @@
+# Beaker spec of the C18 multimodal export job (export_job.sh). Fill the @VARS@ with envsubst-like sed (launch.sh).
+version: v2
+description: "@DESC@"
+budget: @BUDGET@
+tasks:
+  - name: @NAME@
+    image:
+      beaker: @IMAGE@
+    command: [/bin/bash, -c]
+    arguments:
+      - >-
+        set -o pipefail; bash @OI@/scripts/tpu/maxtext/olmo35-small-mm/export_job.sh @ITEMS@ @DCP@ @BATCH@ @WORK@ "@STAGES@"
+        2>&1 | tee /output/export_job.log
+    envVars:
+      - {name: CPU_PY, value: "@CPU_PY@"}
+      - {name: MAXTEXT_SRC, value: "@MAXTEXT_SRC@"}
+      - {name: OLMO_CORE_DIR, value: "@OLMO_CORE_DIR@"}
+      - {name: OLMO_EVAL_DIR, value: "@OLMO_EVAL_DIR@"}
+      - {name: OLMO_CONFIG, value: "@OLMO_CONFIG@"}
+      - {name: HF_HUB_OFFLINE, value: "1"}
+    datasets:
+      - {mountPath: /weka/olmo-3p5-post-checkpoints, source: {weka: olmo-3p5-post-checkpoints}}
+      - {mountPath: /weka/oe-training-default, source: {weka: oe-training-default}}
+    result: {path: /output}
+    resources: {gpuCount: 8, sharedMemory: 256 GiB}
+    context: {priority: @PRIORITY@, preemptible: false}
+    constraints: {cluster: [@CLUSTER@]}
+    hostNetworking: false
+    timeout: 12h0m0s
