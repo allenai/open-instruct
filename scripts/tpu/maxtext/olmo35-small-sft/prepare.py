@@ -1,0 +1,615 @@
+#!/usr/bin/env python3
+"""Chat parquet -> the prepacked stream train.sh reads, with C18's own tokenization and packing. CPU only.
+
+    python prepare.py --data text/ --data medical/ --data 'agentic/pool-*.parquet' --epochs 2 \\
+        --tokenizer tokenizer/ --output c18-stream
+
+--data       chat parquet: a file, a directory (its *.parquet) or a glob; repeatable. Documents keep this order: --data
+             order, then file name, then row. Each row has `messages`, a list of {role, content, reasoning_content,
+             tool_calls}, and optionally `id`, `source` and `tools` (the layout of gs://posttraining-data/olmo3.5/c18).
+             A row whose only message has role `document` is plain text: tokenized without the template, ends with
+             end-of-text, every token trained (C18's long-context replay rows).
+--epochs     whole passes over the documents. Epoch 1 packs them in --data order; epoch k > 1 first shuffles them
+             with Random(f"{--seed}-epoch{k}"). The default seed, h269-c18, gives C18's own epoch 2.
+--tokenizer  a directory with the tokenizer C18 rendered with (tokenizer.json 799d80b7..., chat_template.jinja
+             131eee02...), e.g. a copy of gs://ai2-olmo-dev/post-training/tokenizers/olmo35-03c29652-c12rf-promoted.
+--output     writes steps/step00001.npz ..., SHA256SUMS and, last, MANIFEST.json (its presence means the stream is
+             complete), plus render/: the tokenized documents, needed only while preparing. Rerunning resumes:
+             finished renders are reused and existing step files are checked against what they should hold.
+--workers    tokenizing processes and writing threads (default: every CPU).
+
+Tokenization: the chat template renders the whole conversation once; assistant turns are trained (the spans come
+from rendered prefixes, as MaxText's loader computes them with MAXTEXT_SFT_LABELS=prefix), everything else is not,
+and no document's first token is trained. A document longer than 65,536 tokens keeps its first 65,536 (MANIFEST.json
+counts them as `truncated`). Packing, per epoch: whole documents into rows of 65,536 tokens by best-fit decreasing,
+with as many rows (a multiple of 16) as hold the epoch's tokens at 98%, then a seeded shuffle of the rows (seed k - 1
+for epoch k); 16 rows per file, so epoch k's files follow epoch k - 1's.
+
+Ported from the chain that built C18 (Olmo 3.5 Small's release SFT stream), unchanged in what it writes:
+render_control.py (sha256 7c4da7fc...) with prerender.py's tool conversion (4f5b6291...), the packer
+pack_layout_13082f4a.py and the epoch ordering of pack_c17.py, run as pack_c18.py (epoch-2 seed h269-c18-epoch2).
+Rebuilding C18's first epoch from gs://posttraining-data/olmo3.5/c18 gives step files byte-identical to
+gs://ai2-olmo-dev/post-training/data/h269-streams/c18 (with this repository's locked numpy, pyarrow and transformers).
+"""
+
+import argparse
+import glob
+import hashlib
+import json
+import math
+import os
+import random
+import resource
+from collections import defaultdict, deque
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+from transformers import AutoTokenizer
+
+SEQ = 65_536
+ROWS_PER_FILE = 16
+TOKENIZER_SHA256 = {
+    "tokenizer.json": "799d80b76c4c6770c13b5958f4ec2550cb4c640c7004c1bd6a190fd37646efc1",
+    "chat_template.jinja": "131eee0286746cb61d4008ca04bb947c97e9a692b2922b54c25aa7a9d5f5e13a",
+}
+SPECIAL_IDS = {"<think>": 100256, "</think>": 100266}
+# The pinned template's own default system line. prerender.py had "[CUTOFF_DATE]" here, from an older template; it
+# is used only for a row with `tools` and no system message, and C18's upload has none.
+DEFAULT_SYSTEM = (
+    "You are Olmo, a helpful AI assistant built by Ai2. Your knowledge cutoff is November 2025, and your "
+    "model weights are available at https://huggingface.co/allenai."
+)
+ROWS_SCHEMA = pa.schema(
+    [
+        ("id", pa.string()),
+        ("source", pa.string()),
+        ("offset", pa.int64()),
+        ("length", pa.int32()),
+        ("supervised", pa.int32()),
+    ]
+)
+TOKENIZER = PAD = None
+
+
+def sha256(path):
+    with open(path, "rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+# --- Tool conversion (prerender.py). MaxText's loader templates `messages` without `tools=`, so tool signatures
+# go into the system message and structured tool calls become the text the template would print for them.
+
+
+def tojson(x):
+    # transformers' chat-template tojson: json.dumps, ensure_ascii=False, no sorting.
+    return json.dumps(x, ensure_ascii=False)
+
+
+def tool_instructions(tools):
+    return (
+        "# Tools\n\nYou have access to the following functions:\n\n<tools>"
+        + "".join("\n" + tojson(t) for t in tools)
+        + "\n</tools>\n\n"
+        "If you choose to call a function ONLY reply in the following format with NO suffix:\n\n"
+        "<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n"
+        "<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n"
+        "</parameter>\n</function>\n</tool_call>\n\n"
+        "<IMPORTANT>\nReminder:\n"
+        "- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested "
+        "within <tool_call></tool_call> XML tags\n"
+        "- Required parameters MUST be specified\n"
+        "- You may provide optional reasoning for your function call in natural language BEFORE the function call, "
+        "but NOT after\n"
+        "- If there is no function call available, answer the question like normal with your current knowledge and "
+        "do not tell the user about function calls\n"
+        "</IMPORTANT>"
+    )
+
+
+def normalize_tools(tools):
+    if tools is None or tools == "":
+        return None
+    if isinstance(tools, str):
+        tools = json.loads(tools)
+        if tools is None or tools == "":
+            return None
+    if isinstance(tools, dict):
+        tools = [tools]
+    if not isinstance(tools, list) or not all(isinstance(t, dict) for t in tools):
+        raise TypeError(f"tools must be a list of objects, got {type(tools).__name__}")
+    return tools or None
+
+
+def render_tool_call(call):
+    if isinstance(call, str):  # already rendered, as in C18's parquet
+        return call
+    if isinstance(call, dict) and call.get("function") is not None:
+        call = call["function"]
+    args = call.get("arguments")
+    if isinstance(args, str):  # a JSON string -> object, null -> {}
+        args = json.loads(args)
+        if args is None:
+            args = {}
+        if not isinstance(args, dict):
+            raise ValueError("tool_calls[].function.arguments must decode to an object")
+    out = "<tool_call>\n<function=" + call["name"] + ">\n"
+    if args is not None:
+        for k, v in args.items():
+            out += "<parameter=" + k + ">\n" + (v if isinstance(v, str) else tojson(v)) + "\n</parameter>\n"
+    return out + "</function>\n</tool_call>"
+
+
+def template_messages(row):
+    """The messages MaxText's loader would template; rows without `tools` or structured tool calls pass unchanged."""
+    messages = row["messages"]
+    tools = normalize_tools(row.get("tools"))
+    if not tools and all(isinstance(c, str) for m in messages for c in m.get("tool_calls") or ()):
+        return messages
+    block = "\n\n" + tool_instructions(tools) if tools else ""
+    out = []
+    for m in messages:
+        calls = m.get("tool_calls")
+        out.append(
+            {
+                "role": m["role"],
+                "content": m["content"] + block if m["role"] == "system" else m.get("content"),
+                "reasoning_content": m.get("reasoning_content"),
+                "tool_calls": [render_tool_call(c) for c in calls] if calls is not None else None,
+            }
+        )
+    if tools and not any(m["role"] == "system" for m in out):
+        out.insert(
+            0, {"role": "system", "content": DEFAULT_SYSTEM + block, "reasoning_content": None, "tool_calls": None}
+        )
+    return out
+
+
+# --- Labels: MaxText's SFT loader (input_pipeline_utils.py as C18 rendered with, sha256 09daf4ab...; Apache 2.0),
+# its MAXTEXT_SFT_LABELS=prefix path only.
+
+
+def extract_token_ids(tokens):
+    if hasattr(tokens, "input_ids"):
+        return tokens.input_ids
+    if isinstance(tokens, dict) and "input_ids" in tokens:
+        return tokens["input_ids"]
+    if isinstance(tokens, list):
+        return tokens
+    raise ValueError(f"Can't extract token_ids from type {type(tokens)}")
+
+
+def _assistant_span_is_clean(messages, message_idx, rendered, span_text):
+    """Whether a derived assistant span covers its message's content, starts at it and stops before later messages."""
+    content = messages[message_idx].get("content")
+    if not content or content not in rendered:
+        return True
+    if content not in span_text or not span_text.lstrip().startswith(content):
+        return False
+    tail = span_text[span_text.index(content) + len(content) :]
+    return not any(m.get("content") and m["content"] in tail for m in messages[message_idx + 1 :])
+
+
+def _segments_from_spans(full_tokens, spans):
+    """(token ids, is_prompt) runs covering `full_tokens`, with the token ranges in `spans` trained."""
+    segments = []
+    pos = 0
+    for start, end in spans:
+        start = max(start, pos)
+        if start > pos:
+            segments.append((list(full_tokens[pos:start]), True))
+        if end > start:
+            segments.append((list(full_tokens[start:end]), False))
+        pos = max(pos, end)
+    if pos < len(full_tokens):
+        segments.append((list(full_tokens[pos:]), True))
+    return segments
+
+
+def split_conversation(tokenizer, conversation):
+    """(token ids, is_prompt) segments covering the whole rendering of one conversation.
+
+    Assistant turn i is trained from the end of the conversation before it rendered with the generation prompt to the
+    end of the conversation through it. When every such prefix renders as a literal prefix of the whole, a token
+    straddling the end of the generation prompt is trained too; otherwise spans come from token counts and each is
+    checked against its message, and a span that does not line up leaves the whole conversation untrained.
+    """
+    if len(conversation) == 1 and conversation[0]["role"] == "document":
+        ids = extract_token_ids(tokenizer(conversation[0]["content"], add_special_tokens=False))
+        return [(list(ids) + [tokenizer.eos_token_id], False)]
+
+    def n_tokens(messages, add_generation_prompt):
+        return len(
+            extract_token_ids(
+                tokenizer.apply_chat_template(messages, add_generation_prompt=add_generation_prompt, tokenize=True)
+            )
+        )
+
+    full_tokens = extract_token_ids(
+        tokenizer.apply_chat_template(conversation, add_generation_prompt=False, tokenize=True)
+    )
+    rendered = tokenizer.apply_chat_template(conversation, add_generation_prompt=False, tokenize=False)
+    assistant_indices = [idx for idx, message in enumerate(conversation) if message["role"] == "assistant"]
+    prefix_stable = all(
+        rendered.startswith(
+            tokenizer.apply_chat_template(conversation[: idx + 1], add_generation_prompt=False, tokenize=False)
+        )
+        and (
+            idx == 0
+            or rendered.startswith(
+                tokenizer.apply_chat_template(conversation[:idx], add_generation_prompt=True, tokenize=False)
+            )
+        )
+        for idx in assistant_indices
+    )
+    spans = []
+    for idx in assistant_indices:
+        if idx == 0:
+            start = 0
+        elif prefix_stable:
+            prompt_tokens = extract_token_ids(
+                tokenizer.apply_chat_template(conversation[:idx], add_generation_prompt=True, tokenize=True)
+            )
+            start = next((i for i, (x, y) in enumerate(zip(full_tokens, prompt_tokens)) if x != y), len(prompt_tokens))
+        else:
+            start = n_tokens(conversation[:idx], True)
+        end = min(n_tokens(conversation[: idx + 1], False), len(full_tokens))
+        if (
+            not prefix_stable
+            and start < end
+            and not _assistant_span_is_clean(
+                conversation, idx, rendered, tokenizer.decode(full_tokens[start:end], skip_special_tokens=False)
+            )
+        ):
+            print("Not training on a conversation whose assistant span does not match its content.", flush=True)
+            return [(list(full_tokens), True)]
+        spans.append((start, end))
+    if not spans:
+        return []
+    return _segments_from_spans(full_tokens, spans)
+
+
+# --- Render (render_control.py): each input file -> render/<stem>/{input_ids.i32, label_mask.u8, rows.parquet}.
+
+
+def check_tokenizer(directory):
+    for name, want in TOKENIZER_SHA256.items():
+        path = directory / name
+        got = sha256(path) if path.is_file() else "missing"
+        if got != want:
+            raise SystemExit(f"--tokenizer: {path} has sha256 {got}, not C18's {want}")
+
+
+def init(tokenizer_dir):
+    global TOKENIZER, PAD
+    check_tokenizer(tokenizer_dir)
+    TOKENIZER = AutoTokenizer.from_pretrained(
+        tokenizer_dir,
+        add_bos_token=False,
+        add_eos_token=False,
+        legacy=False,
+        extra_special_tokens={},
+        local_files_only=True,
+    )
+    for token, want in SPECIAL_IDS.items():
+        assert TOKENIZER.convert_tokens_to_ids(token) == want, token
+    PAD = TOKENIZER.pad_token_id
+    if PAD is None:
+        PAD = TOKENIZER.unk_token_id if TOKENIZER.unk_token_id is not None else -1
+
+
+def render_one(messages):
+    for idx, message in enumerate(messages):
+        if message["role"] == "system" and idx != 0:
+            raise ValueError(f"System message found at index {idx}. System messages must be at index 0.")
+    segments = split_conversation(TOKENIZER, list(messages))
+    tokens = np.zeros(SEQ, dtype="<i4")
+    labels = np.zeros(SEQ, dtype=np.uint8)
+    pos = 0
+    uncapped = sum(len(part) for part, _ in segments)
+    for part, prompt in segments:
+        n = min(SEQ - pos, len(part))
+        end = pos + n
+        tokens[pos:end] = part[:n]
+        if not prompt:
+            labels[pos:end] = tokens[pos:end] != PAD
+        pos = end
+        if pos == SEQ:
+            break
+    labels[0] = 0  # no loss across documents in a packed row
+    assert pos, "a conversation rendered to no tokens"
+    return tokens[:pos], labels[:pos], uncapped
+
+
+def render_file(job):
+    source, root = job
+    complete = root / "COMPLETE.json"
+    if complete.exists():
+        done = json.loads(complete.read_text())
+        if (done["file"], done["bytes"]) != (str(source.resolve()), source.stat().st_size):
+            raise SystemExit(
+                f"{root} was rendered from {done['file']}, not {source}; delete it or use another --output"
+            )
+        return done
+    root.mkdir(parents=True, exist_ok=True)
+    names = pq.read_schema(source).names
+    columns = [c for c in ("id", "source", "messages", "tools") if c in names]
+    ids_file, mask_file, rows_file = root / "input_ids.i32", root / "label_mask.u8", root / "rows.parquet"
+    tokens = supervised = rows = truncated = 0
+    with ids_file.open("wb") as ids, mask_file.open("wb") as masks, pq.ParquetWriter(rows_file, ROWS_SCHEMA) as meta:
+        for batch in pq.ParquetFile(source).iter_batches(batch_size=256, columns=columns):
+            out = []
+            for row in batch.to_pylist():
+                values, mask, uncapped = render_one(template_messages(row))
+                ids.write(values.tobytes())
+                masks.write(mask.tobytes())
+                loss = int(mask.sum())
+                out.append(
+                    {
+                        "id": row.get("id", f"{source.name}:{rows}"),
+                        "source": row.get("source", source.stem),
+                        "offset": tokens,
+                        "length": len(values),
+                        "supervised": loss,
+                    }
+                )
+                rows += 1
+                tokens += len(values)
+                supervised += loss
+                truncated += uncapped > len(values)
+            meta.write_table(pa.Table.from_pylist(out, schema=ROWS_SCHEMA))
+    assert ids_file.stat().st_size == 4 * tokens and mask_file.stat().st_size == tokens
+    done = {
+        "file": str(source.resolve()),
+        "bytes": source.stat().st_size,
+        "rows": rows,
+        "nonpadding": tokens,
+        "supervised": supervised,
+        "truncated": truncated,
+        "input_sha256": sha256(ids_file),
+        "mask_sha256": sha256(mask_file),
+        "rows_sha256": sha256(rows_file),
+    }
+    temporary = complete.with_suffix(".tmp")
+    temporary.write_text(json.dumps(done) + "\n")
+    temporary.replace(complete)
+    print(f"rendered {source.name}: {rows:,} documents, {tokens:,} tokens", flush=True)
+    return done
+
+
+# --- Pack (pack_layout_13082f4a.py and pack_c17.py).
+
+
+@dataclass(frozen=True, slots=True)
+class Doc:
+    part: int
+    offset: int
+    length: int
+    supervised: int
+
+
+def load_documents(parts, workers):
+    """Documents in input order, and memory maps of each part's tokens and labels, checked against COMPLETE.json."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    want = 4 * len(parts) + 256
+    if soft < want:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (want if hard == resource.RLIM_INFINITY else min(want, hard), hard))
+    docs, banks, checks = [], [], []
+    for part, root in enumerate(parts):
+        done = json.loads((root / "COMPLETE.json").read_text())
+        if not done["rows"]:  # an empty file cannot be memory-mapped
+            banks.append(None)
+            continue
+        ids = np.memmap(root / "input_ids.i32", mode="r", dtype="<i4")
+        mask = np.memmap(root / "label_mask.u8", mode="r", dtype="u1")
+        banks.append((ids, mask))
+        checks += [(ids, done["input_sha256"]), (mask, done["mask_sha256"])]
+        meta = pq.read_table(root / "rows.parquet", columns=["offset", "length", "supervised"])
+        assert len(meta) == done["rows"], root
+        docs.extend(Doc(part, r["offset"], r["length"], r["supervised"]) for r in meta.to_pylist())
+
+    def digest(check):
+        return hashlib.sha256(memoryview(check[0]).cast("B")).hexdigest() == check[1]
+
+    with ThreadPoolExecutor(workers) as pool:
+        if not all(pool.map(digest, checks)):
+            raise SystemExit("render/ differs from its COMPLETE.json; delete the part and rerun")
+    return docs, banks
+
+
+def epoch_order(docs, epoch, seed):
+    order = list(docs)
+    if epoch > 1:
+        random.Random(f"{seed}-epoch{epoch}").shuffle(order)
+    return order
+
+
+def rows_for(tokens):
+    """The fewest rows, a multiple of 16, whose 98% holds `tokens`."""
+    rows = math.ceil(tokens * 100 / (98 * SEQ))
+    return math.ceil(rows / ROWS_PER_FILE) * ROWS_PER_FILE
+
+
+def packing_order(lengths, total_rows, seed):
+    """Best-fit decreasing over whole documents into exactly `total_rows` rows, then a seeded row shuffle."""
+    ranked = sorted(range(len(lengths)), key=lambda i: -lengths[i])
+    bins = []
+    available = 0  # bit c is set when some row has exactly c tokens free
+    capacities = defaultdict(list)
+    for index in ranked:
+        n = lengths[index]
+        assert 0 < n <= SEQ
+        fits = available >> n
+        if fits:
+            capacity = n + (fits & -fits).bit_length() - 1
+            bucket = capacities[capacity]
+            position = bucket.pop()
+            if not bucket:
+                available &= ~(1 << capacity)
+        else:
+            position = len(bins)
+            capacity = SEQ
+            bins.append([])
+        bins[position].append(index)
+        remainder = capacity - n
+        if remainder:
+            capacities[remainder].append(position)
+            available |= 1 << remainder
+    if len(bins) > total_rows:
+        raise RuntimeError(f"Packed {len(bins):,} rows, over the fixed quota of {total_rows:,}.")
+    rng = random.Random(seed)
+    splittable = [i for i, item in enumerate(bins) if len(item) > 1]
+    rng.shuffle(splittable)
+    splittable = deque(splittable)
+    while len(bins) < total_rows:  # fill the quota by moving one document at a time to a row of its own
+        index = splittable.pop()
+        bucket = bins[index]
+        bins.append([bucket.pop()])
+        if len(bucket) > 1:
+            splittable.appendleft(index)
+    for item in bins:
+        item.sort()
+    rng.shuffle(bins)
+    return bins
+
+
+def layout(docs, seed):
+    """packing_order at rows_for(tokens), grown 16 rows at a time (up to 2%) if best-fit needs more."""
+    lengths = [d.length for d in docs]
+    rows = rows_for(sum(lengths))
+    if len(lengths) < rows:
+        raise SystemExit(f"{len(lengths)} documents cannot fill {rows} rows; a stream needs at least {rows}")
+    cap = rows + max(ROWS_PER_FILE, (rows // 50) // ROWS_PER_FILE * ROWS_PER_FILE)
+    while True:
+        try:
+            return packing_order(lengths, rows, seed)
+        except RuntimeError:
+            rows += ROWS_PER_FILE
+            if rows > cap:
+                raise
+
+
+def write_file(path, rows, docs, banks):
+    ids = np.zeros((ROWS_PER_FILE, SEQ), dtype="<i4")
+    mask = np.zeros_like(ids, dtype=bool)
+    lengths, offsets = [], [0]
+    for r, row in enumerate(rows):
+        pos = 0
+        for i in row:
+            doc = docs[i]
+            doc_ids, doc_mask = banks[doc.part]
+            end = pos + doc.length
+            ids[r, pos:end] = doc_ids[doc.offset : doc.offset + doc.length]
+            mask[r, pos:end] = doc_mask[doc.offset : doc.offset + doc.length]
+            assert not mask[r, pos]
+            lengths.append(doc.length)
+            pos = end
+        offsets.append(len(lengths))
+    arrays = {
+        "input_ids": ids,
+        "label_mask": mask,
+        "doc_lens_flat": np.array(lengths, dtype="<i4"),
+        "doc_lens_offsets": np.array(offsets, dtype="<i4"),
+    }
+    if not path.exists():
+        temporary = path.with_suffix(".working.npz")
+        np.savez_compressed(temporary, **arrays)
+        temporary.replace(path)
+    with np.load(path, allow_pickle=False) as written:
+        for key, value in arrays.items():
+            assert np.array_equal(written[key], value), f"{path} differs from this input in {key}; delete it"
+    return path, sha256(path)
+
+
+# --- Command.
+
+
+def inputs(patterns):
+    files = []
+    for pattern in patterns:
+        path = Path(pattern)
+        found = sorted(path.glob("*.parquet")) if path.is_dir() else sorted(Path(p) for p in glob.glob(pattern))
+        if not found:
+            raise SystemExit(f"--data {pattern}: no parquet files")
+        files += found
+    stems = [f.stem for f in files]
+    if len(set(stems)) != len(stems):
+        raise SystemExit("--data: two input files share a name; render/ keys files by name")
+    for f in files:
+        if "messages" not in pq.read_schema(f).names:
+            raise SystemExit(f"--data: {f} has no `messages` column")
+    return files
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--data", action="append", required=True)
+    p.add_argument("--epochs", type=int, required=True)
+    p.add_argument("--tokenizer", type=Path, required=True)
+    p.add_argument("--output", type=Path, required=True)
+    p.add_argument("--seed", default="h269-c18")
+    p.add_argument("--workers", type=int, default=os.cpu_count())
+    args = p.parse_args(argv)
+    if args.epochs < 1 or args.workers < 1:
+        raise SystemExit("--epochs and --workers must be at least 1")
+    files = inputs(args.data)
+    check_tokenizer(args.tokenizer)
+    if (args.output / "MANIFEST.json").exists():
+        raise SystemExit(f"{args.output}/MANIFEST.json exists: that stream is finished")
+    render = args.output / "render"
+    jobs = [(f, render / f.stem) for f in files]
+    if args.workers == 1:
+        init(args.tokenizer)
+        rendered = [render_file(job) for job in jobs]
+    else:
+        with ProcessPoolExecutor(args.workers, initializer=init, initargs=(args.tokenizer,)) as pool:
+            rendered = list(pool.map(render_file, jobs))
+
+    docs, banks = load_documents([root for _, root in jobs], args.workers)
+    tokens, supervised = sum(d.length for d in docs), sum(d.supervised for d in docs)
+    print(f"{len(docs):,} documents, {tokens:,} tokens, {supervised:,} trained", flush=True)
+    steps = args.output / "steps"
+    steps.mkdir(parents=True, exist_ok=True)
+    per_epoch, sums = {}, []
+    for epoch in range(1, args.epochs + 1):
+        order = epoch_order(docs, epoch, args.seed)
+        bins = layout(order, seed=epoch - 1)
+        first = sum(per_epoch.values()) + 1
+        per_epoch[f"E{epoch}"] = len(bins) // ROWS_PER_FILE
+
+        def write(k, order=order, bins=bins, first=first):
+            rows = bins[k * ROWS_PER_FILE : (k + 1) * ROWS_PER_FILE]
+            return write_file(steps / f"step{first + k:05d}.npz", rows, order, banks)
+
+        with ThreadPoolExecutor(args.workers) as pool:
+            sums += pool.map(write, range(per_epoch[f"E{epoch}"]))
+        print(f"epoch {epoch}: {per_epoch[f'E{epoch}']:,} files from step{first:05d}.npz", flush=True)
+    if len(set(per_epoch.values())) != 1:
+        raise SystemExit(f"epochs packed to different file counts {per_epoch}; train.sh needs equal epochs")
+
+    (args.output / "SHA256SUMS").write_text("".join(f"{digest}  steps/{path.name}\n" for path, digest in sums))
+    manifest = {
+        "files": len(sums),
+        "rows": len(sums) * ROWS_PER_FILE,
+        "epochs": per_epoch,
+        "sequence_length": SEQ,
+        "documents_per_epoch": len(docs),
+        "nonpadding_per_epoch": tokens,
+        "supervised_per_epoch": supervised,
+        "truncated_per_epoch": sum(r["truncated"] for r in rendered),
+        "seed": args.seed,
+        "tokenizer_sha256": TOKENIZER_SHA256,
+        "sha256sums_sha256": sha256(args.output / "SHA256SUMS"),
+        "inputs": [{k: r[k] for k in ("file", "rows", "nonpadding", "supervised", "truncated")} for r in rendered],
+    }
+    temporary = args.output / "MANIFEST.json.tmp"
+    temporary.write_text(json.dumps(manifest, indent=1) + "\n")
+    temporary.replace(args.output / "MANIFEST.json")
+    print(json.dumps({k: v for k, v in manifest.items() if k != "inputs"}), flush=True)
+
+
+if __name__ == "__main__":
+    main()
