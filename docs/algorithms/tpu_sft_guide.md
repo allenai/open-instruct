@@ -55,7 +55,8 @@ xpk workload create --cluster <cluster> --tpu-type <type> --workload c18-text-s0
   not yet timed. It may cost nearly as much, because the config sizes the vision encoder's input at 512 crop slots
   a row whether a row holds an image or not; text-only runs on the older Tunix trainer took 5.21 s a step there.
 - **Resume** by rerunning the same command with the same `--output` and `--name`; the loader starts at the restored
-  step.
+  step. Rerunning a run that already finished fails at once.
+- **W&B:** set `WANDB_API_KEY`. The launcher then installs wandb, which needs PyPI access from every host.
 - **On exit,** each host copies its libtpu error log and the tail of its log to `<output>/<name>/host-logs/`.
 
 ### Before trusting a run on new hardware

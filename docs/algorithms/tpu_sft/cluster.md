@@ -54,7 +54,7 @@ on quota borrowed from hero or dev is preempted when they want it back. Read fro
 **Use `post-training`.** Checkpoint often enough to lose little on a preemption, and never hold a slice in a way that
 delays hero.
 
-The recipe needs exactly a `4x4x8`: its mesh puts one 64K row on 8 chips, so 128 chips hold its 16 rows. The
+The Tiny recipe needs exactly a `4x4x8`: its mesh puts one 64K row on 8 chips, so 128 chips hold its 16 rows. The
 `8x8x8` ran the same mesh at 64 rows per step, which is a different recipe (H078's 4x batch). Its measured 16-row
 configuration used `olmo35-cp-ep`, splitting each row 32 ways and changing the MoE load-balance term. Measured meshes are
 in [Changing the recipe](traps.md#changing-the-recipe).
@@ -66,7 +66,7 @@ step time over steps 31-100, so a stalled step counts at its full cost.
 
 | slice | config | rows/step | median s/step | tokens/s/chip | steps over 3x median |
 |---|---|---|---|---|---|
-| `4x4x8` | the recipe (A0') | 16 | 3.88 | 2,055 | 0 |
+| `4x4x8` | the Tiny recipe (A0') | 16 | 3.88 | 2,055 | 0 |
 | `8x8x8` | H078's config, with the data-order shim (H088 opt-a) | 64 | 4.28 | 1,386 | 4.3% (13% over H078's whole runs) |
 | `8x8x8` | same, no shim and no batch hashes (H088 opt-b) | 64 | 4.23 | 1,887 | 0 |
 | `8x8x8` | opt-b + `remat_policy=save_dot_except_mlp` (H088 opt-c) | 64 | 4.18 | 1,900 | 0; a tie, keep `full` |
@@ -79,7 +79,7 @@ mix with this table.
 Startup before step 1 (pods, restore, an 11-12 min compile) adds 20-35 min on either slice, paid again at every
 resume.
 
-- **Use a `4x4x8` for this recipe.** Among the measured configurations it used the fewest chip-hours per token.
+- **Use a `4x4x8` for the Tiny recipe.** Among the measured configurations it used the fewest chip-hours per token.
   The `8x8x8` rows above date from before its 2026-10-21 split. On the slice recreated on 2026-11-03, opt-b's config
   measured 4.24 s and 1,934 tokens/s/chip (median of steps 3-14, 2026-11-05; see [Changing the recipe](traps.md#changing-the-recipe)). The `8x8x8` overlay is `k8s/olmo35-sft-8x8x8/`: the same token budget at 64 rows and 2,942 steps. Its data order
   differs from the `4x4x8` recipe's, so an arm on it needed a control on the same slice and config. Without the shim

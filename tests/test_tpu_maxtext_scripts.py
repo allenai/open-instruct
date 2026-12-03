@@ -646,7 +646,7 @@ def dry_run_args(stdout):
 @pytest.mark.parametrize(
     "extra,steps,lr,rows_trained",
     [
-        ((), 11046, 1.8e-4, 11046 * 96),  # two epochs of C18 at 96 rows
+        ((), 11046, 1.8e-4, 11046 * 96),  # no --epochs: all of C18's two epochs, at 96 rows
         (("--epochs", "0.5", "--rows", "16", "--chips", "512"), 16569, 7.3e-5, 16569 * 16),
         (("--epochs", "1", "--rows", "32", "--chips", "1024"), 16569, 1.8e-4 * math.sqrt(32 / 96), 16569 * 32),
     ],
@@ -701,6 +701,7 @@ def test_small_one_command_makes_local_paths_absolute(tmp_path):
         (("--mesh", "per_device_batch_size=1"), {}, C18_MANIFEST, "per_device_batch_size comes from"),
         ((), {"LIBTPU_INIT_ARGS": "--xla_tpu_enable_async_ragged_all_to_all=true"}, C18_MANIFEST, "must not set"),
         ((), {}, {"files": 3, "rows": 48, "epochs": {"E1": 2, "E2": 1}}, "equal epochs"),
+        ((), {}, {"files": 0, "rows": 0, "epochs": {"E1": 0}}, "must be positive"),
         (("--name", "../x"), {}, C18_MANIFEST, "--name must start"),
         (("--rows", "29", "--chips", "100"), {}, C18_MANIFEST, "MaxText turns into 28 rows"),
     ],

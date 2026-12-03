@@ -100,6 +100,8 @@ if path.startswith("gs://"):
 else:
   manifest = json.loads(open(path).read())
 files, total = int(manifest["files"]), int(manifest["rows"])
+if files <= 0 or total <= 0:
+  sys.exit(f"MANIFEST.json: files and rows must be positive, got files={files} rows={total}")
 per_epoch = sorted(set(int(v) for v in manifest["epochs"].values()))
 n_epochs = len(manifest["epochs"])
 if total % files or len(per_epoch) != 1 or per_epoch[0] * n_epochs != files:
@@ -186,12 +188,6 @@ if [[ ! -f "$CONFIG" ]]; then
   echo "ERROR: $CONFIG is not in this image; use the image named at the top of $0" >&2
   exit 1
 fi
-if [[ ${#wandb_args[@]} -gt 0 ]] && ! python3 -c 'import wandb' 2>/dev/null; then
-  # The image has no wandb; pin it so pip changes none of the image's own packages.
-  pip list --format=freeze >/tmp/image-packages.txt
-  pip install --quiet --root-user-action=ignore -c /tmp/image-packages.txt "wandb==${WANDB_VERSION:-0.30.0}"
-fi
-
 upload_logs() {
   local rc=$?
   set +e
@@ -211,6 +207,12 @@ PY
   exit "$rc"
 }
 trap upload_logs EXIT
+
+if [[ ${#wandb_args[@]} -gt 0 ]] && ! python3 -c 'import wandb' 2>/dev/null; then
+  # The image has no wandb; pin it so pip changes none of the image's own packages. Needs PyPI from every host.
+  python3 -m pip list --format=freeze >/tmp/image-packages.txt
+  python3 -m pip install --quiet --root-user-action=ignore -c /tmp/image-packages.txt "wandb==${WANDB_VERSION:-0.30.0}"
+fi
 
 # Hosts that build the loader before the checkpoint load reach Orbax's barrier minutes late; its default is 300 s.
 orbax_multihost=$(python3 -c 'import orbax.checkpoint.experimental.v1._src.synchronization.multihost as m; print(m.__file__)')
