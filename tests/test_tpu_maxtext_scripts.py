@@ -1,6 +1,7 @@
 """CPU regressions for TPU tooling; cloud commands and checkpoint I/O are replaced locally."""
 
 import copy
+import fcntl
 import hashlib
 import json
 import math
@@ -779,7 +780,8 @@ def test_prepare_packs_every_document_once_per_epoch_for_train_sh(prepare, tmp_p
 
     manifest = json.loads((out / "MANIFEST.json").read_text())
     assert (manifest["files"], manifest["rows"], manifest["epochs"]) == (2, 32, {"E1": 1, "E2": 1})
-    assert (manifest["documents_per_epoch"], manifest["truncated_per_epoch"]) == (31, 1)
+    counts = ("documents_per_epoch", "truncated_per_epoch", "untrained_per_epoch")
+    assert [manifest[k] for k in counts] == [31, 1, 0]
     sums = dict(line.split()[::-1] for line in (out / "SHA256SUMS").read_text().splitlines())
     assert sums == {
         f"steps/step0000{k}.npz": hashlib.sha256((out / f"steps/step0000{k}.npz").read_bytes()).hexdigest()
@@ -905,6 +907,8 @@ def test_prepare_packing_is_c18s():
         ("assistant-first", "row 0: it opens with an assistant turn"),
         ("no-assistant", "row 0: it has no assistant turn"),
         ("untrained", "trains no token"),
+        ("locked", "in use by another prepare.py"),
+        ("rewritten", "step00001.npz is not what these arguments write"),
     ],
 )
 def test_prepare_refuses_bad_inputs(prepare, tmp_path, case, message):
@@ -946,9 +950,16 @@ def test_prepare_refuses_bad_inputs(prepare, tmp_path, case, message):
         "--workers",
         "1",
     ]
-    if case == "changed":  # a render is reused only for the same input bytes
+    if case in ("changed", "rewritten"):  # a render is reused only for the same input bytes; a step file is checked
         prepare.main(args)
         (tmp_path / "o" / "MANIFEST.json").unlink()
-        write_chats(tmp_path / "a" / "x.parquet", [chat] * 21)
+        if case == "changed":
+            write_chats(tmp_path / "a" / "x.parquet", [chat] * 21)
+        else:
+            np.savez_compressed(tmp_path / "o" / "steps" / "step00001.npz", input_ids=np.zeros((16, 65_536), "<i4"))
+    if case == "locked":
+        (tmp_path / "o").mkdir()
+        held = (tmp_path / "o" / ".lock").open("w")
+        fcntl.flock(held, fcntl.LOCK_EX)
     with pytest.raises(SystemExit, match=message):
         prepare.main(args)

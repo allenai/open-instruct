@@ -17,7 +17,7 @@
 --output     writes steps/step00001.npz ..., SHA256SUMS and, last, MANIFEST.json (its presence means the stream is
              complete), plus render/: the tokenized documents, needed only while preparing. Rerunning resumes:
              finished renders are reused and existing step files are checked against what they should hold.
---workers    tokenizing processes and writing threads (default: every CPU).
+--workers    tokenizing processes and writing threads (default: every CPU this process may use).
 
 Tokenization: the chat template renders the whole conversation once; assistant turns are trained (the spans come
 from rendered prefixes, as MaxText's loader computes them with MAXTEXT_SFT_LABELS=prefix), everything else is not,
@@ -36,6 +36,7 @@ gs://ai2-olmo-dev/post-training/data/h269-streams/c18 (with this repository's lo
 """
 
 import argparse
+import fcntl
 import glob
 import hashlib
 import json
@@ -361,7 +362,7 @@ def render_file(job):
             for row in batch.to_pylist():
                 try:
                     values, mask, uncapped = render_one(template_messages(row))
-                except ValueError as error:
+                except (ValueError, TypeError, KeyError) as error:
                     raise SystemExit(f"--data: {source} row {rows}: {error}") from error
                 ids.write(values.tobytes())
                 masks.write(mask.tobytes())
@@ -541,7 +542,11 @@ def write_file(path, rows, docs, banks):
         temporary.replace(path)
     with np.load(path, allow_pickle=False) as written:
         for key, value in arrays.items():
-            assert np.array_equal(written[key], value), f"{path} differs from this input in {key}; delete it"
+            if not np.array_equal(written[key], value):
+                raise SystemExit(
+                    f"{path} is not what these arguments write ({key} differs): use another --output, or delete "
+                    f"{path.parent} to rewrite it"
+                )
     return path, sha256(path)
 
 
@@ -595,12 +600,22 @@ def main(argv=None):
     p.add_argument("--tokenizer", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--seed", default="h269-c18")
-    p.add_argument("--workers", type=int, default=os.cpu_count())
+    p.add_argument(
+        "--workers",
+        type=int,
+        default=len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count(),
+    )
     args = p.parse_args(argv)
     if args.epochs < 1 or args.workers < 1:
         raise SystemExit("--epochs and --workers must be at least 1")
     files = inputs(args.data)
     check_tokenizer(args.tokenizer)
+    args.output.mkdir(parents=True, exist_ok=True)
+    lock = (args.output / ".lock").open("w")  # held until exit: two runs must not share render/ or steps/
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit(f"{args.output} is in use by another prepare.py") from None
     if (args.output / "MANIFEST.json").exists():
         raise SystemExit(f"{args.output}/MANIFEST.json exists: that stream is finished")
     render = args.output / "render"
@@ -616,27 +631,30 @@ def main(argv=None):
     if not docs:
         raise SystemExit("--data holds no documents")
     tokens, supervised = sum(d.length for d in docs), sum(d.supervised for d in docs)
-    print(f"{len(docs):,} documents, {tokens:,} tokens, {supervised:,} trained", flush=True)
+    untrained = sum(d.supervised == 0 for d in docs)  # assistant spans MaxText's check could not line up
+    print(f"{len(docs):,} documents, {tokens:,} tokens, {supervised:,} trained; {untrained:,} untrained", flush=True)
     if not supervised:
         raise SystemExit("--data trains no token: every assistant turn was masked or cut at 65,536 tokens")
     steps = args.output / "steps"
     steps.mkdir(parents=True, exist_ok=True)
-    per_epoch, sums = {}, []
-    for epoch in range(1, args.epochs + 1):
+    layouts = []
+    for epoch in range(1, args.epochs + 1):  # every epoch's rows before any file, so unequal epochs fail at once
         order = epoch_order(docs, epoch, args.seed)
-        bins = layout(order, seed=epoch - 1)
-        first = sum(per_epoch.values()) + 1
-        per_epoch[f"E{epoch}"] = len(bins) // ROWS_PER_FILE
+        layouts.append((order, layout(order, seed=epoch - 1)))
+    per_epoch = {f"E{epoch}": len(bins) // ROWS_PER_FILE for epoch, (_, bins) in enumerate(layouts, 1)}
+    if len(set(per_epoch.values())) != 1:
+        raise SystemExit(f"epochs pack to different file counts {per_epoch}; train.sh needs equal epochs")
+    sums = []
+    for epoch, (order, bins) in enumerate(layouts, 1):
+        first = len(sums) + 1
 
         def write(k, order=order, bins=bins, first=first):
             rows = bins[k * ROWS_PER_FILE : (k + 1) * ROWS_PER_FILE]
             return write_file(steps / f"step{first + k:05d}.npz", rows, order, banks)
 
         with ThreadPoolExecutor(args.workers) as pool:
-            sums += pool.map(write, range(per_epoch[f"E{epoch}"]))
-        print(f"epoch {epoch}: {per_epoch[f'E{epoch}']:,} files from step{first:05d}.npz", flush=True)
-    if len(set(per_epoch.values())) != 1:
-        raise SystemExit(f"epochs packed to different file counts {per_epoch}; train.sh needs equal epochs")
+            sums += pool.map(write, range(len(bins) // ROWS_PER_FILE))
+        print(f"epoch {epoch}: {len(bins) // ROWS_PER_FILE:,} files from step{first:05d}.npz", flush=True)
 
     (args.output / "SHA256SUMS").write_text("".join(f"{digest}  steps/{path.name}\n" for path, digest in sums))
     manifest = {
@@ -647,6 +665,7 @@ def main(argv=None):
         "documents_per_epoch": len(docs),
         "nonpadding_per_epoch": tokens,
         "supervised_per_epoch": supervised,
+        "untrained_per_epoch": untrained,
         "truncated_per_epoch": sum(r["truncated"] for r in rendered),
         "seed": args.seed,
         "tokenizer_sha256": TOKENIZER_SHA256,

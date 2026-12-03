@@ -85,15 +85,17 @@ packing. It needs CPUs only and runs in this repository's environment:
 gcloud storage cp -r gs://ai2-olmo-dev/post-training/tokenizers/olmo35-03c29652-c12rf-promoted tokenizer
 uv run python scripts/tpu/maxtext/olmo35-small-sft/prepare.py --data my-chats/ --epochs 2 \
   --tokenizer tokenizer --output my-stream
-gcloud storage cp -r my-stream/MANIFEST.json my-stream/SHA256SUMS my-stream/steps gs://<bucket>/my-stream
+gcloud storage cp -r my-stream/steps my-stream/SHA256SUMS gs://<bucket>/my-stream
+gcloud storage cp my-stream/MANIFEST.json gs://<bucket>/my-stream  # last: train.sh reads it as "complete"
 ```
 
 - **Input:** parquet rows with `messages` (`role`, `content`, and optionally `reasoning_content` and `tool_calls`),
   and optionally `tools`, `id` and `source`, as in C18's upload. A chat opens with a system or user turn and holds an
-  assistant turn. `--data` takes files, directories and globs; epoch 1 keeps their order, and each later epoch is
-  shuffled.
+  assistant turn. A row whose only message has role `document` is plain text, trained throughout (C18's
+  long-context replay). `--data` takes files, directories and globs; epoch 1 keeps their order, and each later epoch
+  is shuffled.
 - **Output:** files of 16 rows of 65,536 tokens, each row whole documents. A longer document keeps its first 65,536
-  tokens; `MANIFEST.json` counts them. Upload `steps/`, `MANIFEST.json` and `SHA256SUMS`; `render/` is scratch.
+  tokens; `MANIFEST.json` counts them, and the conversations left untrained. `render/` is scratch.
 - **Checked against C18:** `--data text/ --data medical/ --data 'agentic/pool-*.parquet' --epochs 2` over C18's
   upload gives C18's stream byte for byte. With `--workers 64`, tokenizing took 5.2 hours and each epoch's 33,139
   files 10 minutes; `render/` held 171 GB and each epoch's files 35 GB.
