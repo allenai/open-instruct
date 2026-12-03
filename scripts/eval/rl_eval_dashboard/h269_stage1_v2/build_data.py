@@ -1,0 +1,203 @@
+"""Build the stage-1 test-suite dashboard's data files from the ledger records.
+
+Usage: python3 build_data.py <ledger checkout> <chris scores.json> <chris published.json> <status.json> <out dir>
+"""
+import gzip, json, sys, collections, datetime
+import numpy as np
+
+LEDGER, CHRIS, PUB, STATUS, OUT = sys.argv[1:6]
+RNG = np.random.default_rng(0)
+B = 2000
+RL = "Stage-1 RL (u373)"
+ARMS = {("H269", "c18"): "C18 final", ("H287", "s1-end"): RL,
+        ("H291", "peer-qwen3.6-35b-a3b"): "Qwen3.6-35B-A3B",
+        ("H291", "peer-nvidia-nemotron-3.5-lightning-30b-a3b-bf16"): "Nemotron 3.5 Lightning"}
+MODELS = ["C18 final", RL, "Qwen3.6-35B-A3B", "Nemotron 3.5 Lightning"]
+CAPS = {32768: "32K", 65536: "64K", 131072: "128K"}
+
+chris = json.load(open(CHRIS))["rows"]
+meta = {}
+for r in chris:
+    meta[r["spec"]] = {k: r[k] for k in ("eval", "group", "unit", "order", "spec")}
+
+def vec(path):
+    return {json.loads(l)["native_id"]: float(json.loads(l)["correct"]) for l in gzip.open(f"{LEDGER}/records/{path}", "rt")}
+
+latest = {}
+for line in open(f"{LEDGER}/records/results.jsonl"):
+    r = json.loads(line)
+    latest[(r["hypothesis"], r["arm"], r["task"], r["metric"])] = r
+
+def ci(v):
+    v = np.asarray(v)
+    idx = RNG.integers(0, len(v), (B, len(v)))
+    m = v[idx].mean(1) * 100
+    return round(float(np.percentile(m, 2.5)), 2), round(float(np.percentile(m, 97.5)), 2)
+
+def diff_ci(a, b):
+    """b minus a, in points; paired on shared native ids when the two runs scored the same items."""
+    paired = set(a) == set(b)
+    if paired:
+        ids = sorted(a)
+        d = np.array([b[i] - a[i] for i in ids])
+        idx = RNG.integers(0, len(d), (B, len(d)))
+        m = d[idx].mean(1) * 100
+    else:
+        va, vb = np.array(list(a.values())), np.array(list(b.values()))
+        m = (vb[RNG.integers(0, len(vb), (B, len(vb)))].mean(1) - va[RNG.integers(0, len(va), (B, len(va)))].mean(1)) * 100
+    return round(float(np.percentile(m, 2.5)), 2), round(float(np.percentile(m, 97.5)), 2), paired, m
+
+# ---- scores: one row per model, eval and cap
+cells = {}
+for (hyp, arm, task, metric), r in latest.items():
+    if (hyp, arm) not in ARMS or not task.startswith("stest_"):
+        continue
+    name = task[len("stest_"):]
+    budget = 32768
+    if "__b" in name:
+        name, b = name.rsplit("__b", 1); budget = int(b)
+    name = name.replace("__tplc19108fc", "")
+    assert name.endswith("__sglang"), task
+    spec = name[: -len("__sglang")].replace("__", ":")
+    if spec not in meta:
+        continue
+    c = cells.setdefault((ARMS[(hyp, arm)], spec, budget), {})
+    kind = "cap" if metric.startswith("cap_hit@") else "noans" if metric == "no_answer_rate" else "score"
+    c[kind] = r
+
+scores, vecs = [], {}
+for (model, spec, budget), c in cells.items():
+    if "score" not in c:
+        continue
+    m = meta[spec]; r = c["score"]
+    v = vec(r["per_example"]); vecs[(model, spec, budget)] = v
+    lo, hi = ci(list(v.values()))
+    scores.append({"id": f"{model} | {m['eval']} | {CAPS[budget]}", "model": model, **m, "budget": budget, "cap": CAPS[budget],
+                   "score": round(r["value"] * 100, 2), "cap_hit": round(c["cap"]["value"] * 100, 2) if "cap" in c else None,
+                   "no_answer": round(c["noans"]["value"] * 100, 2) if "noans" in c else None,
+                   "items": r["n"], "eval_id": r.get("eval") or r.get("beaker"), "score_lo": lo, "score_hi": hi})
+scores.sort(key=lambda r: (r["order"], MODELS.index(r["model"]), r["budget"]))
+
+# check against the rows on Chris's dashboard
+mine = {r["id"]: r for r in scores}
+diffs = [(r["id"], r["score"], mine[r["id"]]["score"]) for r in chris if r["id"] in mine and abs(mine[r["id"]]["score"] - r["score"]) > 0.005]
+missing = [r["id"] for r in chris if r["id"] not in mine]
+print("chris rows", len(chris), "ledger rows", len(scores), "score differences", diffs, "missing from ledger", missing)
+print("new in ledger for C18/peers", [i for i in mine if i not in {r['id'] for r in chris} and RL not in i])
+
+status = json.load(open(STATUS))  # {"<spec>|<cap>": "running"|"queued"} for update 373
+def pend(spec):
+    out = [f"{CAPS[int(k.split('|')[1])]} {v}" for k, v in status.items() if k.split("|")[0] == spec]
+    return ", ".join(sorted(out, key=lambda s: int(s.split('K')[0])))
+
+# ---- gains: 32K to the highest cap run
+gains = []
+for model in MODELS:
+    for spec, m in sorted(meta.items(), key=lambda kv: kv[1]["order"]):
+        bs = sorted(b for (mm, s, b) in vecs if mm == model and s == spec)
+        st = "final"
+        if model == RL:
+            p = pend(spec)
+            st = p if p else ("final" if bs else "not run")
+        if not bs and st in ("final", "not run"):
+            continue
+        row = {"id": f"{model} | {m['eval']}", "model": model, **m, "status": st}
+        get = lambda b: next(r for r in scores if r["model"] == model and r["spec"] == spec and r["budget"] == b)
+        if 32768 in bs and len(bs) > 1:
+            a, z = get(32768), get(bs[-1])
+            lo, hi, paired, dist = diff_ci(vecs[(model, spec, 32768)], vecs[(model, spec, bs[-1])])
+            g = round(z["score"] - a["score"], 2)
+            sh = dist / z["score"] * 100 if z["score"] else None
+            row.update(score_32k=a["score"], cap_hit_32k=a["cap_hit"], final_cap=z["cap"], score_final=z["score"], cap_hit_final=z["cap_hit"],
+                       gain=g, share=round(g / z["score"] * 100, 2) if z["score"] else None, gain_lo=lo, gain_hi=hi,
+                       share_lo=round(float(np.percentile(sh, 2.5)), 2) if sh is not None else None,
+                       share_hi=round(float(np.percentile(sh, 97.5)), 2) if sh is not None else None, paired=paired)
+        elif 32768 in bs:
+            a = get(32768)
+            row.update(score_32k=a["score"], cap_hit_32k=a["cap_hit"], final_cap="32K", score_final=a["score"], cap_hit_final=a["cap_hit"],
+                       gain=None, share=None, gain_lo=None, gain_hi=None, share_lo=None, share_hi=None, paired=None)
+        else:
+            z = get(bs[-1]) if bs else None
+            row.update(score_32k=None, cap_hit_32k=None, final_cap=z["cap"] if z else None, score_final=z["score"] if z else None,
+                       cap_hit_final=z["cap_hit"] if z else None, gain=None, share=None, gain_lo=None, gain_hi=None, share_lo=None, share_hi=None, paired=None)
+        gains.append(row)
+
+# ---- rl: update 373 minus C18 final at the highest cap both ran
+rl = []
+for spec, m in sorted(meta.items(), key=lambda kv: kv[1]["order"]):
+    common = sorted(set(b for (mm, s, b) in vecs if mm == RL and s == spec) & set(b for (mm, s, b) in vecs if mm == "C18 final" and s == spec))
+    def best(model):
+        rs = [r for r in scores if r["model"] == model and r["spec"] == spec]
+        return max(rs, key=lambda r: r["budget"]) if rs else None
+    q, l = best("Qwen3.6-35B-A3B"), best("Nemotron 3.5 Lightning")
+    row = {"id": m["eval"], **m, "status": pend(spec) or ("final" if common else "not run"),
+           "qwen": q and q["score"], "qwen_cap": q and q["cap"], "lightning": l and l["score"], "lightning_cap": l and l["cap"]}
+    if common:
+        b = common[-1]
+        a = next(r for r in scores if r["model"] == "C18 final" and r["spec"] == spec and r["budget"] == b)
+        z = next(r for r in scores if r["model"] == RL and r["spec"] == spec and r["budget"] == b)
+        lo, hi, paired, _ = diff_ci(vecs[("C18 final", spec, b)], vecs[(RL, spec, b)])
+        row.update(cap=CAPS[b], c18=a["score"], rl=z["score"], delta=round(z["score"] - a["score"], 2), delta_lo=lo, delta_hi=hi, paired=paired,
+                   c18_cap_hit=a["cap_hit"], rl_cap_hit=z["cap_hit"], items=z["items"], clear=bool(lo > 0 or hi < 0))
+    else:
+        row.update(cap=None, c18=None, rl=None, delta=None, delta_lo=None, delta_hi=None, paired=None, c18_cap_hit=None, rl_cap_hit=None, items=None, clear=None)
+    rl.append(row)
+
+# ---- dev: H287's recorded dev and agentic read, update 373 minus C18 final
+DEV = [
+    ("swebench_verified__vanillux_t10p95__tpl0aacc457_swesmith__d4__noeager__modal", "resolved", "SWE-bench Verified", "Agentic", "302 clean instances, 4 draws"),
+    ("tblite__vanillux_t10p95__tpl0aacc457__d8__noeager__modal", "pass", "Terminal-Bench Lite", "Agentic", "88 clean tasks, 8 draws"),
+    ("sdev_hmmt_feb_2025__t10__sglang__tplc19108fc", "draw_mean@minerva_math_flex", "HMMT Feb 2025", "Math and code", ""),
+    ("sdev_hmmt_nov_2025__t10__sglang__tplc19108fc", "draw_mean@minerva_math_flex", "HMMT Nov 2025", "Math and code", ""),
+    ("sdev_hmmt_feb_2026__t10__sglang__tplc19108fc", "draw_mean@minerva_math_flex", "HMMT Feb 2026", "Math and code", ""),
+    ("sdev_livecodebench_lite__t10__sglang__tplc19108fc", "pass_at_1", "LiveCodeBench lite", "Math and code", ""),
+    ("sdev_omega_500_hillclimb__t10__sglang__tplc19108fc", "exact_match", "OMEGA hillclimb", "Math and code", "CAPPED"),
+    ("sdev_omega_500_out__t10__sglang__tplc19108fc", "exact_match", "OMEGA out", "Math and code", ""),
+    ("sdev_mmlu_cot__t10__sglang__tplc19108fc", "exact_match", "MMLU (CoT)", "Knowledge", ""),
+    ("sdev_popqa_chat__t10__sglang__tplc19108fc", "exact_match_first_line", "PopQA", "Knowledge", ""),
+    ("sdev_ifeval__t10__sglang__tplc19108fc", "prompt_level_loose_acc", "IFEval (loose)", "Instructions and chat", ""),
+    ("sdev_ifeval_ood__t10__sglang__tplc19108fc", "prompt_level_loose_acc", "IFEval OOD (loose)", "Instructions and chat", ""),
+    ("sdev_multichallenge__t10__sglang__tplc19108fc", "draw_mean@accuracy", "MultiChallenge", "Instructions and chat", ""),
+    ("sdev_bfcl_simple__vllm__tplc19108fc", "accuracy", "BFCL simple", "Tool use", ""),
+    ("sdev_bfcl_multiple__vllm__tplc19108fc", "accuracy", "BFCL multiple", "Tool use", ""),
+    ("sdev_bfcl_parallel__vllm__tplc19108fc", "accuracy", "BFCL parallel", "Tool use", ""),
+    ("sdev_bfcl_parallel_multiple__vllm__tplc19108fc", "accuracy", "BFCL parallel multiple", "Tool use", ""),
+    ("sdev_bfcl_java__vllm__tplc19108fc", "accuracy", "BFCL Java", "Tool use", ""),
+    ("sdev_bfcl_javascript__vllm__tplc19108fc", "accuracy", "BFCL JavaScript", "Tool use", "CAPPED"),
+    ("sdev_bfcl_live__vllm__tplc19108fc", "accuracy", "BFCL live", "Tool use", ""),
+    ("sdev_bfcl_irrelevance__vllm__tplc19108fc", "accuracy", "BFCL irrelevance", "Tool use", ""),
+    ("sdev_bfcl_multi_turn_base__vllm__tplc19108fc", "accuracy", "BFCL multi-turn base", "Tool use", ""),
+    ("sdev_bfcl_multi_turn_miss_param__vllm__tplc19108fc", "accuracy", "BFCL multi-turn missing parameter", "Tool use", ""),
+    ("sdev_bfcl_multi_turn_long_context__vllm__tplc19108fc", "accuracy", "BFCL multi-turn long context", "Tool use", ""),
+    ("sdev_ruler_plus_all__65536__sglang__tplc19108fc", "substring_recall", "RULER+ 64K", "Long context", ""),
+    ("sdev_ruler_plus_all__131072__sglang__tplc19108fc", "substring_recall", "RULER+ 128K", "Long context", ""),
+    ("sdev_ruler_plus_all__262144__sglang__tplc19108fc", "substring_recall", "RULER+ 256K", "Long context", ""),
+    ("sdev_harmbench__t10__sglang__tplc19108fc", "safety_judge", "HarmBench", "Safety", ""),
+    ("sdev_wildguardtest__t10__sglang__tplc19108fc", "safety_judge", "WildGuardTest", "Safety", ""),
+    ("sdev_xstest__t10__sglang__tplc19108fc", "safety_judge", "XSTest", "Safety", ""),
+]
+dev = []
+for i, (task, metric, name, group, note) in enumerate(DEV):
+    a, z = latest[("H269", "c18", task, metric)], latest[("H287", "s1-end", task, metric)]
+    try:
+        lo, hi, paired, _ = diff_ci(vec(a["per_example"]), vec(z["per_example"]))
+    except Exception as e:
+        print("no interval for", name, e); lo = hi = paired = None
+    dev.append({"id": name, "eval": name, "group": group, "order": i, "unit": "%", "c18": round(a["value"] * 100, 2), "rl": round(z["value"] * 100, 2),
+                "delta": round((z["value"] - a["value"]) * 100, 2), "delta_lo": lo, "delta_hi": hi, "paired": paired, "items": z["n"],
+                "note": note, "status": "final", "clear": bool(lo is not None and (lo > 0 or hi < 0)), "eval_id": z.get("eval") or z.get("beaker"), "task": task, "metric": metric})
+
+# ---- pending cells of update 373
+pending = [{"id": k, "eval": meta[k.split("|")[0]]["eval"], "order": meta[k.split("|")[0]]["order"], "cap": CAPS[int(k.split("|")[1])], "status": v}
+           for k, v in status.items()]
+pending.sort(key=lambda r: (r["order"], r["cap"]))
+
+# ---- published: Chris's rows unchanged
+pub = json.load(open(PUB))
+now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+for name, rows, m in [("scores", scores, []), ("gains", gains, []), ("rl", rl, []), ("dev", dev, []), ("pending", pending, []), ("published", pub["rows"], pub.get("meta", []))]:
+    json.dump({"rows": rows, "meta": m + [{"label": "Built", "value": now}, {"label": "Source", "value": "olmo-post-training-ledger records/results.jsonl and records/perexample"}]},
+              open(f"{OUT}/{name}.json", "w"))
+    print(name, len(rows))
+print([(r["eval"], r["cap"], r["c18"], r["rl"], r["delta"], r["delta_lo"], r["delta_hi"]) for r in rl if r["delta"] is not None])
+print([(r["eval"], r["c18"], r["rl"], r["delta"], r["delta_lo"], r["delta_hi"]) for r in dev])

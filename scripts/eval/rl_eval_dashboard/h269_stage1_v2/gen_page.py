@@ -1,0 +1,213 @@
+"""Derive the stage-1 dashboard page from the H291 dashboard page (chris/page.html)."""
+import re, sys
+src = open(sys.argv[1]).read()
+def rep(old, new, count=1):
+    global src
+    assert src.count(old) >= 1, old[:80]
+    src = src.replace(old, new) if count == 0 else src.replace(old, new, count)
+def resub(pat, new):
+    global src
+    src, n = re.subn(pat, lambda m: new, src, count=1, flags=re.S)
+    assert n == 1, pat
+
+RL = 'Stage-1 RL (u373)'
+# colours: a fourth series for update 373
+rep('--h291-m2: #008a17; }', '--h291-m2: #008a17; --h291-m3: #8a4bd6; }')
+rep('--h291-m2: #1a9b2e; }', '--h291-m2: #1a9b2e; --h291-m3: #a97be8; }', 0)
+rep('  .h291 .findings { padding-left: 1.2em; color: var(--color-fg); }',
+    '  .h291 .findings { padding-left: 1.2em; color: var(--color-fg); }\n  .h291 .pill { display: inline-block; padding: 0 6px; border-radius: 999px; border: 1px solid var(--color-border-line); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }\n  .h291 td.up { color: var(--h291-up); } .h291 td.down { color: var(--h291-down); }\n  .h291 { --h291-up: #0b7a3b; --h291-down: #c0392b; }\n  @media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) .h291 { --h291-up: #4cc27a; --h291-down: #f0807a; } }\n  :root[data-theme="dark"] .h291 { --h291-up: #4cc27a; --h291-down: #f0807a; }')
+
+# models
+rep("models: ['C18 final', 'Qwen3.6-35B-A3B', 'Nemotron 3.5 Lightning'],", f"models: ['C18 final', '{RL}', 'Qwen3.6-35B-A3B', 'Nemotron 3.5 Lightning'],")
+rep("short: { 'C18 final': 'C18 final',", f"short: {{ 'C18 final': 'C18 final', '{RL}': 'RL u373',")
+rep("mcolor: (model) => 'var(--h291-m' + ['C18 final', 'Qwen3.6-35B-A3B', 'Nemotron 3.5 Lightning'].indexOf(model) + ')',",
+    f"mcolor: (model) => 'var(--h291-m' + ['C18 final', 'Qwen3.6-35B-A3B', 'Nemotron 3.5 Lightning', '{RL}'].indexOf(model) + ')',")
+rep("// Fixed model colors: blue for C18 final (Olmo), red for Qwen, green for Nemotron.", "// Fixed model colors: blue for C18 final, purple for update 373, red for Qwen, green for Nemotron.")
+rep("state: { group: '', sort: 'suite', gain: 'gain', ci: true },", "state: { group: '', sort: 'suite', gain: 'gain', ci: true, mark: 'dots' },")
+rep("/running/", "/running|queued/", 0)
+rep(".replace(' rerun', '')", "", 0)
+rep("for (const name of ['dots', 'heat', 'gain', 'scatter-c18', 'scatter-qwen', 'scatter-light', 'table'])", "for (const name of ['dots', 'heat', 'gain', 'scatter-c18', 'scatter-rl', 'scatter-qwen', 'scatter-light', 'table', 'rl-chart', 'rl-table'])")
+rep("[['scatter-c18', 'C18 final'], ['scatter-qwen',", f"[['scatter-c18', 'C18 final'], ['scatter-rl', '{RL}'], ['scatter-qwen',")
+rep("[['cap-c18', 'C18 final'], ['cap-qwen',", f"[['cap-c18', 'C18 final'], ['cap-rl', '{RL}'], ['cap-qwen',")
+# heatmap: column maths generalised from 3 models
+rep('  .h291 .chart svg { display: block; overflow: visible; }', '  .h291 .chart svg { display: block; overflow: visible; }\n  .h291 #heat-chart { overflow-x: auto; }')
+# dot plot: show what is still running where update 373 has no result yet, and optional bars
+rep("        if (!rs.length) return;\n        const ext = d3.extent(rs, (r) => r.score);",
+    "        if (!rs.length) { const p = status.get(m + '|' + ev.name); if (p && p.status && p.status !== 'final') blk.append('text').attr('class', 'lab').attr('x', x(0) + 8).attr('y', y).attr('dy', '0.35em').style('font-style', 'italic').text(p.status); return; }\n        const ext = d3.extent(rs, (r) => r.score);\n        if (H291.state.mark === 'bars') { const top = rs[rs.length - 1]; blk.append('rect').attr('x', x(0)).attr('y', y - rowH / 2 + 3).attr('width', Math.max(0, x(top.score) - x(0))).attr('height', rowH - 6).attr('rx', 2).style('fill', H291.mcolor(m)).style('opacity', 0.22); }")
+rep("cb.addEventListener('change', () => { H291.state.ci = cb.checked; dash.draw('dots'); dash.draw('omni'); });",
+    "cb.addEventListener('change', () => { H291.state.ci = cb.checked; dash.draw('dots'); dash.draw('omni'); dash.draw('rl-chart'); dash.draw('dev-chart'); });")
+rep("  for (const cb of document.querySelectorAll('#f-ci')) {",
+    "  for (const sel of document.querySelectorAll('#f-mark')) sel.addEventListener('change', () => { H291.state.mark = sel.value; dash.draw('dots'); dash.draw('rl-chart'); dash.draw('dev-chart'); });\n  for (const cb of document.querySelectorAll('#f-ci')) {")
+
+# words
+resub(r'<h1 id="title">.*?</h1>', '<h1 id="title">Small Test suite after stage-1 RL: update 373 beside C18 final, Qwen3.6-35B-A3B and Nemotron 3.5 Lightning</h1>')
+resub(r'<p class="lead" id="lead">.*?</p>',
+ '<p class="lead" id="lead">Update 373, the end of stage-1 RL, has finished <span class="stat" data-draw="rl-done" data-source="rlsum" data-field="done">—</span> of the suite\'s 29 evals so far. Matched to C18 final at the same output cap, it scores higher on <span class="stat" data-draw="rl-up" data-source="rlsum" data-field="up">—</span> of them and lower on <span class="stat" data-draw="rl-down" data-source="rlsum" data-field="down">—</span>; the mean difference is <span class="stat" data-draw="rl-mean" data-source="rlsum" data-field="mean_delta">—</span> points. <span class="stat" data-draw="rl-pending" data-source="pendsum" data-field="cells">—</span> eval runs of update 373 are still running or queued, and this page fills in as they finish.</p>')
+resub(r'<p class="sub" id="method">.*?</p>',
+ '<p class="sub" id="method">posttrain:small:test:v2 (olmo-eval), served with SGLang on Holmes B300s, temperature 1.0, top-p 0.95. The cap ladder is the one C18 final and the peers ran: 32K output tokens, then 64K where more than 2% of generations hit the cap, then 128K. Update 373 is run h269-c18-v12-8n-stage1-lr7e6-s420 after its last stage-1 update, served with C18 final\'s chat template; it started from C18 final, so the difference between the two is what stage-1 RL changed. Its 64K runs were launched first and its 32K runs second. C18 final, Qwen and Lightning rows are the ledger rows behind Chris Newell\'s H291 dashboard, unchanged.</p>')
+rep('<label><input type="checkbox" id="f-ci" checked> 95% intervals</label>',
+    '<label>Marks\n      <select class="dash-select" id="f-mark" aria-label="Marks">\n        <option value="dots">Dots</option>\n        <option value="bars">Bars with dots</option>\n      </select>\n    </label>\n    <label><input type="checkbox" id="f-ci" checked> 95% intervals</label>')
+rep('<span><svg width="12" height="12"><rect x="1" y="1" width="10" height="10" rx="2" style="fill: var(--h291-m1)"></rect></svg>Qwen3.6-35B-A3B</span>',
+    '<span><svg width="12" height="12"><rect x="1" y="1" width="10" height="10" rx="2" style="fill: var(--h291-m3)"></rect></svg>Stage-1 RL, update 373 (Olmo)</span>\n      <span><svg width="12" height="12"><rect x="1" y="1" width="10" height="10" rx="2" style="fill: var(--h291-m1)"></rect></svg>Qwen3.6-35B-A3B</span>')
+rep('Hollow marks are C18 final evals whose next rerun is still running.', 'Update 373 appears here once both its 32K and its higher-cap run of an eval have finished.')
+rep('<div class="facet"><h3>Qwen3.6-35B-A3B</h3><div class="chart" data-draw="scatter-qwen"', '<div class="facet"><h3>Stage-1 RL, update 373</h3><div class="chart" data-draw="scatter-rl" data-source="gains"></div></div>\n      <div class="facet"><h3>Qwen3.6-35B-A3B</h3><div class="chart" data-draw="scatter-qwen"')
+rep("<li>C18 final's rows belong to H269 arm c18 (template c19108fc); the peers' rows to H291. Tracking issue: allenai/olmo-post-training-ledger#1839.</li>",
+    "<li>C18 final's rows belong to H269 arm c18 (template c19108fc); the peers' rows to H291 (tracking issue allenai/olmo-post-training-ledger#1839); update 373's rows to H287 arm s1-end, seed 420 (Amendment 1, allenai/olmo-post-training-ledger#1881). All are recorded by the same collector, experiments/h291/collect.py.</li>\n      <li>Update 373 minus C18 final compares the two at the highest cap both ran. The interval resamples items 2,000 times, pairing items when both runs scored the same ones. It is an item bootstrap for reading the chart, not H287's registered verdict.</li>\n      <li>The dev and agentic rows are H287's recorded read of update 373 against C18 final's dev read. H287 marks OMEGA hillclimb and BFCL JavaScript as CAPPED: the two models hit the output cap at rates more than 15 points apart, so those rows decide nothing. LiveCodeBench lite here is all 612 problems; H287's verdict uses a contamination-screened subset.</li>")
+
+NEW = r'''
+  <section class="card" id="rl">
+    <h2>Stage-1 RL against its starting point, C18 final</h2>
+    <p class="sub">Update 373's score minus C18 final's on each Test-suite eval, at the highest output cap both ran, in points. The line is the 95% interval from resampling items 2,000 times. Filled marks are differences whose interval excludes zero. Evals still running show their status.</p>
+    <div class="chart" id="rl-chart" data-draw="rl-chart" data-source="rl"></div>
+    <div class="tablewrap" style="margin-top: var(--cds-gap-md)">
+      <table data-source="rl" data-row-key="id">
+        <thead><tr>
+          <th data-field="eval">Eval</th><th data-field="cap">Cap</th><th class="num" data-field="c18">C18 final</th><th class="num" data-field="rl">Update 373</th>
+          <th class="num" data-field="delta">Difference</th><th class="num" data-field="delta_lo">95% interval</th>
+          <th class="num" data-field="qwen">Qwen3.6</th><th class="num" data-field="lightning">Lightning</th><th data-field="status">Update 373 runs</th>
+        </tr></thead>
+        <tbody data-draw="rl-table"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card" id="dev">
+    <h2>Dev and agentic evals: update 373 minus C18 final</h2>
+    <p class="sub">The evals outside the Test suite that both models already ran, from H287's recorded read: SWE-bench Verified and Terminal-Bench Lite (agentic), and the dev suite. Points, with 95% item-bootstrap intervals. Rows marked CAPPED cannot decide anything: the two models hit the output cap at very different rates. Qwen and Lightning were not run on these cells.</p>
+    <div class="chart" id="dev-chart" data-draw="dev-chart" data-source="dev"></div>
+    <div class="tablewrap" style="margin-top: var(--cds-gap-md)">
+      <table data-source="dev" data-row-key="id">
+        <thead><tr>
+          <th data-field="eval">Eval</th><th data-field="group">Group</th><th class="num" data-field="c18">C18 final</th><th class="num" data-field="rl">Update 373</th>
+          <th class="num" data-field="delta">Difference</th><th class="num" data-field="delta_lo">95% interval</th><th class="num" data-field="items">Items</th><th data-field="note">Note</th>
+        </tr></thead>
+        <tbody data-draw="dev-table"></tbody>
+      </table>
+    </div>
+  </section>
+'''
+rep('  <section class="card" id="scores">', NEW + '\n  <section class="card" id="scores">')
+
+PEND = r'''
+  <section class="card" id="pending">
+    <h2>Update 373 runs still to finish</h2>
+    <p class="sub">Each eval and output cap of update 373 that has no result yet. A 128K run is added for any eval that still hits the cap on more than 2% of generations at 64K.</p>
+    <div class="tablewrap" style="max-height: 320px">
+      <table data-source="pending" data-row-key="id">
+        <thead><tr><th data-field="eval">Eval</th><th data-field="cap">Cap</th><th data-field="status">Status</th></tr></thead>
+        <tbody data-draw="pending-table"></tbody>
+      </table>
+    </div>
+  </section>
+'''
+rep('  <section class="card" id="published">', PEND + '\n  <section class="card" id="published">')
+rep('<h2>Our scores beside published scores for Qwen and Lightning</h2>', '<h2>Our scores beside published scores for Qwen and Lightning</h2>\n    <p class="sub">This check is from the H291 dashboard, unchanged. It shows that numbers from this setup match what the peers publish, which is what makes update 373\'s rows comparable to published peer numbers.</p>')
+
+JS = r'''
+<script>
+  // Lead figures for update 373, and the diverging charts of update 373 minus C18 final.
+  dash.calc('rlsum', {
+    title: 'Update 373 against C18 final, summary',
+    description: 'Evals where update 373 has a result at a cap C18 final also ran: how many, how many higher or lower, and the mean difference in points (Omniscience index left out of the mean).',
+    inputs: ['rl'],
+    fn: (rl) => {
+      const done = rl.filter((r) => r.delta != null);
+      const pct = done.filter((r) => r.unit === '%');
+      return [{ done: done.length, up: done.filter((r) => r.delta > 0).length, down: done.filter((r) => r.delta < 0).length, mean_delta: pct.length ? d3.mean(pct, (r) => r.delta) : null }];
+    },
+  });
+  dash.calc('pendsum', {
+    title: 'Update 373 runs not finished',
+    description: 'Count of eval and cap runs of update 373 without a result.',
+    inputs: ['pending'],
+    fn: (pending) => [{ cells: pending.length }],
+  });
+  for (const [name, src, field, f] of [['rl-done', 'rlsum', 'done', (v) => String(v)], ['rl-up', 'rlsum', 'up', (v) => String(v)], ['rl-down', 'rlsum', 'down', (v) => String(v)],
+    ['rl-mean', 'rlsum', 'mean_delta', (v) => (v == null ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + H291.fmt(Math.abs(v), 2))], ['rl-pending', 'pendsum', 'cells', (v) => String(v)]]) {
+    dash.draw(name, (el) => {
+      const c = dash.data(src);
+      const row = c.status === 'ok' && c.data ? c.data[0] : null;
+      el.textContent = row && row[field] != null ? f(row[field]) : '—';
+      el.classList.toggle('dash-skeleton', c.status === 'loading');
+    });
+  }
+  const sg = (v, d = 2) => (v == null ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '') + H291.fmt(Math.abs(v), d));
+  const deltaChart = (source, label, filtered) => (el) => {
+    const s = dash.data(source);
+    if (s.status !== 'ok') { el.replaceChildren(); el.textContent = s.status === 'error' ? 'The differences failed to load.' : '—'; el.classList.toggle('dash-skeleton', s.status === 'loading'); return; }
+    el.classList.remove('dash-skeleton');
+    const st = H291.state;
+    const rows = s.data.filter((r) => r.unit === '%' && (!filtered || !st.group || r.group === st.group)).slice().sort((a, b) => a.order - b.order);
+    el.replaceChildren();
+    if (!rows.length) { el.textContent = 'No eval in this group.'; return; }
+    const vals = rows.flatMap((r) => (st.ci ? [r.delta_lo, r.delta_hi, r.delta] : [r.delta])).filter((v) => v != null);
+    const dom = d3.extent([-2, 2, ...vals]);
+    const W = el.clientWidth, labW = W < 520 ? 130 : 230, right = 64, rowH = 20, top = 26, H = top + rows.length * rowH + 24;
+    const x = d3.scaleLinear().domain(dom).nice().range([labW, Math.max(labW + 120, W - right)]);
+    const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img').attr('aria-label', label);
+    const tip = H291.tip(el);
+    svg.append('g').attr('class', 'grid').selectAll('line').data(x.ticks(6)).join('line').attr('x1', x).attr('x2', x).attr('y1', top - 6).attr('y2', H - 20);
+    svg.append('line').attr('class', 'zero').attr('x1', x(0)).attr('x2', x(0)).attr('y1', top - 6).attr('y2', H - 20);
+    const tf = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v);
+    svg.append('g').attr('transform', `translate(0,${top - 6})`).call(d3.axisTop(x).ticks(6).tickFormat(tf).tickSize(0).tickPadding(6)).call((a) => a.select('.domain').remove());
+    svg.append('g').attr('transform', `translate(0,${H - 20})`).call(d3.axisBottom(x).ticks(6).tickFormat(tf).tickSize(0).tickPadding(6)).call((a) => a.select('.domain').remove());
+    let lastGroup = null;
+    rows.forEach((r, i) => {
+      const y = top + i * rowH + rowH / 2;
+      if (lastGroup !== null && r.group !== lastGroup) svg.append('line').attr('x1', 0).attr('x2', W).attr('y1', y - rowH / 2).attr('y2', y - rowH / 2).style('stroke', 'var(--color-border-line)');
+      lastGroup = r.group;
+      svg.append('text').attr('class', 'lab').attr('x', labW - 8).attr('y', y).attr('dy', '0.35em').attr('text-anchor', 'end').text(W < 520 ? r.eval.replace('MMLU-Pro ', 'MP ').replace('multi-turn', 'MT').replace('FrontierScience', 'FS') : r.eval);
+      if (r.delta == null) { svg.append('text').attr('class', 'lab').attr('x', x(0) + 8).attr('y', y).attr('dy', '0.35em').style('font-style', 'italic').text(r.status); return; }
+      const capped = r.note === 'CAPPED';
+      const c = capped ? 'var(--color-fg-muted)' : r.delta >= 0 ? 'var(--h291-up)' : 'var(--h291-down)';
+      if (st.mark === 'bars') svg.append('rect').attr('x', Math.min(x(0), x(r.delta))).attr('y', y - 6).attr('width', Math.abs(x(r.delta) - x(0))).attr('height', 12).attr('rx', 2).style('fill', c).style('opacity', 0.3);
+      if (st.ci && r.delta_lo != null) svg.append('line').attr('x1', x(r.delta_lo)).attr('x2', x(r.delta_hi)).attr('y1', y).attr('y2', y).style('stroke', c).style('stroke-width', 2).style('stroke-linecap', 'round').style('opacity', 0.5);
+      svg.append('circle').attr('cx', x(r.delta)).attr('cy', y).attr('r', 4.5).style('fill', r.clear && !capped ? c : 'var(--color-panel)').style('stroke', c).style('stroke-width', 1.5);
+      svg.append('text').attr('class', 'lab').attr('x', Math.max(labW + 120, W - right) + 8).attr('y', y).attr('dy', '0.35em').text(sg(r.delta, 1) + (capped ? ' *' : ''));
+      svg.append('rect').attr('x', labW).attr('y', y - rowH / 2).attr('width', Math.max(120, W - right - labW)).attr('height', rowH).style('fill', 'transparent')
+        .on('pointerenter pointermove', (e) => tip.show(e, [
+          [r.eval, null], [null, 'Update 373 minus C18 final' + (r.cap ? ', ' + r.cap + ' cap' : ''), true],
+          ['C18 final', H291.fmt(r.c18, 2) + '%'], ['Update 373', H291.fmt(r.rl, 2) + '%'],
+          ['Difference', sg(r.delta) + ' points' + (r.delta_lo != null ? ' (' + sg(r.delta_lo) + ' to ' + sg(r.delta_hi) + ')' : '')],
+          ...(r.qwen != null ? [['Qwen3.6', H291.fmt(r.qwen, 2) + '% at ' + r.qwen_cap]] : []), ...(r.lightning != null ? [['Lightning', H291.fmt(r.lightning, 2) + '% at ' + r.lightning_cap]] : []),
+          ...(r.items != null ? [['Items', d3.format(',')(r.items)]] : []),
+          ...(capped ? [[null, 'CAPPED: cap-hit rates differ by more than 15 points, so this row decides nothing', true]] : []),
+          ...(r.status && r.status !== 'final' ? [[null, 'Still to finish: ' + r.status, true]] : []),
+        ]))
+        .on('pointerleave', () => tip.hide());
+    });
+  };
+  dash.draw('rl-chart', deltaChart('rl', 'Update 373 minus C18 final on each Test-suite eval, in points, with 95% intervals', true));
+  dash.draw('dev-chart', deltaChart('dev', 'Update 373 minus C18 final on each dev and agentic eval, in points, with 95% intervals', false));
+  const cellsRow = (tb, r, cells, numFrom, deltaAt) => {
+    const tr = document.createElement('tr'); tr.dataset.key = r.id;
+    cells.forEach((v, i) => { const td = document.createElement('td'); td.textContent = v; if (numFrom.includes(i)) td.className = 'num'; if (i === deltaAt && r.delta != null && r.clear && r.note !== 'CAPPED') td.className = 'num ' + (r.delta > 0 ? 'up' : 'down'); tr.appendChild(td); });
+    tb.appendChild(tr);
+  };
+  dash.draw('rl-table', (tb) => {
+    const s = dash.data('rl'); tb.replaceChildren(); if (s.status !== 'ok') return;
+    const st = H291.state;
+    for (const r of s.data.filter((q) => !st.group || q.group === st.group).slice().sort((a, b) => a.order - b.order)) {
+      cellsRow(tb, r, [r.eval, r.cap ?? '–', H291.fmt(r.c18, 2), H291.fmt(r.rl, 2), sg(r.delta), r.delta_lo == null ? '–' : sg(r.delta_lo) + ' to ' + sg(r.delta_hi),
+        r.qwen == null ? '–' : H291.fmt(r.qwen, 2) + ' (' + r.qwen_cap + ')', r.lightning == null ? '–' : H291.fmt(r.lightning, 2) + ' (' + r.lightning_cap + ')', r.status === 'final' ? 'all finished' : r.status], [2, 3, 4, 5, 6, 7], 4);
+    }
+  });
+  dash.draw('dev-table', (tb) => {
+    const s = dash.data('dev'); tb.replaceChildren(); if (s.status !== 'ok') return;
+    for (const r of s.data.slice().sort((a, b) => a.order - b.order)) {
+      cellsRow(tb, r, [r.eval, r.group, H291.fmt(r.c18, 2), H291.fmt(r.rl, 2), sg(r.delta), r.delta_lo == null ? '–' : sg(r.delta_lo) + ' to ' + sg(r.delta_hi), d3.format(',')(r.items), r.note || ''], [2, 3, 4, 5, 6], 4);
+    }
+  });
+  dash.draw('pending-table', (tb) => {
+    const s = dash.data('pending'); tb.replaceChildren(); if (s.status !== 'ok') return;
+    for (const r of s.data) {
+      const tr = document.createElement('tr'); tr.dataset.key = r.id;
+      for (const v of [r.eval, r.cap, r.status]) { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); }
+      tb.appendChild(tr);
+    }
+  });
+</script>
+'''
+src = src.rstrip() + '\n' + JS
+open(sys.argv[2], 'w').write(src)
+print(len(src))
