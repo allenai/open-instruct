@@ -5,6 +5,7 @@ prompt over prompt+continuation, and compares per-position logprobs of the actua
 (top-1) agreement and top-5 logprobs against SGLang's teacher-forced (prefill) and generation (decode) paths.
 """
 
+import gc
 import json
 import os
 import statistics
@@ -49,19 +50,29 @@ def main(runs):
     log("versions", res)
 
     tok = AutoTokenizer.from_pretrained(path, trust_remote_code=True)
-    t = time.time()
-    model = Qwen4MoeForConditionalGeneration.from_pretrained(path, dtype=torch.bfloat16, device_map="cuda",
-                                                             attn_implementation="sdpa")
-    model.eval()
-    res["hf_load_s"] = round(time.time() - t, 1)
-    res["attn_implementation"] = model.config._attn_implementation
-    log("loaded in", res["hf_load_s"], "s; mem GiB", round(torch.cuda.memory_allocated() / 2**30, 1))
-    common = dict(res)
-    for label, d in runs:
-        res = dict(common)
-        res["label"], res["dir"] = label, d
-        res["server_flags"] = json.load(open(os.path.join(d, "phase_a_summary.json"))).get("flags")
-        score(model, tok, json.load(open(os.path.join(d, "sglang_parity.json"))), res, label)
+    # HF_DTYPES: reference precisions to run, in order (float32 gives the HF bf16 noise floor).
+    for dname in os.environ.get("HF_DTYPES", "bfloat16").split(","):
+        t = time.time()
+        try:
+            model = Qwen4MoeForConditionalGeneration.from_pretrained(path, dtype=getattr(torch, dname),
+                                                                     device_map="cuda", attn_implementation="sdpa")
+        except Exception:  # noqa: BLE001
+            log("load failed", dname, traceback.format_exc()[-1500:])
+            continue
+        model.eval()
+        common = dict(res)
+        common["hf_dtype"] = dname
+        common["hf_load_s"] = round(time.time() - t, 1)
+        common["attn_implementation"] = model.config._attn_implementation
+        log("loaded", dname, "in", common["hf_load_s"], "s; mem GiB", round(torch.cuda.memory_allocated() / 2**30, 1))
+        for label, d in runs:
+            r = dict(common)
+            r["label"], r["dir"] = label, d
+            r["server_flags"] = json.load(open(os.path.join(d, "phase_a_summary.json"))).get("flags")
+            score(model, tok, json.load(open(os.path.join(d, "sglang_parity.json"))), r, f"{label}_hf{dname}")
+        del model
+        gc.collect()
+        torch.cuda.empty_cache()
 
 
 def score(model, tok, par, res, label):
@@ -96,6 +107,8 @@ def score(model, tok, par, res, label):
             lp = torch.log_softmax(o.logits[0, :-1].float(), dim=-1)  # row r predicts full[first + r]
             del o
             tf_d, top1_agree, top1_n, ties, real_dis, top5_d, overlap = [], 0, 0, [], [], [], []
+            # Per-position HF values for offline analysis: [pos, hf_lp(actual), [[lp, id] x5], sgl_tf_lp]
+            out["positions"] = []
             for k in range(n):
                 pos = pos0 + k
                 if pos < first or rec["tf_lp"][k] is None:
@@ -104,6 +117,9 @@ def score(model, tok, par, res, label):
                 row = lp[r]
                 hf_lp = row[full[pos]].item()
                 tf_d.append(abs(hf_lp - rec["tf_lp"][k]))
+                h5v, h5i = row.topk(5)
+                out["positions"].append([pos, hf_lp, [[a, b] for a, b in zip(h5v.tolist(), h5i.tolist())],
+                                         rec["tf_lp"][k]])
                 top = rec["tf_top5"][k] if k < len(rec["tf_top5"]) else []
                 if top:
                     hv, hi = row.topk(5)

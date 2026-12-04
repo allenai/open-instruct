@@ -37,6 +37,7 @@ def main():
                 {"name": "QWEN4_REV", "value": "849378c8db0d4537b7c6731738147378729d8920"},
                 {"name": "PYTHONUNBUFFERED", "value": "1"},
                 {"name": "RUN_LABEL", "value": label},
+                {"name": "HF_DTYPES", "value": "bfloat16,float32"},
                 {"name": "SGLANG_EXTRA_FLAGS", "value": extra},
                 {"name": "PREV_RUNS", "value": " ".join(f"{lab}={d}" for lab, _, d in prev)},
             ],
