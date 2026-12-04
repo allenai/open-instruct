@@ -171,10 +171,14 @@ for spec, m in sorted(meta.items(), key=lambda kv: kv[1]["order"]):
         z2 = next(r for r in scores if r["model"] == S2 and r["spec"] == spec and r["budget"] == b2)
         lo2, hi2, _, _ = diff_ci(vecs[(RL, spec, b2)], vecs[(S2, spec, b2)])
         row.update(s2_slo=z2["score_lo"], s2_shi=z2["score_hi"])
-        if ("C18 final", spec, b2) in vecs:
-            a2 = next(r for r in scores if r["model"] == "C18 final" and r["spec"] == spec and r["budget"] == b2)
-            lo3, hi3, _, _ = diff_ci(vecs[("C18 final", spec, b2)], vecs[(S2, spec, b2)])
-            row.update(s2c_delta=round(z2["score"] - a2["score"], 2), s2c_lo=lo3, s2c_hi=hi3)
+        # against SFT: at the highest cap SFT and stage 2 both ran (b2 when SFT has it)
+        c3 = sorted(set(bb for (mm, s, bb) in vecs if mm == "C18 final" and s == spec) & set(bb for (mm, s, bb) in vecs if mm == S2 and s == spec))
+        if c3:
+            b3 = b2 if b2 in c3 else c3[-1]
+            a2 = next(r for r in scores if r["model"] == "C18 final" and r["spec"] == spec and r["budget"] == b3)
+            z3 = next(r for r in scores if r["model"] == S2 and r["spec"] == spec and r["budget"] == b3)
+            lo3, hi3, _, _ = diff_ci(vecs[("C18 final", spec, b3)], vecs[(S2, spec, b3)])
+            row.update(s2c_delta=round(z3["score"] - a2["score"], 2), s2c_lo=lo3, s2c_hi=hi3, s2c_cap=CAPS[b3])
         row.update(s2=z2["score"], s2_cap=CAPS[b2], s2_cap_hit=z2["cap_hit"], s2_delta=round(z2["score"] - z1["score"], 2), s2_lo=lo2, s2_hi=hi2)
     else:
         row.update(s2=None, s2_cap=None, s2_cap_hit=None, s2_delta=None, s2_lo=None, s2_hi=None)
