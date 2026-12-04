@@ -7,7 +7,12 @@ import numpy as np
 
 LEDGER, CHRIS, PUB, STATUS, OUT = sys.argv[1:6]
 EXTRAS = sys.argv[6] if len(sys.argv) > 6 else None  # rows scored outside the ledger (gpqa.py)
+import zlib
 RNG = np.random.default_rng(0)
+def _seed(*arrs):
+    # Seed each bootstrap from its own data, so one eval's interval does not move when other rows are added.
+    global RNG
+    RNG = np.random.default_rng(zlib.crc32(b''.join(np.ascontiguousarray(np.asarray(x, dtype=float)).tobytes() for x in arrs)))
 B = 2000
 RL = "Stage-1 RL (u373)"
 S2 = "Stage-2 RL (u200)"
@@ -36,6 +41,7 @@ for line in open(f"{LEDGER}/records/results.jsonl"):
 
 def ci(v):
     v = np.asarray(v)
+    _seed(v)
     idx = RNG.integers(0, len(v), (B, len(v)))
     m = v[idx].mean(1) * 100
     return round(float(np.percentile(m, 2.5)), 2), round(float(np.percentile(m, 97.5)), 2)
@@ -46,10 +52,12 @@ def diff_ci(a, b):
     if paired:
         ids = sorted(a)
         d = np.array([b[i] - a[i] for i in ids])
+        _seed(d)
         idx = RNG.integers(0, len(d), (B, len(d)))
         m = d[idx].mean(1) * 100
     else:
         va, vb = np.array(list(a.values())), np.array(list(b.values()))
+        _seed(va, vb)
         m = (vb[RNG.integers(0, len(vb), (B, len(vb)))].mean(1) - va[RNG.integers(0, len(va), (B, len(va)))].mean(1)) * 100
     return round(float(np.percentile(m, 2.5)), 2), round(float(np.percentile(m, 97.5)), 2), paired, m
 
