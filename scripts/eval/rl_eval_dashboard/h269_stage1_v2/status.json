@@ -3,7 +3,5 @@
  "do_anything_now:wg_judge_thinking_t10_32k|32768": "running",
  "strongreject:sr_judge_thinking_t10_32k|32768": "running",
  "wildjailbreak:wg_judge_thinking_t10_32k|32768": "running",
- "wmdp:mcq_v2_t10_32k|32768": "running",
- "zebralogic:chat_v2_t10_32k|131072": "running",
- "omniscience:judge_v2_t10_32k|131072": "running"
+ "wmdp:mcq_v2_t10_32k|32768": "running"
 }
