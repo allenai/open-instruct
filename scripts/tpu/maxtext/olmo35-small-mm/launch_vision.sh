@@ -17,7 +17,7 @@ NAME=${1:?usage: launch_vision.sh NAME EXPORT_DIR}; MODEL=${2:?}; MODEL=${MODEL%
 OE=${OLMO_EVAL_DIR:-/root/olmo-eval-wt-mmsft}
 OLMO_CORE_SHA=${OLMO_CORE_SHA:-7074cf408a157b71c5c74fbc749c4a757e047367}
 WORKSPACE=${WORKSPACE:-ai2/olmo-instruct}; PRIORITY=${PRIORITY:-urgent}; CLUSTER=${CLUSTER:-ai2/holmes}
-GPUS=${GPUS:-4}; TIMEOUT=${TIMEOUT:-24h}; MIN_RUNTIME=${MIN_RUNTIME:-24h}
+GPUS=${GPUS:-4}; TIMEOUT=${TIMEOUT:-24h}; MIN_RUNTIME=${MIN_RUNTIME:-8h}  # holmes caps min_runtime at 8h
 GROUP=${GROUP:-olmo35-mmsft-eval}
 JOBS=${JOBS:-docs24 core vqa2 list}
 TOK=${OLMO35_TOKENIZER:-/weka/oe-training-default/jasonr/mmsft-eval/tokenizers/dolma2-tokenizer-olmo35-8b97170}
