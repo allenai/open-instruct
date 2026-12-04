@@ -175,6 +175,11 @@ if RL in ovec and "C18 final" in ovec:
 scores.sort(key=lambda r: (r["order"], MODELS.index(r["model"]), r["budget"] or 0))
 print("MMLU-Pro overall", [(r["model"], r["score"], r["score_lo"], r["score_hi"], r["caps_used"], r["items"]) for r in scores if r["eval"] == OV], [(r["delta"], r["delta_lo"], r["delta_hi"]) for r in rl if r["eval"] == OV])
 
+for rows_ in (scores, rl, gains):
+    for r_ in rows_:
+        if str(r_.get("spec", "")).startswith("mmlu_pro"):
+            r_["family"] = "MMLU-Pro"
+
 # ---- dev: H287's recorded dev and agentic read, update 373 minus C18 final
 DEV = [
     ("swebench_verified__vanillux_t10p95__tpl0aacc457_swesmith__d4__noeager__modal", "resolved", "SWE-bench Verified", "Agentic", "302 clean instances, 4 draws"),
@@ -209,15 +214,35 @@ DEV = [
     ("sdev_xstest__t10__sglang__tplc19108fc", "safety_judge", "XSTest", "Safety", ""),
 ]
 dev = []
+devvec = {}
 for i, (task, metric, name, group, note) in enumerate(DEV):
     a, z = latest[("H269", "c18", task, metric)], latest[("H287", "s1-end", task, metric)]
     try:
-        lo, hi, paired, _ = diff_ci(vec(a["per_example"]), vec(z["per_example"]))
+        va_, vz_ = vec(a["per_example"]), vec(z["per_example"]); devvec[name] = (va_, vz_)
+        lo, hi, paired, _ = diff_ci(va_, vz_)
     except Exception as e:
         print("no interval for", name, e); lo = hi = paired = None
     dev.append({"id": name, "eval": name, "group": group, "order": i, "unit": "%", "c18": round(a["value"] * 100, 2), "rl": round(z["value"] * 100, 2),
                 "delta": round((z["value"] - a["value"]) * 100, 2), "delta_lo": lo, "delta_hi": hi, "paired": paired, "items": z["n"],
                 "note": note, "status": "final", "clear": bool(lo is not None and (lo > 0 or hi < 0)), "eval_id": z.get("eval") or z.get("beaker"), "task": task, "metric": metric})
+
+# ---- families on the dev read: the unweighted mean of the member evals, with a bootstrap that resamples items within each member
+FAMS = [("HMMT", "HMMT ", "mean of the three sittings"), ("BFCL", "BFCL ", "mean of the 11 categories"), ("RULER+", "RULER+ ", "mean of the three lengths")]
+for fam, prefix, how in FAMS:
+    mem = [r for r in dev if r["eval"].startswith(prefix)]
+    for r in mem: r["family"] = fam
+    if len(mem) < 3 or any(r["eval"] not in devvec for r in mem):
+        print("no family row for", fam); continue
+    dists = [diff_ci(*devvec[r["eval"]])[3] for r in mem]
+    d = np.mean(dists, axis=0)
+    lo, hi = round(float(np.percentile(d, 2.5)), 2), round(float(np.percentile(d, 97.5)), 2)
+    c18, rlv = round(float(np.mean([r["c18"] for r in mem])), 2), round(float(np.mean([r["rl"] for r in mem])), 2)
+    capped = [r["eval"] for r in mem if r["note"] == "CAPPED"]
+    dev.append({"id": fam + " average", "eval": fam + " average", "group": mem[0]["group"], "order": mem[0]["order"] - 0.5, "unit": "%", "c18": c18, "rl": rlv,
+                "delta": round(rlv - c18, 2), "delta_lo": lo, "delta_hi": hi, "paired": all(r["paired"] for r in mem), "items": sum(r["items"] for r in mem),
+                "note": how + (", includes CAPPED " + ", ".join(capped) if capped else ""), "status": "final", "clear": bool(lo > 0 or hi < 0), "eval_id": "", "task": "", "metric": "",
+                "family": fam, "aggregate": True, "fam_only": True, "members": len(mem)})
+dev.sort(key=lambda r: r["order"])
 
 # ---- pending cells of update 373
 pending = [{"id": k, "eval": meta[k.split("|")[0]]["eval"], "order": meta[k.split("|")[0]]["order"], "cap": CAPS[int(k.split("|")[1])], "status": v}

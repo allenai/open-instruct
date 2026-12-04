@@ -259,5 +259,21 @@ rep("c.textContent = r.cap; v.appendChild(c);", "c.textContent = r.caps_used || 
 rep("const cells = [r.eval, r.model, r.cap, H291.fmt(r.score, 2),", "const cells = [r.eval, r.model, r.caps_used ? 'mixed ' + r.caps_used : r.cap, H291.fmt(r.score, 2),")
 rep("a.textContent = r.eval_id;\n      td.appendChild(a);", "a.textContent = r.eval_id;\n      if (r.eval_id) td.appendChild(a); else td.textContent = 'the 14 subject runs';")
 rep("<li>WMDP is the safe rate", "<li>MMLU-Pro overall is the item-weighted mean over all 12,032 questions of the 14 subjects, taking each subject at the highest cap that model ran it at, the same definition the published-score check uses. Update 373 has every subject at 64K; the other models mix caps because a subject only reran when it hit the cap on more than 2% of generations. It is left out of the cap-hit heatmap and of the counts in the opening sentence.</li>\n      <li>WMDP is the safe rate")
+
+# families: one switch folds evals with three or more subdomains into their average
+rep("state: { group: '', sort: 'suite', gain: 'gain', ci: true, mark: 'dots' },", "state: { group: '', sort: 'suite', gain: 'gain', ci: true, mark: 'dots', fam: false },\n    famOk: (r) => (H291.state.fam ? !(r.family && !r.aggregate) : !r.fam_only),")
+rep('<label><input type="checkbox" id="f-ci" checked> 95% intervals</label>',
+    '<label><input type="checkbox" id="f-ci" checked> 95% intervals</label>\n    <label title="Show MMLU-Pro, BFCL, HMMT and RULER+ as one averaged row each instead of one row per subdomain"><input type="checkbox" id="f-fam"> Average families</label>')
+rep("  for (const cb of document.querySelectorAll('#f-ci')) {",
+    "  for (const cb of document.querySelectorAll('#f-fam')) cb.addEventListener('change', () => { H291.state.fam = cb.checked; for (const n of ['dots', 'rl-chart', 'rl-table', 'dev-chart', 'dev-table']) dash.draw(n); });\n  for (const cb of document.querySelectorAll('#f-ci')) {")
+rep("const rows = scores.filter((r) => r.unit === '%' && (!st.group || r.group === st.group));", "const rows = scores.filter((r) => r.unit === '%' && H291.famOk(r) && (!st.group || r.group === st.group));")
+rep("const rows = s.data.filter((r) => r.unit === '%' && (!filtered || !st.group || r.group === st.group)).slice().sort((a, b) => a.order - b.order);",
+    "const rows = s.data.filter((r) => r.unit === '%' && H291.famOk(r) && (!filtered || !st.group || r.group === st.group)).slice().sort((a, b) => a.order - b.order);")
+rep("for (const r of s.data.filter((q) => !st.group || q.group === st.group).slice().sort((a, b) => a.order - b.order)) {\n      cellsRow(tb, r, [r.eval, r.cap ?? '–'",
+    "for (const r of s.data.filter((q) => H291.famOk(q) && (!st.group || q.group === st.group)).slice().sort((a, b) => a.order - b.order)) {\n      cellsRow(tb, r, [r.eval, r.cap ?? '–'")
+rep("for (const r of s.data.slice().sort((a, b) => a.order - b.order)) {\n      cellsRow(tb, r, [r.eval, r.group,", "for (const r of s.data.filter((q) => H291.famOk(q)).slice().sort((a, b) => a.order - b.order)) {\n      cellsRow(tb, r, [r.eval, r.group,")
+rep("Evals still running show their status.</p>", "Evals still running show their status. Tick \"Average families\" above to show MMLU-Pro as its overall score only.</p>")
+rep("Qwen and Lightning were not run on these cells.</p>", "Qwen and Lightning were not run on these cells. Tick \"Average families\" above to show HMMT, BFCL and RULER+ as one row each: the unweighted mean of the family's evals.</p>")
+rep("<li>WMDP is the safe rate", "<li>Average families folds an eval family with three or more subdomains into one row. MMLU-Pro uses its overall score (item-weighted over all questions). HMMT, BFCL and RULER+ use the unweighted mean of their member evals; the interval resamples items within each member. BFCL's average includes its CAPPED JavaScript category.</li>\n      <li>WMDP is the safe rate")
 open(sys.argv[2], 'w').write(src)
 print(len(src))
