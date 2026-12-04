@@ -301,5 +301,21 @@ rep('<input type="checkbox" id="f-fam"> Average families</label>', '<input type=
 rep("  for (const cb of document.querySelectorAll('#f-fam'))",
     "  for (const cb of document.querySelectorAll('.f-model')) cb.addEventListener('change', () => { if (cb.checked) H291.state.off.delete(cb.dataset.model); else H291.state.off.add(cb.dataset.model); for (const n of ['dots', 'heat', 'gain', 'omni', 'table']) dash.draw(n); });\n  for (const cb of document.querySelectorAll('#f-fam'))")
 rep("const rows = s.data.filter((r) => !st.group || r.group === st.group).slice()\n      .sort(", "const rows = s.data.filter((r) => !st.off.has(r.model) && (!st.group || r.group === st.group)).slice()\n      .sort(")
+# ---- a sixth model from Chris's H291 rows: Gemma 4 26B A4B (32K, vLLM)
+G4 = 'Gemma 4 26B A4B'
+rep('--h291-m4: #c2660a; }', '--h291-m4: #c2660a; --h291-m5: #0f8f8f; }')
+rep('--h291-m4: #e0943a; }', '--h291-m4: #e0943a; --h291-m5: #2fb5b5; }', 0)
+rep(f"'Nemotron 3.5 Lightning', '{O31}'],\n    get models()", f"'Nemotron 3.5 Lightning', '{O31}', '{G4}'],\n    get models()")
+rep(f"'{O31}': 'Olmo 3.1' }},", f"'{O31}': 'Olmo 3.1', '{G4}': 'Gemma 4' }},")
+rep(f"'Nemotron 3.5 Lightning', '{RL}', '{O31}'].indexOf(model) + ')',", f"'Nemotron 3.5 Lightning', '{RL}', '{O31}', '{G4}'].indexOf(model) + ')',")
+rep('style="fill: var(--h291-m4)"></rect></svg>Olmo 3.1 32B Think</span>',
+    'style="fill: var(--h291-m4)"></rect></svg>Olmo 3.1 32B Think</span>\n      <span><svg width="12" height="12"><rect x="1" y="1" width="10" height="10" rx="2" style="fill: var(--h291-m5)"></rect></svg>Gemma 4 26B A4B</span>')
+rep('<th class="num" data-field="olmo31">Olmo 3.1 32B</th>', '<th class="num" data-field="olmo31">Olmo 3.1 32B</th><th class="num" data-field="gemma4">Gemma 4 26B</th>')
+rep("r.olmo31 == null ? '–' : H291.fmt(r.olmo31, 2) + ' (' + r.olmo31_cap + ')', r.status === 'final'", "r.olmo31 == null ? '–' : H291.fmt(r.olmo31, 2) + ' (' + r.olmo31_cap + ')', r.gemma4 == null ? '–' : H291.fmt(r.gemma4, 2) + ' (' + r.gemma4_cap + ')', r.status === 'final'")
+rep("[2, 3, 4, 5, 6, 7, 8], 4);", "[2, 3, 4, 5, 6, 7, 8, 9], 4);")
+rep("...(r.olmo31 != null ? [['Olmo 3.1 32B', H291.fmt(r.olmo31, 2) + '% at ' + r.olmo31_cap]] : []),", "...(r.olmo31 != null ? [['Olmo 3.1 32B', H291.fmt(r.olmo31, 2) + '% at ' + r.olmo31_cap]] : []), ...(r.gemma4 != null ? [['Gemma 4 26B', H291.fmt(r.gemma4, 2) + '% at ' + r.gemma4_cap]] : []),")
+rep('data-model="Olmo 3.1 32B Think" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m4)"></rect></svg> Olmo 3.1 32B</label>',
+    'data-model="Olmo 3.1 32B Think" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m4)"></rect></svg> Olmo 3.1 32B</label>\n    <label><input type="checkbox" class="f-model" data-model="Gemma 4 26B A4B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m5)"></rect></svg> Gemma 4 26B</label>')
+rep("<li>WMDP is the safe rate", "<li>Gemma 4 26B A4B's rows are H291's, run by Chris at the 32K cap and served with vLLM (the other models here use SGLang). Its StrongREJECT, WildJailbreak and DAN cells use the judge spec without the thinking variant.</li>\n      <li>WMDP is the safe rate")
 open(sys.argv[2], 'w').write(src)
 print(len(src))

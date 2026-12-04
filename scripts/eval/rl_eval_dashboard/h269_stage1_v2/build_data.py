@@ -13,8 +13,9 @@ RL = "Stage-1 RL (u373)"
 ARMS = {("H269", "c18"): "C18 final", ("H287", "s1-end"): RL,
         ("H291", "peer-qwen3.6-35b-a3b"): "Qwen3.6-35B-A3B",
         ("H291", "peer-nvidia-nemotron-3.5-lightning-30b-a3b-bf16"): "Nemotron 3.5 Lightning",
-        ("H291", "peer-olmo-3.1-32b-think"): "Olmo 3.1 32B Think"}
-MODELS = ["C18 final", RL, "Qwen3.6-35B-A3B", "Nemotron 3.5 Lightning", "Olmo 3.1 32B Think"]
+        ("H291", "peer-olmo-3.1-32b-think"): "Olmo 3.1 32B Think",
+        ("H291", "peer-gemma-4-26b-a4b-it"): "Gemma 4 26B A4B"}
+MODELS = ["C18 final", RL, "Qwen3.6-35B-A3B", "Nemotron 3.5 Lightning", "Olmo 3.1 32B Think", "Gemma 4 26B A4B"]
 CAPS = {32768: "32K", 65536: "64K", 131072: "128K"}
 
 chris = json.load(open(CHRIS))["rows"]
@@ -61,10 +62,12 @@ for (hyp, arm, task, metric), r in latest.items():
     if "__b" in name:
         name, b = name.rsplit("__b", 1); budget = int(b)
     name = name.replace("__tplc19108fc", "")
-    assert name.endswith("__sglang"), task
-    spec = name[: -len("__sglang")].replace("__", ":")
+    assert name.endswith(("__sglang", "__vllm")), task
+    spec = name.rsplit("__", 1)[0].replace("__", ":")
+    if spec not in meta and spec.replace("_judge:t10", "_judge_thinking_t10") in meta:
+        spec = spec.replace("_judge:t10", "_judge_thinking_t10")  # Gemma 4's safety cells: the non-thinking judge spec
     if spec not in meta:
-        continue
+        print("skipped spec", ARMS[(hyp, arm)], spec); continue
     c = cells.setdefault((ARMS[(hyp, arm)], spec, budget), {})
     kind = "cap" if metric.startswith("cap_hit@") else "noans" if metric == "no_answer_rate" else "score"
     c[kind] = r
@@ -138,8 +141,8 @@ for spec, m in sorted(meta.items(), key=lambda kv: kv[1]["order"]):
     def best(model):
         rs = [r for r in scores if r["model"] == model and r["spec"] == spec]
         return max(rs, key=lambda r: r["budget"]) if rs else None
-    q, l, o = best("Qwen3.6-35B-A3B"), best("Nemotron 3.5 Lightning"), best("Olmo 3.1 32B Think")
-    row = {"id": m["eval"], **m, "status": pend(spec) or ("final" if common else "not run"), "olmo31": o and o["score"], "olmo31_cap": o and o["cap"],
+    q, l, o, ge = best("Qwen3.6-35B-A3B"), best("Nemotron 3.5 Lightning"), best("Olmo 3.1 32B Think"), best("Gemma 4 26B A4B")
+    row = {"id": m["eval"], **m, "status": pend(spec) or ("final" if common else "not run"), "olmo31": o and o["score"], "olmo31_cap": o and o["cap"], "gemma4": ge and ge["score"], "gemma4_cap": ge and ge["cap"],
            "qwen": q and q["score"], "qwen_cap": q and q["cap"], "lightning": l and l["score"], "lightning_cap": l and l["cap"]}
     if common:
         b = common[-1]
@@ -173,8 +176,8 @@ for model in MODELS:
 if RL in ovec and "C18 final" in ovec:
     lo, hi, paired, _ = diff_ci(ovec["C18 final"], ovec[RL])
     g = lambda m: next((r for r in scores if r["model"] == m and r["eval"] == OV), None)
-    a, z, q, l, o = g("C18 final"), g(RL), g("Qwen3.6-35B-A3B"), g("Nemotron 3.5 Lightning"), g("Olmo 3.1 32B Think")
-    rl.append({"id": OV, "olmo31": o and o["score"], "olmo31_cap": o and o["caps_used"], "spec": a["spec"], "eval": OV, "group": "MMLU-Pro", "unit": "%", "order": 6.5, "status": "final", "aggregate": True,
+    a, z, q, l, o, ge = g("C18 final"), g(RL), g("Qwen3.6-35B-A3B"), g("Nemotron 3.5 Lightning"), g("Olmo 3.1 32B Think"), g("Gemma 4 26B A4B")
+    rl.append({"id": OV, "olmo31": o and o["score"], "olmo31_cap": o and o["caps_used"], "gemma4": ge and ge["score"], "gemma4_cap": ge and ge["caps_used"], "spec": a["spec"], "eval": OV, "group": "MMLU-Pro", "unit": "%", "order": 6.5, "status": "final", "aggregate": True,
                "qwen": q and q["score"], "qwen_cap": q and q["caps_used"], "lightning": l and l["score"], "lightning_cap": l and l["caps_used"],
                "cap": "mixed", "c18": a["score"], "rl": z["score"], "delta": round(z["score"] - a["score"], 2), "delta_lo": lo, "delta_hi": hi, "paired": paired,
                "c18_cap_hit": None, "rl_cap_hit": None, "items": z["items"], "clear": bool(lo > 0 or hi < 0)})
