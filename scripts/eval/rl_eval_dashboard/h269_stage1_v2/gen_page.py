@@ -513,7 +513,7 @@ src = src[:_i] + r"""  const oursChart = (el) => {
     if (!series.length) { el.textContent = change ? 'Tick stage-1 or stage-2 RL to see its change from SFT.' : 'Tick a model to see its scores.'; return; }
     // Layout lines: a header per suite when both are shown, then one line per eval.
     const lines = sets.flatMap(([name, rs]) => [...(sets.length > 1 ? [{ head: name }] : []), ...rs.map((r) => ({ r }))]);
-    const W = Math.max(280, el.clientWidth), narrow = W < 560, rowH = 26, top = 44, bottom = 26, H = top + lines.length * rowH + bottom, right = 52;
+    const W = Math.max(280, el.clientWidth), narrow = W < 560, rowH = 38, top = 44, bottom = 26, H = top + lines.length * rowH + bottom, right = 52;
     const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img')
       .attr('aria-label', change ? 'Change from the SFT checkpoint on each eval, in points, with 95% intervals' : 'Score of the SFT checkpoint, stage-1 RL and stage-2 RL on each eval, in percent, with 95% intervals');
     const short = (t) => t.replace(' (8 draws, extra)', '').replace('MMLU-Pro ', 'MMLU-Pro ').replace('FrontierScience', 'FrontierSci.').replace('LiveCodeBench', 'LCB').replace('Terminal-Bench', 'TB').replace('creative writing', 'creative').replace('hard prompts', 'hard').replace('multi-turn', 'MT').replace(' (loose)', '');
@@ -555,8 +555,7 @@ src = src[:_i] + r"""  const oursChart = (el) => {
       svg.append('text').attr('class', 'lab').attr('x', labW).attr('y', y).attr('dy', '0.35em').attr('text-anchor', 'end').text(labs[i]).append('title').text(r.eval);
       const pts = series.map((s) => ({ s, v: s.v(r), ci: s.ci(r) })).filter((p) => p.v != null);
       if (!pts.length) { svg.append('text').attr('class', 'lab').attr('x', x0 + 4).attr('y', y).attr('dy', '0.35em').style('font-style', 'italic').text(r.status && r.status !== 'final' ? r.status : 'not run'); return; }
-      if (!change && pts.length > 1) plot.append('line').attr('x1', x(d3.min(pts, (p) => p.v))).attr('x2', x(d3.max(pts, (p) => p.v))).attr('y1', y).attr('y2', y).style('stroke', 'var(--color-fg-muted)').style('stroke-width', 1).style('opacity', 0.4);
-      const step = pts.length > 1 ? Math.min(6, (rowH - 10) / (pts.length - 1)) : 0;
+      const step = pts.length > 1 ? Math.min(10, (rowH - 14) / (pts.length - 1)) : 0;
       pts.forEach((p, j) => {
         const yy = y + (j - (pts.length - 1) / 2) * step, c = H291.mcolor(p.s.m);
         if (st.ci && p.ci) plot.append('line').attr('x1', x(p.ci[0])).attr('x2', x(p.ci[1])).attr('y1', yy).attr('y2', yy).style('stroke', c).style('stroke-width', 2).style('opacity', 0.4);
