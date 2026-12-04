@@ -606,7 +606,7 @@ _peers = [('qwen', 'Qwen3.6-35B-A3B', 'Qwen3.6', 'm1'), ('lightning', 'Nemotron 
 rep("{ k: 's2', m: 'Stage-2 RL (u200)', name: 'Stage-2 RL (update 200)' }];", "{ k: 's2', m: 'Stage-2 RL (u200)', name: 'Stage-2 RL (update 200)' }, " + ", ".join("{ k: '%s', m: '%s', name: '%s', peer: true }" % (k, m, n) for k, m, n, c in _peers) + "];")
 rep("ours: { view: 'scores', suite: 'test', off: new Set() } },", "ours: { view: 'scores', suite: 'test', off: new Set([" + ", ".join("'%s'" % m for k, m, n, c in _peers) + "]) } },")
 _s2lab = '<label><input type="checkbox" class="o-model" data-model="Stage-2 RL (u200)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m6)"></rect></svg> Stage-2 RL (update 200)</label>'
-rep(_s2lab, _s2lab + "".join('\n      <label><input type="checkbox" class="o-model" data-model="%s"> <svg width="12" height="12" aria-hidden="true"><path d="M6,0.5 L11.5,6 L6,11.5 L0.5,6 Z" style="fill: var(--h291-%s)"></path></svg> %s</label>' % (m, c, n) for k, m, n, c in _peers))
+rep(_s2lab, _s2lab + "".join('\n      <label><input type="checkbox" class="o-model" data-model="%s"> <svg width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" style="fill: var(--h291-%s)"></rect></svg> %s</label>' % (m, c, n) for k, m, n, c in _peers))
 rep("? ms.filter((m) => m.k !== 'c18').map(", "? ms.filter((m) => m.k === 'rl' || m.k === 's2').map(")
 rep("narrow = W < 560, rowH = 38, top = 44,", "narrow = W < 560, rowH = Math.max(38, 14 + 8 * series.length), top = 44,")
 rep("          ['Stage 1 minus SFT', sg(r.delta)", "          ...OM.filter((m) => m.peer && r[m.k] != null).map((m) => [m.name, H291.fmt(r[m.k], 2) + u + (r[m.k + '_cap'] ? ' at ' + r[m.k + '_cap'] : '')]),\n          ['Stage 1 minus SFT', sg(r.delta)")
@@ -618,10 +618,13 @@ rep("[['o-view', 'view'], ['o-suite', 'suite']]", "[['o-view', 'view'], ['o-suit
 rep("rowH = Math.max(38, 14 + 8 * series.length), top = 44,", "bars = o.mark === 'bars', rowH = Math.max(38, 14 + (bars ? 11 : 8) * series.length), top = 44,")
 rep("      const step = pts.length > 1 ? Math.min(10, (rowH - 14) / (pts.length - 1)) : 0;\n      pts.forEach((p, j) => {\n        const yy = y + (j - (pts.length - 1) / 2) * step, c = H291.mcolor(p.s.m);\n",
     "      const step = pts.length > 1 ? Math.min(bars ? 12 : 10, (rowH - 14) / (pts.length - 1)) : 0;\n      pts.forEach((p, j) => {\n        const yy = y + (j - (pts.length - 1) / 2) * step, c = H291.mcolor(p.s.m);\n        if (bars) { const bh = pts.length > 1 ? Math.max(4, step - 2) : 12, z = x(0); plot.append('rect').attr('x', Math.min(z, x(p.v))).attr('y', yy - bh / 2).attr('width', Math.max(1, Math.abs(x(p.v) - z))).attr('height', bh).attr('rx', 1.5).style('fill', c).style('opacity', 0.85); return; }\n")
-# First chart: our checkpoints are circles, peer models are diamonds (lighter bars in the bar view).
+# First chart: our checkpoints are circles, peer models are squares (lighter bars in the bar view).
 rep("        plot.append('circle').attr('cx', x(p.v)).attr('cy', yy).attr('r', 4).style('fill', solid ? c : 'var(--color-panel)').style('stroke', c).style('stroke-width', 1.5);",
     "        if (p.s.peer) plot.append('path').attr('transform', `translate(${x(p.v)},${yy})`).attr('d', d3.symbol().type(d3.symbolSquare).size(56)()).style('fill', c).style('stroke', 'var(--color-panel)').style('stroke-width', 1);\n        else plot.append('circle').attr('cx', x(p.v)).attr('cy', yy).attr('r', 4).style('fill', solid ? c : 'var(--color-panel)').style('stroke', c).style('stroke-width', 1.5);")
 rep(".attr('rx', 1.5).style('fill', c).style('opacity', 0.85); return; }", ".attr('rx', 1.5).style('fill', c).style('opacity', p.s.peer ? 0.45 : 0.9); return; }")
-rep("Tick a peer model to add its score", "Our checkpoints are circles; peer models are diamonds (lighter bars in the bar view). Tick a peer model to add its score")
+rep("Tick a peer model to add its score", "Our checkpoints are circles; peer models are squares (lighter bars in the bar view). Tick a peer model to add its score")
+# First chart's checkbox row: round swatches for our checkpoints.
+src, _n = re.subn(r'(class="o-model" data-model="(?:C18 final|Stage-1 RL \(u373\)|Stage-2 RL \(u200\))" checked> <svg width="10" height="10" aria-hidden="true">)<rect width="10" height="10" rx="2" (style="fill: var\(--h291-m\d\)")></rect>', r'\1<circle cx="5" cy="5" r="5" \2></circle>', src)
+assert _n == 3, _n
 open(sys.argv[2], 'w').write(src)
 print(len(src))
