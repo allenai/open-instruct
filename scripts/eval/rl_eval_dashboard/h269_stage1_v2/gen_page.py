@@ -492,5 +492,95 @@ _chart = r"""
 resub(r"  dash\.draw\('rl-chart', deltaChart\('rl'.*?\n  dash\.draw\('dev-chart', deltaChart\('dev'[^\n]*\n", _chart.lstrip('\n'))
 rep("<li>WMDP is the safe rate", "<li>In the first chart, the Omniscience index is left out because it is not a percentage; it has its own section. With \"Change from SFT\", a filled mark is a change whose 95% interval excludes zero. The dev and agentic rows have no per-score intervals recorded, only the interval on the difference.</li>\n      <li>WMDP is the safe rate")
 rep("short: { 'C18 final': 'C18 final', 'Stage-1 RL (u373)': 'RL u373', 'Stage-2 RL (u200)': 'RL s2 u200',", "short: { 'C18 final': 'SFT (C18)', 'Stage-1 RL (u373)': 'RL stage 1', 'Stage-2 RL (u200)': 'RL stage 2 u200',")
+# ---- first chart rebuilt: measured label gutter, clipped plot, suite headers; pending and Omniscience sections removed
+rep('<details class="card fold" id="pending">', '<details class="card fold" id="pending" hidden>')
+rep('<section class="card" id="omni">', '<section class="card" id="omni" hidden>')
+rep("  .h291 details.fold { font-size: inherit; color: inherit; }", "  .h291 [hidden] { display: none !important; }\n  .h291 details.fold { font-size: inherit; color: inherit; }")
+_i = src.index("  const oursChart = (el) => {"); _j = src.index("  dash.draw('rl-chart', oursChart);")
+src = src[:_i] + r"""  const oursChart = (el) => {
+    const a = dash.data('rl'), b = dash.data('dev');
+    if (a.status !== 'ok' || b.status !== 'ok') { el.replaceChildren(); el.textContent = a.status === 'error' || b.status === 'error' ? 'The scores failed to load.' : '—'; el.classList.toggle('dash-skeleton', a.status === 'loading' || b.status === 'loading'); return; }
+    el.classList.remove('dash-skeleton');
+    const st = H291.state, o = st.ours, change = o.view === 'change';
+    const pick = (rows, suite, filtered) => rows.filter((r) => (r.unit === '%' || change) && H291.famOk(r) && (!filtered || !st.group || r.group === st.group)).slice().sort((p, q) => p.order - q.order).map((r) => ({ ...r, suite }));
+    const sets = [...(o.suite !== 'dev' ? [['Test suite', pick(a.data, 'Test suite', true)]] : []), ...(o.suite !== 'test' ? [['Dev and agentic evals', pick(b.data, 'Dev and agentic', false)]] : [])].filter(([, rs]) => rs.length);
+    el.replaceChildren();
+    if (!sets.length) { el.textContent = 'No eval in this group.'; return; }
+    const ms = OM.filter((m) => !o.off.has(m.m));
+    const series = change
+      ? ms.filter((m) => m.k !== 'c18').map((m) => ({ ...m, v: (r) => (m.k === 'rl' ? r.delta : r.s2c_delta), ci: (r) => (m.k === 'rl' ? (r.delta_lo == null ? null : [r.delta_lo, r.delta_hi]) : (r.s2c_lo == null ? null : [r.s2c_lo, r.s2c_hi])) }))
+      : ms.map((m) => ({ ...m, v: (r) => r[m.k], ci: (r) => r[m.k + '_ci'] }));
+    if (!series.length) { el.textContent = change ? 'Tick stage-1 or stage-2 RL to see its change from SFT.' : 'Tick a model to see its scores.'; return; }
+    // Layout lines: a header per suite when both are shown, then one line per eval.
+    const lines = sets.flatMap(([name, rs]) => [...(sets.length > 1 ? [{ head: name }] : []), ...rs.map((r) => ({ r }))]);
+    const W = Math.max(280, el.clientWidth), narrow = W < 560, rowH = 26, top = 44, bottom = 26, H = top + lines.length * rowH + bottom, right = 52;
+    const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img')
+      .attr('aria-label', change ? 'Change from the SFT checkpoint on each eval, in points, with 95% intervals' : 'Score of the SFT checkpoint, stage-1 RL and stage-2 RL on each eval, in percent, with 95% intervals');
+    const short = (t) => t.replace(' (8 draws, extra)', '').replace('MMLU-Pro ', 'MMLU-Pro ').replace('FrontierScience', 'FrontierSci.').replace('LiveCodeBench', 'LCB').replace('Terminal-Bench', 'TB').replace('creative writing', 'creative').replace('hard prompts', 'hard').replace('multi-turn', 'MT').replace(' (loose)', '');
+    const name = (r) => (narrow ? short(r.eval) : r.eval.replace(' (8 draws, extra)', ' ×8')) + (r.unit !== '%' ? ' (index points)' : '') + (r.note === 'CAPPED' ? ' *' : '');
+    // Measure the labels so the gutter fits the longest one and nothing is cut off or drawn over.
+    const probe = svg.append('text').attr('class', 'lab').style('visibility', 'hidden');
+    const tw = (t) => { probe.text(t); return probe.node().getComputedTextLength() || t.length * 6.5; };
+    const maxLab = Math.floor(W * (narrow ? 0.42 : 0.3));
+    const fit = (t) => { if (tw(t) <= maxLab) return t; let s = t; while (s.length > 4 && tw(s + '…') > maxLab) s = s.slice(0, -1); return s + '…'; };
+    const labs = lines.map((l) => (l.r ? fit(name(l.r)) : null));
+    const labW = Math.ceil(Math.min(maxLab, d3.max(labs.filter(Boolean), tw))) + 14;
+    probe.remove();
+    const x0 = labW + 8, x1 = Math.max(x0 + 100, W - right);
+    const vals = lines.flatMap((l) => (l.r ? series.flatMap((s) => [s.v(l.r), ...((st.ci && s.ci(l.r)) || [])]) : [])).filter((v) => v != null);
+    const x = change ? d3.scaleLinear().domain(d3.extent([-2, 2, ...vals])).nice().range([x0, x1]) : d3.scaleLinear().domain([0, 100]).range([x0, x1]);
+    const cid = 'ours-clip-' + (H291.clipN = (H291.clipN || 0) + 1);
+    svg.append('clipPath').attr('id', cid).append('rect').attr('x', x0 - 6).attr('y', 0).attr('width', x1 - x0 + 12).attr('height', H);
+    const tip = H291.tip(el);
+    const nt = x1 - x0 < 300 ? 5 : 10, tf = change ? (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) : (v) => v;
+    const y0 = top - 6, y1 = H - bottom + 6;
+    svg.append('g').attr('class', 'grid').selectAll('line').data(x.ticks(nt)).join('line').attr('x1', x).attr('x2', x).attr('y1', y0).attr('y2', y1);
+    if (change) svg.append('line').attr('class', 'zero').attr('x1', x(0)).attr('x2', x(0)).attr('y1', y0).attr('y2', y1);
+    svg.append('g').attr('transform', `translate(0,${y0})`).call(d3.axisTop(x).ticks(nt).tickFormat(tf).tickSize(0).tickPadding(6)).call((g) => g.select('.domain').remove());
+    svg.append('g').attr('transform', `translate(0,${y1})`).call(d3.axisBottom(x).ticks(nt).tickFormat(tf).tickSize(0).tickPadding(6)).call((g) => g.select('.domain').remove());
+    svg.append('text').attr('class', 'lab').attr('x', W - 2).attr('y', 10).attr('text-anchor', 'end').style('font-size', '10px').text('S1 − SFT');
+    const plot = svg.append('g').attr('clip-path', `url(#${cid})`);
+    let lastGroup = null;
+    lines.forEach((l, i) => {
+      const y = top + i * rowH + rowH / 2;
+      if (l.head) {
+        svg.append('rect').attr('x', 0).attr('y', y - rowH / 2 + 2).attr('width', W).attr('height', rowH - 4).attr('rx', 3).style('fill', 'var(--color-border-line)').style('opacity', 0.45);
+        svg.append('text').attr('class', 'lab').attr('x', 8).attr('y', y).attr('dy', '0.35em').style('font-weight', 600).style('fill', 'var(--color-fg)').text(l.head);
+        lastGroup = null; return;
+      }
+      const r = l.r, capped = r.note === 'CAPPED';
+      // Group separators stay inside the plot, clear of the labels.
+      if (lastGroup !== null && r.group !== lastGroup) svg.append('line').attr('x1', x0 - 6).attr('x2', x1 + 6).attr('y1', y - rowH / 2).attr('y2', y - rowH / 2).style('stroke', 'var(--color-border-line)');
+      lastGroup = r.group;
+      svg.append('text').attr('class', 'lab').attr('x', labW).attr('y', y).attr('dy', '0.35em').attr('text-anchor', 'end').text(labs[i]).append('title').text(r.eval);
+      const pts = series.map((s) => ({ s, v: s.v(r), ci: s.ci(r) })).filter((p) => p.v != null);
+      if (!pts.length) { svg.append('text').attr('class', 'lab').attr('x', x0 + 4).attr('y', y).attr('dy', '0.35em').style('font-style', 'italic').text(r.status && r.status !== 'final' ? r.status : 'not run'); return; }
+      if (!change && pts.length > 1) plot.append('line').attr('x1', x(d3.min(pts, (p) => p.v))).attr('x2', x(d3.max(pts, (p) => p.v))).attr('y1', y).attr('y2', y).style('stroke', 'var(--color-fg-muted)').style('stroke-width', 1).style('opacity', 0.4);
+      const step = pts.length > 1 ? Math.min(6, (rowH - 10) / (pts.length - 1)) : 0;
+      pts.forEach((p, j) => {
+        const yy = y + (j - (pts.length - 1) / 2) * step, c = H291.mcolor(p.s.m);
+        if (st.ci && p.ci) plot.append('line').attr('x1', x(p.ci[0])).attr('x2', x(p.ci[1])).attr('y1', yy).attr('y2', yy).style('stroke', c).style('stroke-width', 2).style('opacity', 0.4);
+        const solid = !change || (p.ci && (p.ci[0] > 0 || p.ci[1] < 0) && !capped);
+        plot.append('circle').attr('cx', x(p.v)).attr('cy', yy).attr('r', 4).style('fill', solid ? c : 'var(--color-panel)').style('stroke', c).style('stroke-width', 1.5);
+      });
+      if (r.delta != null) svg.append('text').attr('class', 'lab').attr('x', W - 2).attr('y', y).attr('dy', '0.35em').attr('text-anchor', 'end').style('font-variant-numeric', 'tabular-nums').style('fill', capped || !r.clear ? null : r.delta > 0 ? 'var(--h291-up)' : 'var(--h291-down)').text(sg(r.delta, 1));
+      const u = r.unit === '%' ? '%' : '';
+      svg.append('rect').attr('x', 0).attr('y', y - rowH / 2).attr('width', W).attr('height', rowH).style('fill', 'transparent')
+        .on('pointerenter pointermove', (e) => tip.show(e, [
+          [r.eval, null], [null, r.suite + (r.cap ? ', ' + r.cap + ' cap' : ''), true],
+          ['SFT (C18 final)', H291.fmt(r.c18, 2) + u], ['Stage-1 RL', H291.fmt(r.rl, 2) + u],
+          ...(r.s2 != null ? [['Stage-2 RL u200', H291.fmt(r.s2, 2) + u + (r.s2_cap ? ' at ' + r.s2_cap : '')]] : []),
+          ['Stage 1 minus SFT', sg(r.delta) + ' points' + (r.delta_lo != null ? ' (' + sg(r.delta_lo) + ' to ' + sg(r.delta_hi) + ')' : '')],
+          ...(r.s2_delta != null ? [['Stage 2 minus stage 1', sg(r.s2_delta) + ' points (' + sg(r.s2_lo) + ' to ' + sg(r.s2_hi) + ')']] : []),
+          ...(r.s2c_delta != null ? [['Stage 2 minus SFT', sg(r.s2c_delta) + ' points (' + sg(r.s2c_lo) + ' to ' + sg(r.s2c_hi) + ')']] : []),
+          ...(r.items != null ? [['Items', d3.format(',')(r.items)]] : []),
+          ...(capped ? [[null, 'CAPPED: cap-hit rates differ by more than 15 points, so this row decides nothing', true]] : []),
+        ]))
+        .on('pointerleave', () => tip.hide());
+    });
+  };
+""" + src[_j:]
+rep("The number at the right is stage-1 RL minus SFT, in points.</p>", "The number at the right (S1 − SFT) is stage-1 RL minus SFT, in points. The Omniscience index is not a percentage, so it appears only under \"Change from SFT\" and in the table.</p>")
+rep("In the first chart, the Omniscience index is left out because it is not a percentage; it has its own section.", "In the first chart, the Omniscience index is left out of the Scores view because it is not a percentage (it runs from −100 to 100); it appears under \"Change from SFT\" and in the tables.")
 open(sys.argv[2], 'w').write(src)
 print(len(src))
