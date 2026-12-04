@@ -43,6 +43,7 @@ Files: `job.sh` (job body), `phase_a_sglang.py` (server, smoke, template check, 
 | qwen4-smoke-2 `01M8ZVPKA94P558JR55HYAP0FP` | phase A with `--kv-cache-dtype bfloat16` | phase A ok. Phase B failed: transformers 5.26 tried to fetch Hub kernels offline; fixed with `USE_HUB_KERNELS=NO`. |
 | qwen4-smoke-3 `01M8ZWW4AE16BP915BWQECQNAR` | phase B only: HF bf16 on both runs' ids | ok |
 | qwen4-smoke-4 `01M8ZXRBX9XCB4V5ZDYRD71W0B` | phase B only: HF bf16 and fp32, per position | ok |
+| qwen4-smoke-5 `01M8ZZ76H73HQ214TXQ2QHFD38` | HTTP eval path: image server + olmo-eval client, AIME 2025 | ok, see "olmo-eval over HTTP" |
 
 ## Smoke (measured)
 
@@ -119,7 +120,7 @@ up over long generations.
 4. Thinking is on by default (effort `high`, `preserve_thinking` on). Sampling defaults come from
    `generation_config.json` (T 1.0, top-p 0.95, top-k 20; the server uses `sampling_defaults=model`).
 
-## Driving this image from olmo-eval (not done; inferred from olmo-eval source at cec0363, not 42ec92aa)
+## Driving this image with olmo-eval's inline SGLang provider (not done; superseded by the HTTP path below)
 
 - olmo-eval's SGLang provider starts an inline `sglang.Engine`, not the HTTP server, so the
   `qwen4` reasoning parser is not used. Its `_format_prompt` renders `apply_chat_template(...,
@@ -135,7 +136,136 @@ up over long generations.
   in this image, which has not been tried.
 - Reference flags that olmo-eval passes worked here as server flags. `profile=generic` was not tested.
 
-## Not verified
+## olmo-eval over HTTP (qwen4-smoke-5, measured)
+
+Files: `eval_job.sh` (job body), `probe_http.py` (direct HTTP checks), `summarize_eval.py`,
+`make_eval_job.py`, `qwen4-smoke-5.yaml`.
+
+**Setup.** The image's own server, unchanged (`pip freeze` of `/opt/sglang` is identical before and
+after the job):
+
+```
+python3 -m sglang.launch_server --model-path <snapshot 849378c8> --trust-remote-code \
+  --reasoning-parser qwen4 --tool-call-parser qwen4 --tp-size 1 --dtype bfloat16 \
+  --context-length 262144 --mem-fraction-static 0.8 --max-running-requests 256 \
+  --chunked-prefill-size 8192 --disable-radix-cache --host 127.0.0.1 --port 30000 \
+  --served-model-name Qwen/Qwen4-35B-A3B --log-level info --cuda-graph-backend-prefill disabled \
+  --disable-flashinfer-autotune --moe-runner-backend triton --kv-cache-dtype bfloat16 \
+  --sampling-defaults openai
+```
+
+`--sampling-defaults openai` is the one flag beyond the smoke runs. Without it the chat endpoint fills
+fields a request leaves out from `generation_config.json`, which adds top-k 20. olmo-eval's HTTP
+provider does not send top-k, while its inline SGLang provider, which the peers ran on, sends top-k -1.
+With the flag, the server log has no "default chat sampling params" line.
+
+olmo-eval-internal `42ec92aace54cc988145fcc2b68fda742f7e5421` (the requested revision) is installed with
+the `clients` extra only. It goes into a uv venv built from the image's base interpreter, which has
+no torch. uv itself is in a `--target` directory. The install took about 20 s. No olmo-eval code was
+changed, and no patch was applied.
+
+```
+olmo-eval run --no-upload -m Qwen/Qwen4-35B-A3B -O /results/oe --harness default \
+  -o provider.kind=vllm_server -o provider.base_url=http://127.0.0.1:30000/v1 \
+  -o provider.max_concurrency=64 \
+  -t aime_2025:pass_at_32_v2_t10_32k -o thinking_prefilled=false
+```
+
+**Why `thinking_prefilled=false`.** The v2 spec sets `thinking_prefilled=auto`. Against an HTTP server,
+auto asks `/tokenize` and `/detokenize` whether the prompt ends in `<think>`. It reads `/detokenize`'s
+`prompt` field and the `token_strs` from `/tokenize`, which are vLLM's response shapes. This SGLang
+returns `{"text": ...}`, skips special tokens by default (so `<think>` disappears) and has no
+`token_strs`; `probe.json` records all of this. As a result, every output is recorded with an unknown
+trace state and the task scores nothing (`ScoringIncompleteError`; reproduced against a stand-in
+server). There is a second gap: the image's server ignored `return_token_ids` (no `token_ids` on any
+choice), so an unclosed single-token `</think>` would still be "unknown".
+
+Override `false` means the scored text is taken as the answer unless it holds think tags itself. That
+holds here because the server's reasoning parser does the split, so `content` carries only the text
+after `</think>`. A trace cut off at max_tokens comes back with empty `content` and is scored as no
+answer, which is what v2 intends. Override `false` is the right setting for an HTTP server with a
+reasoning parser. It is not right for a raw-text provider.
+
+**Checks on real outputs.**
+- Probe: 12 draws, two AIME 2024 problems at 32,768 tokens plus 4 at 1,024 tokens. Every draw with
+  non-empty `content` had `</think>` among its logprob tokens. No `content` held a think tag. The one
+  draw that hit 1,024 tokens had closed its trace, and its `content` is the start of a worked solution
+  that was cut off. Reasoning traces are short (300-1,600 chars), and `content` is a full written
+  solution of about 1,000 chars.
+- Eval: no scored text holds `<think>` or `</think>` (0/960). All 74 empty texts finished on `length`
+  (trace never closed). 6 `length` draws have text: a closed trace and a truncated answer.
+  Sampled transcripts open with "## Setting Up", followed by a derivation and `\boxed{}`. Phrases such
+  as "I need to" or "let me" (18 draws) are part of those written solutions, not leaked reasoning.
+- Oddity, unexplained: two draws on native_id 103 used all 32,768 tokens but returned only 142 and 170
+  chars of `content`. The rest went to `reasoning_content`, which olmo-eval does not keep, or decoded to
+  nothing. Both are scored wrong, as they would be on any path.
+
+**Result** (`aime_2025:pass_at_32_v2_t10_32k`, 30 items x 32 draws, T 1.0, top-p 0.95, 32,768 tokens):
+
+| | Qwen4-35B-A3B (HTTP, this run) | Qwen3.6-35B-A3B peer (inline SGLang, ledger H291) |
+|---|---|---|
+| pass@1 (draw mean) | **0.876** | 0.543 |
+| cap-hit@32768 | **0.083** (80/960) | 0.456 |
+| pass@32 | 0.967 | |
+| peer at 65,536 tokens | | 0.880 (cap-hit 0.097) |
+
+Per item, 3 items account for 73 of the 80 cap-hits (32, 21 and 20 of 32 draws). Generated tokens:
+mean 8,927 per draw, 8.57 M in total. Wall time: olmo-eval 1,441 s; server launch to ready 519 s;
+about 33 min from job start to results (job `01M8ZZ76QB54QDY7Q14SA6W6VT`). Decode throughput ran at
+about 6,400 tok/s (median) and up to 11,700 tok/s, with 256 requests running and KV usage at most about
+46%. A higher `--max-running-requests` would probably be faster but has not been tried.
+
+The peer comparison is a sanity check, not a controlled one. The provider path differs (inline Engine
+vs HTTP and reasoning parser), and so does the model. Qwen4's score at 32K is close to Qwen3.6's at
+65K, and its cap-hit is far lower. That fits a model that reasons more briefly, which the probe's
+short traces also suggest.
+
+## Full Test suite (posttrain:small:test:v2, 29 entries) over this path: what it would need
+
+Estimated from the peer's item counts and cap-hit rates and this run's throughput; not run.
+
+- Generation: about 27.5K prompts plus LiveCodeBench hidden (443 x 10 draws) and AIME 2026 (30 x 32).
+  That is roughly 150-200 M generated tokens, or about 6-9 h on one B300 at 6-8K tok/s. Two or three
+  1-GPU jobs splitting the suite would each take about 3 h.
+- Every v2 task needs the same `-o thinking_prefilled=false` after it, because all v2 specs use `auto`.
+- **The three `*_judge_thinking` safety rows would score wrongly as specified.** These are DAN,
+  WildJailbreak and StrongREJECT. Their answer extractor (`extract_think_answer_only`) gives the judge
+  an empty string whenever the text has no `</think>`. Here the server has already removed the trace,
+  so the text never has one, and every output would be judged on nothing. The extractor is a callable,
+  not an `-o` field. Over HTTP, use the plain `wg_judge` / `sr_judge` variants instead, with the
+  sampling set by override (`-o temperature=1.0 -o top_p=0.95 -o max_tokens=32768`). Their extractor
+  passes text without `</think>` through unchanged, and a capped trace still reaches them as empty
+  `content`. This is untested and would be stored under a different spec name. The other route is a
+  patch.
+- Will not work as is:
+  - **Five API-judged tasks** need `OPENAI_API_KEY`, and no `kevinfarhat_*` secret holds one (the
+    workspace has only HF_TOKEN, HF_TOKEN_fg, BEAKER_TOKEN and WANDB_API_KEY). The tasks are
+    omniscience (gpt-4o-mini), arena_hard_v2 hard_prompt and creative_writing (gpt-4.1), HLE and
+    FrontierScience olympiad/research.
+  - **Local-judge safety tasks** need their own judge models:
+    - DAN and WildJailbreak use `wg_judge` (allenai/wildguard). StrongREJECT uses `sr_judge` (gemma-2b
+      with a LoRA).
+    - The suite starts these as managed vLLM servers, and the client venv has no vLLM or torch.
+    - Options: serve them from this image's SGLang on a second GPU and point
+      `auxiliary_providers.*.base_url` at them (untested; LoRA serving untested), or install vLLM in a
+      separate venv (torch would then live there, not in the server env).
+  - **LiveCodeBench hidden** scores in a sandbox (the `sandbox` extra, swe-rex with podman; the peer
+    jobs created `/dev/net/tun` and used registry mirrors). This image has none of that.
+- Alternative for those: generate here, then score in the standard olmo-eval image from the saved
+  predictions (olmo-eval has a `replay` provider). Untested.
+- Works as is, by the same mechanism as AIME (exact-match or rule scoring, no judge): MMLU-Pro (14
+  subjects), ZebraLogic, AIME 2026, WMDP and BBQ.
+
+## Not verified (HTTP path)
+
+- Any eval other than AIME 2025. The other v2 tasks' parsers have not been checked against
+  content-only text.
+- The safety-row workaround (plain `wg_judge` / `sr_judge` variants with sampling overrides).
+- The two capped draws with short content: whether the missing text went to `reasoning_content`.
+- Judge, sandbox and replay routes, and the full-suite time estimate.
+- Scores at a 65K budget, and whether a higher `--max-running-requests` is faster.
+
+## Not verified (smoke/parity)
 
 - Which upstream SGLang commit the image corresponds to.
 - Behaviour beyond 64-token continuations, any eval accuracy, MTP/speculative decoding, tool-call
