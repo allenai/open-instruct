@@ -233,7 +233,7 @@ def main():
             "--host", "127.0.0.1", "--port", str(PORT), "--served-model-name", SERVED, "--log-level", "info"]
     optional = [["--cuda-graph-backend-prefill", "disabled"], ["--disable-flashinfer-autotune"],
                 ["--moe-runner-backend", "triton"]]
-    flags = [x for x in base]
+    flags = [x for x in base] + os.environ.get("SGLANG_EXTRA_FLAGS", "").split()
     dropped = []
     for opt in optional:
         if opt[0] in help_txt:
@@ -249,7 +249,8 @@ def main():
         summary["first_attempt_failed"] = True
         flags = ["--trust-remote-code", "--reasoning-parser", "qwen4", "--tp-size", "1", "--context-length",
                  "262144", "--disable-radix-cache", "--host", "127.0.0.1", "--port", str(PORT),
-                 "--served-model-name", SERVED, "--log-level", "info"]
+                 "--served-model-name", SERVED, "--log-level", "info"] + os.environ.get("SGLANG_EXTRA_FLAGS",
+                                                                                         "").split()
         summary["flags"] = flags
         proc, load_s = start_server(path, flags)
     if load_s is None:

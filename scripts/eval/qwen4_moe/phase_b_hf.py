@@ -1,6 +1,6 @@
-"""Phase B (job-local venv with transformers>=5.26): Transformers forward on the exact token ids phase A scored.
+"""Phase B (job-local transformers>=5.26): Transformers forward on the exact token ids phase A scored.
 
-Reads /results/sglang_parity.json, runs Qwen4MoeForConditionalGeneration (bf16, sdpa, no cache) once per
+Usage: phase_b.py LABEL=DIR [LABEL=DIR ...]. For each DIR (a phase A output) reads sglang_parity.json, runs Qwen4MoeForConditionalGeneration (bf16, sdpa, no cache) once per
 prompt over prompt+continuation, and compares per-position logprobs of the actual next token, greedy
 (top-1) agreement and top-5 logprobs against SGLang's teacher-forced (prefill) and generation (decode) paths.
 """
@@ -30,14 +30,15 @@ def stats(xs):
             "p99": sorted(xs)[min(len(xs) - 1, int(0.99 * len(xs)))]}
 
 
-def main():
+def main(runs):
     import transformers
     from transformers import AutoTokenizer, Qwen4MoeForConditionalGeneration
 
-    summ = json.load(open(os.path.join(OUT, "phase_a_summary.json")))
+    summ = json.load(open(os.path.join(runs[0][1], "phase_a_summary.json")))
     path = summ["snapshot_path"]
-    par = json.load(open(os.path.join(OUT, "sglang_parity.json")))
-    res = {"transformers": transformers.__version__, "torch": torch.__version__}
+    base = {"transformers": transformers.__version__, "transformers_file": transformers.__file__,
+            "torch": torch.__version__}
+    res = dict(base)
     try:
         from transformers.utils import import_utils as iu
 
@@ -55,7 +56,15 @@ def main():
     res["hf_load_s"] = round(time.time() - t, 1)
     res["attn_implementation"] = model.config._attn_implementation
     log("loaded in", res["hf_load_s"], "s; mem GiB", round(torch.cuda.memory_allocated() / 2**30, 1))
+    common = dict(res)
+    for label, d in runs:
+        res = dict(common)
+        res["label"], res["dir"] = label, d
+        res["server_flags"] = json.load(open(os.path.join(d, "phase_a_summary.json"))).get("flags")
+        score(model, tok, json.load(open(os.path.join(d, "sglang_parity.json"))), res, label)
 
+
+def score(model, tok, par, res, label):
     per = []
     all_tf, all_dec, all_top5 = [], [], []
     for rec in par:
@@ -138,7 +147,7 @@ def main():
             all_top5 += top5_d
             del lp
             torch.cuda.empty_cache()
-            log(f"{rec['name']}: n={len(full)} tf={out['tf']} dec={out['decode']} top1={out['top1_agree']} "
+            log(f"{label} {rec['name']}: n={len(full)} tf={out['tf']} dec={out['decode']} top1={out['top1_agree']} "
                 f"ties={len(ties)} real={len(real_dis)} greedy={out['greedy_cont_agree']} fwd={out['hf_forward_s']}s")
         except Exception:  # noqa: BLE001
             out["exception"] = traceback.format_exc()
@@ -151,13 +160,13 @@ def main():
                       "n_real_disagree": sum(p.get("n_real_disagree", 0) for p in per),
                       "n_near_ties": sum(p.get("n_near_ties", 0) for p in per),
                       "prompts_scored": sum(1 for p in per if "tf" in p and p["tf"])}
-    json.dump(res, open(os.path.join(OUT, "parity_result.json"), "w"), indent=1)
-    log("OVERALL", json.dumps(res["overall"], indent=1))
+    json.dump(res, open(os.path.join(OUT, f"parity_result_{label}.json"), "w"), indent=1)
+    log("OVERALL", label, json.dumps(res["overall"], indent=1))
 
 
 if __name__ == "__main__":
     try:
-        main()
+        main([a.split("=", 1) for a in sys.argv[1:]])
     except Exception:  # noqa: BLE001
         traceback.print_exc()
         sys.exit(4)
