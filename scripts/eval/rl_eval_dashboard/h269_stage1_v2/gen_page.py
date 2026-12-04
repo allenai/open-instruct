@@ -626,5 +626,47 @@ rep("Tick a peer model to add its score", "Our checkpoints are circles; peer mod
 # First chart's checkbox row: round swatches for our checkpoints.
 src, _n = re.subn(r'(class="o-model" data-model="(?:C18 final|Stage-1 RL \(u373\)|Stage-2 RL \(u200\))" checked> <svg width="10" height="10" aria-hidden="true">)<rect width="10" height="10" rx="2" (style="fill: var\(--h291-m\d\)")></rect>', r'\1<circle cx="5" cy="5" r="5" \2></circle>', src)
 assert _n == 3, _n
+# First chart: vertical grouped bars as a third mark option.
+rep('<option value="bars">Bars, no intervals</option>', '<option value="bars">Horizontal bars, no intervals</option><option value="vbars">Vertical bars, no intervals</option>')
+rep("""    const lines = sets.flatMap(([name, rs]) => [...(sets.length > 1 ? [{ head: name }] : []), ...rs.map((r) => ({ r }))]);
+""", """    const lines = sets.flatMap(([name, rs]) => [...(sets.length > 1 ? [{ head: name }] : []), ...rs.map((r) => ({ r }))]);
+    if (o.mark === 'vbars') {
+      // Vertical grouped bars: one group per eval, one bar per ticked model. Scrolls sideways when the groups do not fit.
+      const rows = sets.flatMap(([, rs]) => rs), n = series.length;
+      const W = Math.max(280, el.clientWidth), left = 38, topm = 14, plotH = W < 560 ? 240 : 320, labH = 130;
+      const gw = Math.max(34, n * 6 + 10), Wd = Math.max(W, left + rows.length * gw + 10), H = topm + plotH + labH;
+      const wrap = d3.select(el).append('div').style('overflow-x', 'auto');
+      const svg = wrap.append('svg').attr('width', Wd).attr('height', H).attr('role', 'img')
+        .attr('aria-label', change ? 'Change from the SFT checkpoint on each eval, in points, as vertical bars' : 'Score of each ticked model on each eval, in percent, as vertical bars');
+      const vals = rows.flatMap((r) => series.map((s) => s.v(r))).filter((v) => v != null);
+      const y = (change ? d3.scaleLinear().domain(d3.extent([-2, 2, ...vals])).nice() : d3.scaleLinear().domain([0, 100])).range([topm + plotH, topm]);
+      const xb = d3.scaleBand().domain(d3.range(rows.length)).range([left, Wd - 10]).paddingInner(0.2).paddingOuter(0.1);
+      const xi = d3.scaleBand().domain(d3.range(n)).range([0, xb.bandwidth()]).paddingInner(0.1);
+      const tf = change ? (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) : (v) => v;
+      const tip = H291.tip(el), u0 = (r) => (r.unit === '%' ? '%' : '');
+      svg.append('g').attr('class', 'grid').selectAll('line').data(y.ticks(5)).join('line').attr('x1', left).attr('x2', Wd - 10).attr('y1', y).attr('y2', y);
+      svg.append('g').attr('transform', `translate(${left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(tf).tickSize(0).tickPadding(6)).call((a) => a.select('.domain').remove());
+      const short = (t) => t.replace(' (8 draws, extra)', ' ×8').replace('FrontierScience', 'FrontierSci.').replace('LiveCodeBench', 'LCB').replace('creative writing', 'creative').replace('hard prompts', 'hard').replace('multi-turn', 'MT');
+      let lastSuite = null;
+      rows.forEach((r, i) => {
+        const gx = xb(i), bw = xb.bandwidth(), step = xb.step(), px = gx - (step - bw) / 2;
+        if (i % 2 === 0) svg.insert('rect', ':first-child').attr('x', px).attr('y', topm).attr('width', step).attr('height', plotH + labH).style('fill', 'var(--color-fg-muted)').style('opacity', 0.07);
+        if (lastSuite !== null && r.suite !== lastSuite) svg.append('line').attr('x1', px).attr('x2', px).attr('y1', topm).attr('y2', H).style('stroke', 'var(--color-border-line)');
+        lastSuite = r.suite;
+        series.forEach((s, j) => {
+          const v = s.v(r); if (v == null) return;
+          const ya = y(Math.max(0, v)), yb = y(Math.min(0, v));
+          svg.append('rect').attr('x', gx + xi(j)).attr('y', ya).attr('width', xi.bandwidth()).attr('height', Math.max(1, yb - ya)).attr('rx', 1.5).style('fill', H291.mcolor(s.m)).style('opacity', s.peer ? 0.5 : 0.92);
+        });
+        svg.append('text').attr('class', 'lab').attr('transform', `translate(${gx + bw / 2 + 4},${topm + plotH + 10}) rotate(-40)`).attr('text-anchor', 'end').text(short(r.eval) + (r.unit !== '%' ? ' (index)' : '') + (r.note === 'CAPPED' ? ' *' : '')).append('title').text(r.eval);
+        svg.append('rect').attr('x', px).attr('y', topm).attr('width', step).attr('height', plotH).style('fill', 'transparent')
+          .on('pointerenter pointermove', (e) => tip.show(e, [[r.eval, null], [null, r.suite + (r.cap ? ', ' + r.cap + ' cap' : ''), true],
+            ...series.filter((s) => s.v(r) != null).map((s) => [s.name, change ? tf(+H291.fmt(s.v(r), 2)) + ' points' : H291.fmt(s.v(r), 2) + u0(r) + (s.peer && r[s.k + '_cap'] ? ' at ' + r[s.k + '_cap'] : '')])]))
+          .on('pointerleave', () => tip.hide());
+      });
+      if (change) svg.append('line').attr('class', 'zero').attr('x1', left).attr('x2', Wd - 10).attr('y1', y(0)).attr('y2', y(0));
+      return;
+    }
+""")
 open(sys.argv[2], 'w').write(src)
 print(len(src))
