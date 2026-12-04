@@ -668,5 +668,36 @@ rep("""    const lines = sets.flatMap(([name, rs]) => [...(sets.length > 1 ? [{ 
       return;
     }
 """)
+# First chart, bar views: a short model tag on each bar, with a checkbox to turn it off.
+_TAG = "({ c18: 'SFT', rl: 'S1', s2: 'S2', qwen: 'Qwen', lightning: 'Lightning', olmo31: 'Olmo 3.1', gemma4: 'Gemma 4' })"
+rep("""<option value="test">Test suite</option><option value="both">Test suite, then dev and agentic</option><option value="dev">Dev and agentic only</option></select>
+      </label>""", """<option value="test">Test suite</option><option value="both">Test suite, then dev and agentic</option><option value="dev">Dev and agentic only</option></select>
+      </label>
+      <label title="In the bar views, write a short model name on each bar"><input type="checkbox" id="o-tags" checked> Name on each bar</label>""")
+rep("  for (const [id, key] of [['o-view', 'view'], ['o-suite', 'suite'], ['o-mark', 'mark']])",
+    "  for (const cb of document.querySelectorAll('#o-tags')) cb.addEventListener('change', () => { H291.state.ours.tags = cb.checked; dash.draw('rl-chart'); });\n  for (const [id, key] of [['o-view', 'view'], ['o-suite', 'suite'], ['o-mark', 'mark']])")
+# Horizontal bars.
+rep(".attr('rx', 1.5).style('fill', c).style('opacity', p.s.peer ? 0.45 : 0.9); return; }",
+    ".attr('rx', 1.5).style('fill', c).style('opacity', p.s.peer ? 0.45 : 0.9);\n          if (o.tags !== false && bh >= 8) { const t = " + _TAG + "[p.s.k] || p.s.name, tl = t.length * 4.8 + 6, xe = x(p.v), neg = p.v < 0; const out = neg ? xe - tl > x0 - 6 : xe + tl < x1 + 6;\n            plot.append('text').attr('x', neg ? (out ? xe - 3 : xe + 3) : (out ? xe + 3 : xe - 3)).attr('y', yy).attr('dy', '0.35em').attr('text-anchor', neg === out ? 'end' : 'start').style('font-size', '9px').style('fill', out ? 'var(--color-fg-muted)' : 'var(--color-panel)').style('pointer-events', 'none').text(t); }\n          return; }")
+# Vertical bars: wider bars and head room when the tags are on.
+rep("const W = Math.max(280, el.clientWidth), left = 38, topm = 14, plotH = W < 560 ? 240 : 320, labH = 130;\n      const gw = Math.max(34, n * 6 + 10),",
+    "const tags = o.tags !== false, TAG = " + _TAG + ";\n      const W = Math.max(280, el.clientWidth), left = 38, topm = tags ? 54 : 14, plotH = W < 560 ? 240 : 320, labH = tags && change ? 170 : 130;\n      const gw = Math.max(34, n * (tags ? 12 : 6) + 10),")
+rep(".style('fill', H291.mcolor(s.m)).style('opacity', s.peer ? 0.5 : 0.92);\n        });",
+    ".style('fill', H291.mcolor(s.m)).style('opacity', s.peer ? 0.5 : 0.92);\n          if (tags) { const cx = gx + xi(j) + xi.bandwidth() / 2, ty = v < 0 ? yb + 3 : ya - 3; svg.append('text').attr('transform', `translate(${cx},${ty}) rotate(-90)`).attr('dy', '0.35em').attr('text-anchor', v < 0 ? 'end' : 'start').style('font-size', '9px').style('fill', 'var(--color-fg-muted)').style('pointer-events', 'none').text(TAG[s.k] || s.name); }\n        });")
+rep("lighter bars in the bar view).", "lighter bars in the bar views, where each bar carries a short name: S1 and S2 are stage-1 and stage-2 RL).")
+# First chart: the model checkboxes stacked in one column at the top right of the card.
+_a = src.index('<section class="card" id="rl">'); _p = src.index('<p class="sub">', _a); _c = src.index('<div class="chart" id="rl-chart"', _p)
+_head = src[_p:_c]
+_labs = re.findall(r'      <label><input type="checkbox" class="o-model".*?</label>\n', _head)
+assert len(_labs) == 7, len(_labs)
+for _l in _labs: _head = _head.replace(_l, '')
+src = src[:_p] + '<div class="o-head">\n    <div class="o-main">\n    ' + _head.rstrip() + '\n    </div>\n    <div class="o-models" role="group" aria-label="Models to draw">\n      <span class="o-models-h">Models</span>\n' + ''.join(_labs) + '    </div>\n    </div>\n    ' + src[_c:]
+rep("  .h291 .controls.mrow {", """  .h291 .o-head { display: flex; gap: var(--cds-gap-lg); align-items: flex-start; }
+  .h291 .o-main { flex: 1 1 auto; min-width: 0; }
+  .h291 .o-models { flex: 0 0 auto; display: flex; flex-direction: column; gap: 5px; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-sm) var(--cds-pad-md); margin-bottom: var(--cds-gap-sm); }
+  .h291 .o-models label { display: flex; gap: var(--cds-gap-xs); align-items: center; white-space: nowrap; cursor: pointer; }
+  .h291 .o-models-h { font-weight: var(--cds-font-weight-medium); color: var(--color-fg); }
+  @media (max-width: 640px) { .h291 .o-head { flex-direction: column; align-items: stretch; gap: var(--cds-gap-sm); } .h291 .o-models { flex-direction: row; flex-wrap: wrap; gap: 6px 14px; align-self: stretch; } .h291 .o-models-h { flex-basis: 100%; } }
+  .h291 .controls.mrow {""")
 open(sys.argv[2], 'w').write(src)
 print(len(src))

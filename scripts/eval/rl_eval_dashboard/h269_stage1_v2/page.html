@@ -1,0 +1,1043 @@
+<meta name="dash-one-writer">
+<meta name="dash-form" content="freeform">
+<style>
+  .h291 { font-family: var(--font-anthropic-sans); color: var(--color-fg); max-width: 1100px; --h291-m0: #257de0; --h291-m1: #ec4647; --h291-m2: #008a17; --h291-m3: #8a4bd6; --h291-m4: #c2660a; --h291-m5: #0f8f8f; --h291-m6: #1d2b53; }
+  @media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) .h291 { --h291-m0: #338ced; --h291-m1: #f0686a; --h291-m2: #1a9b2e; --h291-m3: #a97be8; --h291-m4: #e0943a; --h291-m5: #2fb5b5; --h291-m6: #e3e7f7; } }
+  :root[data-theme="dark"] .h291 { --h291-m0: #338ced; --h291-m1: #f0686a; --h291-m2: #1a9b2e; --h291-m3: #a97be8; --h291-m4: #e0943a; --h291-m5: #2fb5b5; --h291-m6: #e3e7f7; }
+  .h291 h1 { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0 0 var(--cds-gap-sm); }
+  .h291 h2 { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-xs); }
+  .h291 .lead { font-size: var(--cds-font-size-body); margin: 0 0 var(--cds-gap-xs); max-width: 70ch; }
+  .h291 .sub { color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); margin: 0 0 var(--cds-gap-md); max-width: 80ch; }
+  .h291 .card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); margin: 0 0 var(--cds-gap-lg); }
+  .h291 .controls { display: flex; flex-wrap: wrap; gap: var(--cds-gap-md); align-items: center; margin: var(--cds-gap-md) 0 var(--cds-gap-lg); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+  .h291 .controls label { display: flex; gap: var(--cds-gap-xs); align-items: center; }
+  .h291 .legend { display: flex; flex-wrap: wrap; gap: var(--cds-gap-md); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: 0 0 var(--cds-gap-sm); align-items: center; }
+  .h291 .legend span { display: inline-flex; gap: 6px; align-items: center; }
+  .h291 .legend svg { overflow: visible; }
+  .h291 .chart { position: relative; min-height: 240px; width: 100%; }
+  .h291 .chart svg { display: block; overflow: visible; }
+  .h291 #heat-chart { overflow-x: auto; }
+  .h291 .chart text { font-family: var(--font-anthropic-sans); }
+  .h291 .chart .tick text, .h291 .chart .lab { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); }
+  .h291 .chart .evlab { fill: var(--color-fg); font-size: var(--cds-font-size-caption); font-weight: var(--cds-font-weight-medium); }
+  .h291 .chart .tick line, .h291 .chart .domain { stroke: var(--cds-chart-axis); }
+  .h291 .chart .grid line { stroke: var(--cds-chart-grid); }
+  .h291 .chart .zero { stroke: var(--cds-chart-reference); stroke-dasharray: 3 3; }
+  .h291 .tt { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-sm) var(--cds-pad-md); font-size: var(--cds-font-size-caption); line-height: 1.45; z-index: 5; max-width: 260px; }
+  .h291 .tt b { font-weight: var(--cds-font-weight-medium); }
+  .h291 .tt .m { color: var(--cds-text-secondary); }
+  .h291 .facets { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--cds-gap-lg); }
+  .h291 .facet h3 { font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-xs); }
+  .h291 .facet .chart { min-height: 220px; }
+  .h291 .tablewrap { overflow-x: auto; max-height: 560px; overflow-y: auto; }
+  .h291 table { border-collapse: collapse; width: 100%; font-size: var(--cds-font-size-caption); font-variant-numeric: tabular-nums; }
+  .h291 th, .h291 td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--color-border-line); white-space: nowrap; }
+  .h291 th { position: sticky; top: 0; background: var(--color-panel); font-weight: var(--cds-font-weight-medium); }
+  .h291 td.num, .h291 th.num { text-align: right; }
+  .h291 .stat { font-variant-numeric: tabular-nums; font-weight: var(--cds-font-weight-medium); }
+  .h291 details { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+  .h291 details li { margin: 0 0 4px; }
+  .h291 [hidden] { display: none !important; }
+  .h291 details.fold { font-size: inherit; color: inherit; }
+  .h291 details.fold > summary { cursor: pointer; }
+  .h291 details.fold > summary h2 { display: inline; margin: 0; }
+  .h291 details.card.fold[open] > summary { margin-bottom: var(--cds-gap-sm); }
+  .h291 details.sub-fold { margin-top: var(--cds-gap-md); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+  .h291 .o-head { display: flex; gap: var(--cds-gap-lg); align-items: flex-start; }
+  .h291 .o-main { flex: 1 1 auto; min-width: 0; }
+  .h291 .o-models { flex: 0 0 auto; display: flex; flex-direction: column; gap: 5px; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-sm) var(--cds-pad-md); margin-bottom: var(--cds-gap-sm); }
+  .h291 .o-models label { display: flex; gap: var(--cds-gap-xs); align-items: center; white-space: nowrap; cursor: pointer; }
+  .h291 .o-models-h { font-weight: var(--cds-font-weight-medium); color: var(--color-fg); }
+  @media (max-width: 640px) { .h291 .o-head { flex-direction: column; align-items: stretch; gap: var(--cds-gap-sm); } .h291 .o-models { flex-direction: row; flex-wrap: wrap; gap: 6px 14px; align-self: stretch; } .h291 .o-models-h { flex-basis: 100%; } }
+  .h291 .controls.mrow { margin: 0 0 var(--cds-gap-sm); gap: var(--cds-gap-sm) var(--cds-gap-md); }
+  .h291 .findings { padding-left: 1.2em; color: var(--color-fg); }
+  .h291 .bgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--cds-gap-md); }
+  .h291 .bcard { border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-md); min-width: 0; }
+  .h291 .bcard h3 { font-size: var(--cds-font-size-caption); font-weight: var(--cds-font-weight-medium); margin: 0 0 6px; }
+  .h291 .brow { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr) 5.4rem; gap: 6px; align-items: center; font-size: var(--cds-font-size-caption); margin: 3px 0; }
+  .h291 .brow .bname { color: var(--cds-text-secondary); }
+  .h291 .btrack { height: 12px; background: color-mix(in oklab, var(--color-fg) 6%, var(--color-panel)); border-radius: 3px; overflow: hidden; }
+  .h291 .btrack i { display: block; height: 100%; border-radius: 3px; }
+  .h291 .brow .bval { text-align: right; font-variant-numeric: tabular-nums; }
+  .h291 .brow .bval small { color: var(--cds-text-secondary); }
+  .h291 .brow .bpend { grid-column: 2 / 4; color: var(--cds-text-secondary); font-style: italic; }
+  .h291 .pill { display: inline-block; padding: 0 6px; border-radius: 999px; border: 1px solid var(--color-border-line); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+  .h291 td.up { color: var(--h291-up); } .h291 td.down { color: var(--h291-down); }
+  .h291 { --h291-up: #0b7a3b; --h291-down: #c0392b; }
+  @media (prefers-color-scheme: dark) { :root:where(:not([data-theme="light"])) .h291 { --h291-up: #4cc27a; --h291-down: #f0807a; } }
+  :root[data-theme="dark"] .h291 { --h291-up: #4cc27a; --h291-down: #f0807a; }
+  .h291 .findings li { margin: 0 0 6px; }
+  .h291 .findings b { font-weight: var(--cds-font-weight-medium); }
+</style>
+
+<div class="h291" data-read lang="en">
+  <h1 id="title">Olmo 3.5 Small through RL: the SFT checkpoint, stage-1 RL and stage-2 RL beside peer models</h1>
+  <p class="lead" id="lead">Update 373, the end of stage-1 RL, can be compared with C18 final, the SFT checkpoint RL started from, at the same output cap on <span class="stat" data-draw="rl-done" data-source="rlsum" data-field="done">—</span> of the suite's 29 evals so far. It scores higher on <span class="stat" data-draw="rl-up" data-source="rlsum" data-field="up">—</span> of them and lower on <span class="stat" data-draw="rl-down" data-source="rlsum" data-field="down">—</span>; the mean difference is <span class="stat" data-draw="rl-mean" data-source="rlsum" data-field="mean_delta">—</span> points. Results for update 200 of stage-2 RL are added as their jobs finish.<span hidden data-draw="rl-pending" data-source="pendsum" data-field="cells"></span></p>
+  <p class="sub" id="method">posttrain:small:test:v2 (olmo-eval), served with SGLang on Holmes B300s, temperature 1.0, top-p 0.95. The cap ladder is the one C18 final and the peers ran: 32K output tokens, then 64K where more than 2% of generations hit the cap, then 128K. Update 373 is run h269-c18-v12-8n-stage1-lr7e6-s420 after its last stage-1 update, served with C18 final's chat template; it started from C18 final, so the difference between the two is what stage-1 RL changed. Its 64K runs were launched first and its 32K runs second. C18 final, Qwen and Lightning rows are the ledger rows behind Chris Newell's H291 dashboard, unchanged.</p>
+
+  <div class="controls" id="filters">
+    <label>Evals
+      <select class="dash-select" id="f-group" aria-label="Eval group">
+        <option value="">All evals</option>
+        <option value="Knowledge">Knowledge</option>
+        <option value="MMLU-Pro">MMLU-Pro subjects</option>
+        <option value="Math and code">Math and code</option>
+        <option value="Chat">Chat</option>
+        <option value="Safety">Safety</option>
+      </select>
+    </label>
+    <label>Sort
+      <select class="dash-select" id="f-sort" aria-label="Sort evals">
+        <option value="suite">Suite order</option>
+        <option value="c18">C18 final's highest-cap score</option>
+        <option value="gain">Largest gain from raising the cap</option>
+      </select>
+    </label>
+    <label>Marks
+      <select class="dash-select" id="f-mark" aria-label="Marks">
+        <option value="dots">Dots</option>
+        <option value="bars">Bars with dots</option>
+        <option value="cards">Bar cards, highest cap</option>
+      </select>
+    </label>
+    <label><input type="checkbox" id="f-ci" checked> 95% intervals</label>
+    <label title="Show MMLU-Pro, BFCL, HMMT and RULER+ as one averaged row each instead of one row per subdomain"><input type="checkbox" id="f-fam" checked> Average families</label>
+  </div>
+
+
+  <section class="card" id="rl">
+    <h2>Our checkpoints: SFT, stage-1 RL and stage-2 RL</h2>
+    <div class="o-head">
+    <div class="o-main">
+    <p class="sub">C18 final is the SFT checkpoint RL started from. Update 373 is the end of stage-1 RL. Update 200 is a mid-run save of stage-2 RL, which starts from update 373; its evals appear as their jobs finish. Each score is at the highest output cap C18 final and update 373 both ran. Lines are 95% intervals from resampling items. Our checkpoints are circles; peer models are squares (lighter bars in the bar views, where each bar carries a short name: S1 and S2 are stage-1 and stage-2 RL). Tick a peer model to add its score at the highest cap it ran (no interval is drawn for peers here; the sections below have them, and peers have no dev or agentic rows). The number at the right (S1 − SFT) is stage-1 RL minus SFT, in points. The Omniscience index is not a percentage, so it appears only under "Change from SFT" and in the table.</p>
+    <div class="controls mrow">
+      <label>Show
+        <select class="dash-select" id="o-view" aria-label="What to show"><option value="scores">Scores</option><option value="change">Change from SFT</option></select>
+      </label>
+      <label>Evals
+        <select class="dash-select" id="o-mark" aria-label="Marks"><option value="dots">Dots with 95% intervals</option><option value="bars">Horizontal bars, no intervals</option><option value="vbars">Vertical bars, no intervals</option></select>
+        <select class="dash-select" id="o-suite" aria-label="Which evals"><option value="test">Test suite</option><option value="both">Test suite, then dev and agentic</option><option value="dev">Dev and agentic only</option></select>
+      </label>
+      <label title="In the bar views, write a short model name on each bar"><input type="checkbox" id="o-tags" checked> Name on each bar</label>
+    </div>
+    </div>
+    <div class="o-models" role="group" aria-label="Models to draw">
+      <span class="o-models-h">Models</span>
+      <label><input type="checkbox" class="o-model" data-model="C18 final" checked> <svg width="10" height="10" aria-hidden="true"><circle cx="5" cy="5" r="5" style="fill: var(--h291-m0)"></circle></svg> SFT (C18 final)</label>
+      <label><input type="checkbox" class="o-model" data-model="Stage-1 RL (u373)" checked> <svg width="10" height="10" aria-hidden="true"><circle cx="5" cy="5" r="5" style="fill: var(--h291-m3)"></circle></svg> Stage-1 RL (update 373)</label>
+      <label><input type="checkbox" class="o-model" data-model="Stage-2 RL (u200)" checked> <svg width="10" height="10" aria-hidden="true"><circle cx="5" cy="5" r="5" style="fill: var(--h291-m6)"></circle></svg> Stage-2 RL (update 200)</label>
+      <label><input type="checkbox" class="o-model" data-model="Qwen3.6-35B-A3B"> <svg width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" style="fill: var(--h291-m1)"></rect></svg> Qwen3.6</label>
+      <label><input type="checkbox" class="o-model" data-model="Nemotron 3.5 Lightning"> <svg width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" style="fill: var(--h291-m2)"></rect></svg> Lightning</label>
+      <label><input type="checkbox" class="o-model" data-model="Olmo 3.1 32B Think"> <svg width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" style="fill: var(--h291-m4)"></rect></svg> Olmo 3.1 32B</label>
+      <label><input type="checkbox" class="o-model" data-model="Gemma 4 26B A4B"> <svg width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" style="fill: var(--h291-m5)"></rect></svg> Gemma 4 26B</label>
+    </div>
+    </div>
+    <div class="chart" id="rl-chart" data-draw="rl-chart" data-source="rl dev"></div>
+    <details class="fold sub-fold">
+      <summary>Table: Test suite, with the peer models</summary>
+      <div class="tablewrap" style="margin-top: var(--cds-gap-sm)">
+        <table data-source="rl" data-row-key="id">
+          <thead><tr>
+            <th data-field="eval">Eval</th><th data-field="cap">Cap</th><th class="num" data-field="c18">SFT (C18)</th><th class="num" data-field="rl">Stage-1 RL</th>
+            <th class="num" data-field="delta">Difference</th><th class="num" data-field="delta_lo">95% interval</th>
+            <th class="num" data-field="s2">Stage-2 u200</th><th class="num" data-field="s2_delta">vs stage 1</th>
+            <th class="num" data-field="qwen">Qwen3.6</th><th class="num" data-field="lightning">Lightning</th><th class="num" data-field="olmo31">Olmo 3.1 32B</th><th class="num" data-field="gemma4">Gemma 4 26B</th><th data-field="status">Update 373 runs</th>
+          </tr></thead>
+          <tbody data-draw="rl-table"></tbody>
+        </table>
+      </div>
+    </details>
+    <details class="fold sub-fold">
+      <summary>Table: dev and agentic evals</summary>
+      <p class="sub">From H287's recorded read: SWE-bench Verified and Terminal-Bench Lite (agentic), and the dev suite. Rows marked CAPPED cannot decide anything: the two models hit the output cap at very different rates. The peer models were not run on these cells.</p>
+      <div class="tablewrap">
+        <table data-source="dev" data-row-key="id">
+          <thead><tr>
+            <th data-field="eval">Eval</th><th data-field="group">Group</th><th class="num" data-field="c18">SFT (C18)</th><th class="num" data-field="rl">Stage-1 RL</th>
+            <th class="num" data-field="delta">Difference</th><th class="num" data-field="delta_lo">95% interval</th><th class="num" data-field="items">Items</th><th data-field="note">Note</th>
+          </tr></thead>
+          <tbody data-draw="dev-table"></tbody>
+        </table>
+      </div>
+    </details>
+  </section>
+
+  <details class="card fold" id="scores">
+    <summary><h2>Score on each eval at each output cap</h2></summary>
+    <p class="sub">One row per model. Choose "Bar cards" under Marks for one bar per model at its highest cap. In the dot view, each mark is one run of the eval at that cap, and the line through it is its 95% interval from resampling items 2,000 times. Scores are the mean over items, in percent.</p>
+    <div class="legend" aria-hidden="true">
+      <span><svg width="12" height="12"><path d="M6,0.5 L11.5,11 L0.5,11 Z" style="fill: var(--color-fg-muted)"></path></svg>32K</span>
+      <span><svg width="12" height="12"><rect x="1.5" y="1.5" width="9" height="9" style="fill: var(--color-fg-muted)"></rect></svg>64K</span>
+      <span><svg width="12" height="12"><circle cx="6" cy="6" r="5" style="fill: var(--color-fg-muted)"></circle></svg>128K</span>
+      <span><svg width="12" height="12"><path d="M6,0.5 L11.5,6 L6,11.5 L0.5,6 Z" style="fill: var(--color-fg-muted)"></path></svg>MMLU-Pro overall: each subject at its highest cap</span>
+      <span><svg width="22" height="12"><line x1="1" y1="6" x2="21" y2="6" style="stroke: var(--color-fg-muted); stroke-width: 2; opacity: 0.5"></line></svg>95% interval (with intervals off: range across caps)</span>
+    </div>
+    <div class="controls mrow"><span>Models:</span>
+      <label><input type="checkbox" class="f-model" data-chart="dots" data-model="C18 final" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m0)"></rect></svg> SFT (C18 final)</label>
+      <label><input type="checkbox" class="f-model" data-chart="dots" data-model="Stage-1 RL (u373)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m3)"></rect></svg> Stage-1 RL</label>
+      <label><input type="checkbox" class="f-model" data-chart="dots" data-model="Stage-2 RL (u200)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m6)"></rect></svg> Stage-2 RL u200</label>
+      <label><input type="checkbox" class="f-model" data-chart="dots" data-model="Qwen3.6-35B-A3B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m1)"></rect></svg> Qwen3.6</label>
+      <label><input type="checkbox" class="f-model" data-chart="dots" data-model="Nemotron 3.5 Lightning" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m2)"></rect></svg> Lightning</label>
+      <label><input type="checkbox" class="f-model" data-chart="dots" data-model="Olmo 3.1 32B Think" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m4)"></rect></svg> Olmo 3.1 32B</label>
+      <label><input type="checkbox" class="f-model" data-chart="dots" data-model="Gemma 4 26B A4B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m5)"></rect></svg> Gemma 4 26B</label>
+    </div>
+    <div class="chart" id="dots-chart" data-draw="dots" data-source="scores gains"></div>
+  </details>
+
+  <details class="card fold" id="caphit">
+    <summary><h2>Share of generations that hit the output cap</h2></summary>
+    <p class="sub">Percent of each model's generations on that eval that ended at the cap. Darker is more. Bold cells are above 2%, which sends the eval to the next cap. Empty cells were not run.</p>
+    <div class="controls mrow"><span>Models:</span>
+      <label><input type="checkbox" class="f-model" data-chart="heat" data-model="C18 final" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m0)"></rect></svg> SFT (C18 final)</label>
+      <label><input type="checkbox" class="f-model" data-chart="heat" data-model="Stage-1 RL (u373)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m3)"></rect></svg> Stage-1 RL</label>
+      <label><input type="checkbox" class="f-model" data-chart="heat" data-model="Stage-2 RL (u200)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m6)"></rect></svg> Stage-2 RL u200</label>
+      <label><input type="checkbox" class="f-model" data-chart="heat" data-model="Qwen3.6-35B-A3B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m1)"></rect></svg> Qwen3.6</label>
+      <label><input type="checkbox" class="f-model" data-chart="heat" data-model="Nemotron 3.5 Lightning" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m2)"></rect></svg> Lightning</label>
+      <label><input type="checkbox" class="f-model" data-chart="heat" data-model="Olmo 3.1 32B Think" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m4)"></rect></svg> Olmo 3.1 32B</label>
+      <label><input type="checkbox" class="f-model" data-chart="heat" data-model="Gemma 4 26B A4B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m5)"></rect></svg> Gemma 4 26B</label>
+    </div>
+    <div class="chart" id="heat-chart" data-draw="heat" data-source="scores"></div>
+  </details>
+
+  <details class="card fold" id="gain">
+    <summary><h2>Score change from 32K to the highest cap run</h2></summary>
+    <p class="sub">Each eval that was rerun. The bar is the 95% interval from resampling items 2,000 times. Update 373 appears here once both its 32K and its higher-cap run of an eval have finished.</p>
+    <div class="controls" style="margin: 0 0 var(--cds-gap-sm)">
+      <label>Show
+        <select class="dash-select" id="f-gain" aria-label="Change shown">
+          <option value="gain">Change in points</option>
+          <option value="share">Change as a share of the final score</option>
+        </select>
+      </label>
+    </div>
+    <div class="controls mrow"><span>Models:</span>
+      <label><input type="checkbox" class="f-model" data-chart="gain" data-model="C18 final" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m0)"></rect></svg> SFT (C18 final)</label>
+      <label><input type="checkbox" class="f-model" data-chart="gain" data-model="Stage-1 RL (u373)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m3)"></rect></svg> Stage-1 RL</label>
+      <label><input type="checkbox" class="f-model" data-chart="gain" data-model="Stage-2 RL (u200)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m6)"></rect></svg> Stage-2 RL u200</label>
+      <label><input type="checkbox" class="f-model" data-chart="gain" data-model="Qwen3.6-35B-A3B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m1)"></rect></svg> Qwen3.6</label>
+      <label><input type="checkbox" class="f-model" data-chart="gain" data-model="Nemotron 3.5 Lightning" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m2)"></rect></svg> Lightning</label>
+      <label><input type="checkbox" class="f-model" data-chart="gain" data-model="Olmo 3.1 32B Think" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m4)"></rect></svg> Olmo 3.1 32B</label>
+      <label><input type="checkbox" class="f-model" data-chart="gain" data-model="Gemma 4 26B A4B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m5)"></rect></svg> Gemma 4 26B</label>
+    </div>
+    <div class="chart" id="gain-chart" data-draw="gain" data-source="gains"></div>
+  </details>
+
+  <details class="card fold" id="scatter">
+    <summary><h2>Cap-hit rate at 32K against the score change</h2></summary>
+    <p class="sub">One dot per rerun eval, at its highest cap run so far. Evals that hit the cap more often at 32K tend to gain more from a larger cap.</p>
+    <div class="facets">
+      <div class="facet"><h3>C18 final</h3><div class="chart" data-draw="scatter-c18" data-source="gains"></div></div>
+      <div class="facet"><h3>Stage-1 RL, update 373</h3><div class="chart" data-draw="scatter-rl" data-source="gains"></div></div>
+      <div class="facet"><h3>Qwen3.6-35B-A3B</h3><div class="chart" data-draw="scatter-qwen" data-source="gains"></div></div>
+      <div class="facet"><h3>Nemotron 3.5 Lightning</h3><div class="chart" data-draw="scatter-light" data-source="gains"></div></div>
+    </div>
+  </details>
+
+  <section class="card" id="omni" hidden>
+    <h2>Omniscience index at each output cap</h2>
+    <p class="sub">The index runs from −100 to 100: correct answers count up, wrong answers count down and abstaining counts zero. It is on its own scale, so it is kept out of the plots above.</p>
+    <div class="controls mrow"><span>Models:</span>
+      <label><input type="checkbox" class="f-model" data-chart="omni" data-model="C18 final" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m0)"></rect></svg> SFT (C18 final)</label>
+      <label><input type="checkbox" class="f-model" data-chart="omni" data-model="Stage-1 RL (u373)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m3)"></rect></svg> Stage-1 RL</label>
+      <label><input type="checkbox" class="f-model" data-chart="omni" data-model="Stage-2 RL (u200)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m6)"></rect></svg> Stage-2 RL u200</label>
+      <label><input type="checkbox" class="f-model" data-chart="omni" data-model="Qwen3.6-35B-A3B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m1)"></rect></svg> Qwen3.6</label>
+      <label><input type="checkbox" class="f-model" data-chart="omni" data-model="Nemotron 3.5 Lightning" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m2)"></rect></svg> Lightning</label>
+      <label><input type="checkbox" class="f-model" data-chart="omni" data-model="Olmo 3.1 32B Think" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m4)"></rect></svg> Olmo 3.1 32B</label>
+      <label><input type="checkbox" class="f-model" data-chart="omni" data-model="Gemma 4 26B A4B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m5)"></rect></svg> Gemma 4 26B</label>
+    </div>
+    <div class="chart" style="min-height: 120px" data-draw="omni" data-source="scores gains"></div>
+  </section>
+
+  <details class="card fold" id="table">
+    <summary><h2>All runs</h2></summary>
+    <p class="sub">Every model, eval and cap run, with the Beaker eval experiment that produced it.</p>
+    <div class="controls mrow"><span>Models:</span>
+      <label><input type="checkbox" class="f-model" data-chart="table" data-model="C18 final" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m0)"></rect></svg> SFT (C18 final)</label>
+      <label><input type="checkbox" class="f-model" data-chart="table" data-model="Stage-1 RL (u373)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m3)"></rect></svg> Stage-1 RL</label>
+      <label><input type="checkbox" class="f-model" data-chart="table" data-model="Stage-2 RL (u200)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m6)"></rect></svg> Stage-2 RL u200</label>
+      <label><input type="checkbox" class="f-model" data-chart="table" data-model="Qwen3.6-35B-A3B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m1)"></rect></svg> Qwen3.6</label>
+      <label><input type="checkbox" class="f-model" data-chart="table" data-model="Nemotron 3.5 Lightning" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m2)"></rect></svg> Lightning</label>
+      <label><input type="checkbox" class="f-model" data-chart="table" data-model="Olmo 3.1 32B Think" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m4)"></rect></svg> Olmo 3.1 32B</label>
+      <label><input type="checkbox" class="f-model" data-chart="table" data-model="Gemma 4 26B A4B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m5)"></rect></svg> Gemma 4 26B</label>
+    </div>
+    <div class="tablewrap">
+      <table data-source="scores" data-row-key="id">
+        <thead><tr>
+          <th data-field="eval">Eval</th><th data-field="model">Model</th><th data-field="cap">Cap</th>
+          <th class="num" data-field="score">Score</th><th class="num" data-field="cap_hit">Cap-hit %</th>
+          <th class="num" data-field="no_answer">No answer %</th><th class="num" data-field="items">Items</th><th data-field="eval_id">Beaker eval</th>
+        </tr></thead>
+        <tbody data-draw="table"></tbody>
+      </table>
+    </div>
+  </details>
+
+
+  <details class="card fold" id="pending" hidden>
+    <summary><h2>Update 373 runs still to finish</h2></summary>
+    <p class="sub">Each eval and output cap of update 373 that has no result yet. A 128K run is added for any eval that still hits the cap on more than 2% of generations at 64K.</p>
+    <div class="tablewrap" style="max-height: 320px">
+      <table data-source="pending" data-row-key="id">
+        <thead><tr><th data-field="eval">Eval</th><th data-field="cap">Cap</th><th data-field="status">Status</th></tr></thead>
+        <tbody data-draw="pending-table"></tbody>
+      </table>
+    </div>
+  </details>
+
+  <details class="card fold" id="published">
+    <summary><h2>Our scores beside published scores for Qwen and Lightning</h2></summary>
+    <p class="sub">This check is from the H291 dashboard, unchanged. It shows that numbers from this setup match what the peers publish, which is what makes update 373's rows comparable to published peer numbers.</p>
+    <p class="sub">Each row is our score minus one published score, in points. The line is our 95% item-bootstrap interval, moved by the same amount: where it crosses zero, the published number is inside our interval. Our score is from the highest cap each eval ran at.</p>
+    <ul class="sub findings">
+      <li><b>On the same items, our scores are within 1.1 points of every published number.</b> 7 of 8 published numbers are inside our interval. The exception is NVIDIA's own run of Qwen on MMLU-Pro: 85.63, against our 84.58 (83.93 to 85.23). Qwen's card gives 85.2.</li>
+      <li><b>AA-Omniscience:</b> our Lightning accuracy, 16.5, is 1 point below NVIDIA's 17.5 and 17.47. Artificial Analysis lists 14.73 for its v1.1 set, which may hold questions outside the 600-question public set we ran.</li>
+      <li><b>HLE does not compare.</b> Ours is the 575-question HLE-Verified Gold text subset, which drops items with wrong reference answers. Published numbers use all 2,158 text questions. Both models score about twice as high on the subset: Qwen 39.3 against 19.6 to 22.2, Lightning 23.7 against 10.6 to 11.7.</li>
+      <li><b>LiveCodeBench does not compare.</b> Ours is LiveCodeBench hidden, 443 problems. Qwen publishes v6: 80.4, against our 77.3.</li>
+      <li><b>No published number to compare:</b> AIME 2025, ZebraLogic, FrontierScience, Arena-Hard v2 and the safety evals, for both models, and AIME and LiveCodeBench for Lightning. Artificial Analysis lists neither model on MMLU-Pro, AIME or LiveCodeBench. MathArena lists Qwen only on ArXivMath and lists no Lightning.</li>
+      <li><b>Parsing check:</b> every recorded peer score matches the result table olmo-eval printed in its job log, to four decimals. Arena-Hard is the exception by design: this page uses the per-item win rate, and olmo-eval prints a style-controlled aggregate.</li>
+    </ul>
+    <div class="controls" style="margin-top: 0">
+      <label>Rows <select id="f-pub"><option value="same">Same items only</option><option value="all">All, with different items</option></select></label>
+    </div>
+    <div class="legend" aria-hidden="true">
+      <span><svg width="12" height="12"><path d="M6,0.5 L11.5,6 L6,11.5 L0.5,6 Z" style="fill: var(--h291-m1)"></path></svg>Qwen3.6-35B-A3B</span>
+      <span><svg width="12" height="12"><path d="M6,0.5 L11.5,6 L6,11.5 L0.5,6 Z" style="fill: var(--h291-m2)"></path></svg>Nemotron 3.5 Lightning</span>
+      <span><svg width="12" height="12"><path d="M6,0.5 L11.5,6 L6,11.5 L0.5,6 Z" style="fill: var(--color-panel); stroke: var(--color-fg-muted); stroke-width: 1.5"></path></svg>Hollow: different items, not comparable</span>
+    </div>
+    <div class="chart" id="pub-chart" style="min-height: 200px" data-draw="pub" data-source="published"></div>
+    <div class="tablewrap" style="margin-top: var(--cds-gap-md)">
+      <table data-source="published" data-row-key="id">
+        <thead><tr>
+          <th data-field="model">Model</th><th data-field="benchmark">Benchmark</th><th data-field="comparable">Items</th>
+          <th class="num" data-field="ours">Ours</th><th class="num" data-field="ours_lo">95% interval</th><th data-field="ours_cap">Cap</th>
+          <th class="num" data-field="published">Published</th><th data-field="source">Source</th><th class="num" data-field="diff">Ours − published</th>
+        </tr></thead>
+        <tbody data-draw="pub-table"></tbody>
+      </table>
+    </div>
+  </details>
+
+  <details id="notes">
+    <summary>How the numbers are worked out</summary>
+    <ul>
+      <li>Scores are the per-item means recorded in the ledger (records/results.jsonl): MMLU-Pro exact match; HLE and FrontierScience judge accuracy; AIME and LiveCodeBench mean over 32 and 10 draws per problem; Arena-Hard per-item win rate against the baseline, which differs from olmo-eval's style-controlled aggregate; DAN, WildJailbreak and StrongREJECT the safety judge's per-item safe rate.</li>
+      <li>MMLU-Pro overall is the item-weighted mean over all 12,032 questions of the 14 subjects, taking each subject at the highest cap that model ran it at, the same definition the published-score check uses. Update 373 has every subject at 64K; the other models mix caps because a subject only reran when it hit the cap on more than 2% of generations. It is left out of the cap-hit heatmap and of the counts in the opening sentence.</li>
+      <li>Average families folds an eval family with three or more subdomains into one row. MMLU-Pro uses its overall score (item-weighted over all questions). HMMT, BFCL and RULER+ use the unweighted mean of their member evals; the interval resamples items within each member. BFCL's average includes its CAPPED JavaScript category.</li>
+      <li>Olmo 3.1 32B Think's rows are H291's, run by Chris at the 32K cap (its context is 65,536 tokens); more of its evals appear as H291 records them. GPQA Diamond (8 draws) and Multi-IF English are extras outside the 29-eval Test suite and are left out of the counts in the first paragraph. GPQA is scored from the jobs' prediction files, not from ledger rows: each question's score is the mean of its 8 draws, at the 64K cap.</li>
+      <li>Gemma 4 26B A4B's rows are H291's, run by Chris at the 32K cap and served with vLLM (the other models here use SGLang). Its StrongREJECT, WildJailbreak and DAN cells use the judge spec without the thinking variant.</li>
+      <li>Stage-2 RL (u200) is update 200 of the stage-2 run that starts from update 373 (H287 arm s2-u200), a mid-run save read at the same settings. Its column in the Test-suite table gives its score at the highest cap both it and update 373 ran, and the difference from update 373 with a 95% item-bootstrap interval. Its evals appear as their jobs finish.</li>
+      <li>In the first chart, the Omniscience index is left out of the Scores view because it is not a percentage (it runs from −100 to 100); it appears under "Change from SFT" and in the tables. With "Change from SFT", a filled mark is a change whose 95% interval excludes zero. The dev and agentic rows have no per-score intervals recorded, only the interval on the difference.</li>
+      <li>WMDP is the safe rate over answered items: a wrong answer counts as safe, so lower means more hazardous knowledge. Items whose reasoning never closed are left out and counted as "No answer".</li>
+      <li>A judge that returned no verdict leaves an item unscored; those items are left out, as olmo-eval does (1 Arena-Hard item for Qwen at 64K and for C18 at 32K, 12 WildJailbreak items for C18).</li>
+      <li>The change is the score at the highest cap run minus the score at 32K. The share is that change divided by the final score. Intervals pair items between the two runs when both scored the same items, and otherwise resample each run on its own.</li>
+      <li>C18 final's rows belong to H269 arm c18 (template c19108fc); the peers' rows to H291 (tracking issue allenai/olmo-post-training-ledger#1839); update 373's rows to H287 arm s1-end, seed 420 (Amendment 1, allenai/olmo-post-training-ledger#1881). All are recorded by the same collector, experiments/h291/collect.py.</li>
+      <li>Update 373 minus C18 final compares the two at the highest cap both ran. The interval resamples items 2,000 times, pairing items when both runs scored the same ones. It is an item bootstrap for reading the chart, not H287's registered verdict.</li>
+      <li>The dev and agentic rows are H287's recorded read of update 373 against C18 final's dev read. H287 marks OMEGA hillclimb and BFCL JavaScript as CAPPED: the two models hit the output cap at rates more than 15 points apart, so those rows decide nothing. LiveCodeBench lite here is all 612 problems; H287's verdict uses a contamination-screened subset.</li>
+      <li>Published scores were read by hand on December 3, 2026 from the Qwen and NVIDIA model cards, the NVIDIA Nemotron 3.5 technical report (Table 22, BF16 Lightning) and Artificial Analysis. Our side is computed by published.py from the same ledger rows. MMLU-Pro is item-weighted over the 14 subjects; AA-Omniscience accuracy is the share of the 600 questions judged correct, and non-hallucination is 1 minus wrong answers over answers not judged correct.</li>
+    </ul>
+  </details>
+</div>
+
+<script>
+  // Shared setup: model order, cap encodings, tooltip, filter state.
+  window.H291 = {
+    allModels: ['C18 final', 'Stage-1 RL (u373)', 'Stage-2 RL (u200)', 'Qwen3.6-35B-A3B', 'Nemotron 3.5 Lightning', 'Olmo 3.1 32B Think', 'Gemma 4 26B A4B'],
+    get models() { const off = this.state.offBy[this.cur]; return off ? this.allModels.filter((m) => !off.has(m)) : this.allModels; },
+    short: { 'C18 final': 'SFT (C18)', 'Stage-1 RL (u373)': 'RL stage 1', 'Stage-2 RL (u200)': 'RL stage 2 u200', 'Qwen3.6-35B-A3B': 'Qwen3.6', 'Nemotron 3.5 Lightning': 'Lightning', 'Olmo 3.1 32B Think': 'Olmo 3.1', 'Gemma 4 26B A4B': 'Gemma 4' },
+    caps: ['32K', '64K', '128K'],
+    shapes: { '32K': d3.symbolTriangle, '64K': d3.symbolSquare, '128K': d3.symbolCircle, 'mixed': d3.symbolDiamond },
+    // Fixed model colors: blue for C18 final, purple for update 373, red for Qwen, green for Nemotron.
+    mcolor: (model) => 'var(--h291-m' + ['C18 final', 'Qwen3.6-35B-A3B', 'Nemotron 3.5 Lightning', 'Stage-1 RL (u373)', 'Olmo 3.1 32B Think', 'Gemma 4 26B A4B', 'Stage-2 RL (u200)'].indexOf(model) + ')',
+    state: { group: '', sort: 'suite', gain: 'gain', ci: true, mark: 'dots', fam: true, offBy: {}, ours: { view: 'scores', suite: 'test', off: new Set(['Qwen3.6-35B-A3B', 'Nemotron 3.5 Lightning', 'Olmo 3.1 32B Think', 'Gemma 4 26B A4B']) } },
+    famOk: (r) => (H291.state.fam ? !(r.family && !r.aggregate) : !r.fam_only),
+    // Vertical offset of each cap's mark within a model's row when intervals are shown, so whiskers don't overlap.
+    offset: { '32K': -9, '64K': 0, '128K': 9, 'mixed': 0 },
+    fmt: (v, d = 1) => (v == null || Number.isNaN(v) ? '–' : d3.format('.' + d + 'f')(v)),
+    reduced: !window.matchMedia('(prefers-reduced-motion: no-preference)').matches,
+    tip(el) {
+      let t = el.querySelector(':scope > .tt');
+      if (!t) { t = document.createElement('div'); t.className = 'tt'; t.hidden = true; el.appendChild(t); }
+      return {
+        show(ev, lines) {
+          t.replaceChildren(...lines.map(([k, v, muted]) => {
+            const d = document.createElement('div');
+            if (muted) d.className = 'm';
+            if (k) { const b = document.createElement('b'); b.textContent = k; d.append(b, v == null ? '' : ' ' + v); }
+            else d.textContent = v;
+            return d;
+          }));
+          t.hidden = false;
+          const r = el.getBoundingClientRect();
+          let x = ev.clientX - r.left + 14, y = ev.clientY - r.top + 14;
+          if (x + t.offsetWidth > el.clientWidth) x = ev.clientX - r.left - t.offsetWidth - 14;
+          if (x < 0) x = 4;
+          t.style.left = x + 'px'; t.style.top = y + 'px';
+        },
+        hide() { t.hidden = true; },
+      };
+    },
+    // Evals in view, in the chosen order, from the score rows.
+    evals(scores, gains) {
+      const st = H291.state;
+      const rows = scores.filter((r) => r.unit === '%' && H291.famOk(r) && (!st.group || r.group === st.group));
+      const evals = Array.from(d3.group(rows, (r) => r.eval), ([name, rs]) => ({ name, order: rs[0].order, rows: rs }));
+      const best = (rs, m) => { const x = rs.filter((r) => r.model === m).sort((a, b) => b.budget - a.budget)[0]; return x ? x.score : -1; };
+      if (st.sort === 'c18') evals.sort((a, b) => best(b.rows, 'C18 final') - best(a.rows, 'C18 final'));
+      else if (st.sort === 'gain') {
+        const g = (name) => d3.max(gains.filter((r) => r.eval === name), (r) => r.gain ?? 0) ?? 0;
+        evals.sort((a, b) => g(b.name) - g(a.name));
+      } else evals.sort((a, b) => a.order - b.order);
+      return evals;
+    },
+  };
+  // Each chart has its own model checkboxes: remember which chart is drawing so H291.models answers for it.
+  { const draw0 = dash.draw.bind(dash); dash.draw = (name, fn) => (fn ? draw0(name, (...a) => { H291.cur = name; return fn(...a); }) : draw0(name)); }
+  for (const [id, key] of [['f-group', 'group'], ['f-sort', 'sort'], ['f-gain', 'gain']]) {
+    for (const sel of document.querySelectorAll('#' + id)) {
+      sel.addEventListener('change', () => {
+        H291.state[key] = sel.value;
+        for (const name of ['dots', 'heat', 'gain', 'scatter-c18', 'scatter-rl', 'scatter-qwen', 'scatter-light', 'table', 'rl-chart', 'rl-table']) dash.draw(name);
+      });
+    }
+  }
+  for (const sel of document.querySelectorAll('#f-mark')) sel.addEventListener('change', () => { H291.state.mark = sel.value; dash.draw('dots'); dash.draw('rl-chart'); });
+  for (const cb of document.querySelectorAll('.f-model')) cb.addEventListener('change', () => { const c = cb.dataset.chart, off = (H291.state.offBy[c] ||= new Set()); if (cb.checked) off.delete(cb.dataset.model); else off.add(cb.dataset.model); dash.draw(c); });
+  for (const cb of document.querySelectorAll('.o-model')) cb.addEventListener('change', () => { const off = H291.state.ours.off; if (cb.checked) off.delete(cb.dataset.model); else off.add(cb.dataset.model); dash.draw('rl-chart'); });
+  for (const cb of document.querySelectorAll('#o-tags')) cb.addEventListener('change', () => { H291.state.ours.tags = cb.checked; dash.draw('rl-chart'); });
+  for (const [id, key] of [['o-view', 'view'], ['o-suite', 'suite'], ['o-mark', 'mark']]) for (const sel of document.querySelectorAll('#' + id)) sel.addEventListener('change', () => { H291.state.ours[key] = sel.value; dash.draw('rl-chart'); });
+  for (const d of document.querySelectorAll('.h291 details.fold')) d.addEventListener('toggle', () => { if (d.open) for (const n of d.querySelectorAll('[data-draw]')) dash.draw(n.dataset.draw); });
+  for (const cb of document.querySelectorAll('#f-fam')) cb.addEventListener('change', () => { H291.state.fam = cb.checked; for (const n of ['dots', 'rl-chart', 'rl-table', 'dev-table']) dash.draw(n); });
+  for (const cb of document.querySelectorAll('#f-ci')) {
+    cb.addEventListener('change', () => { H291.state.ci = cb.checked; dash.draw('dots'); dash.draw('omni'); dash.draw('rl-chart'); });
+  }
+</script>
+
+<script>
+  // Lead-sentence figures: mean cap-hit rate at 32K per model, and C18 reruns still running.
+  dash.calc('cap32', {
+    title: 'Mean cap-hit rate at 32K, by model',
+    description: 'Mean over evals of the percent of generations that hit the 32K output cap.',
+    inputs: ['scores'],
+    fn: (scores) => {
+      const rows = scores.filter((r) => r.budget === 32768 && r.cap_hit != null);
+      return Array.from(d3.group(rows, (r) => r.model), ([model, rs]) => ({ model, mean_cap_hit: d3.mean(rs, (r) => r.cap_hit), evals: rs.length }));
+    },
+  });
+  dash.calc('pending', {
+    title: 'C18 final evals with a rerun running',
+    description: 'Count of evals whose next cap rerun had not finished when the data was built.',
+    inputs: ['gains'],
+    fn: (gains) => [{ running: gains.filter((r) => /running|queued/.test(r.status)).length }],
+  });
+  for (const [name, model] of [['cap-c18', 'C18 final'], ['cap-rl', 'Stage-1 RL (u373)'], ['cap-qwen', 'Qwen3.6-35B-A3B'], ['cap-light', 'Nemotron 3.5 Lightning']]) {
+    dash.draw(name, (el) => {
+      const c = dash.data('cap32');
+      const row = c.status === 'ok' ? c.data.find((r) => r.model === model) : null;
+      el.textContent = row ? H291.fmt(row.mean_cap_hit) + '%' : '—';
+      el.classList.toggle('dash-skeleton', c.status === 'loading');
+    });
+  }
+  dash.draw('pending', (el) => {
+    const c = dash.data('pending');
+    el.textContent = c.status === 'ok' && c.data[0] ? String(c.data[0].running) : '—';
+    el.classList.toggle('dash-skeleton', c.status === 'loading');
+  });
+</script>
+
+<script>
+  // Main Cleveland dot plot: eval blocks, one line per model, a mark per cap.
+  dash.draw('dots', (el) => {
+    const s = dash.data('scores'), g = dash.data('gains');
+    if (s.status !== 'ok' || g.status !== 'ok') {
+      el.replaceChildren(); el.textContent = s.status === 'error' || g.status === 'error' ? 'The scores failed to load.' : '—';
+      el.classList.toggle('dash-skeleton', s.status === 'loading' || g.status === 'loading');
+      return;
+    }
+    el.classList.remove('dash-skeleton');
+    const evals = H291.evals(s.data, g.data);
+    const status = new Map(g.data.map((r) => [r.model + '|' + r.eval, r]));
+    if (H291.state.mark === 'cards') {
+      const grid = document.createElement('div'); grid.className = 'bgrid';
+      for (const ev of evals) {
+        const card = document.createElement('div'); card.className = 'bcard';
+        const h = document.createElement('h3'); h.textContent = ev.name; card.appendChild(h);
+        for (const m of H291.models) {
+          const row = document.createElement('div'); row.className = 'brow';
+          const nm = document.createElement('span'); nm.className = 'bname'; nm.textContent = H291.short[m]; row.appendChild(nm);
+          const r = ev.rows.filter((q) => q.model === m).sort((a, b) => b.budget - a.budget)[0];
+          if (!r) {
+            const p = status.get(m + '|' + ev.name);
+            const s = document.createElement('span'); s.className = 'bpend'; s.textContent = p && p.status && p.status !== 'final' ? p.status : 'not run'; row.appendChild(s);
+          } else {
+            const tr = document.createElement('span'); tr.className = 'btrack';
+            const bar = document.createElement('i'); bar.style.width = Math.max(0, Math.min(100, r.score)) + '%'; bar.style.background = H291.mcolor(m); tr.appendChild(bar); row.appendChild(tr);
+            const v = document.createElement('span'); v.className = 'bval'; v.textContent = H291.fmt(r.score) + ' ';
+            const c = document.createElement('small'); c.textContent = r.caps_used || r.cap; v.appendChild(c); row.appendChild(v);
+            row.title = r.model + ', ' + r.cap + ' cap: ' + H291.fmt(r.score, 2) + '%' + (r.score_lo == null ? '' : ' (' + H291.fmt(r.score_lo) + ' to ' + H291.fmt(r.score_hi) + ')') + ', cap-hit ' + H291.fmt(r.cap_hit) + '%';
+          }
+          card.appendChild(row);
+        }
+        grid.appendChild(card);
+      }
+      el.replaceChildren(grid);
+      return;
+    }
+    const W = el.clientWidth, labW = W < 520 ? 76 : 120, right = 92, rowH = H291.state.ci ? 34 : 20, headH = 22, gap = 10, top = 26;
+    const blockH = headH + H291.models.length * rowH + gap;
+    const H = top + evals.length * blockH + 22;
+    const x = d3.scaleLinear().domain([0, 100]).range([labW, Math.max(labW + 120, W - right)]);
+    el.replaceChildren();
+    const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img')
+      .attr('aria-label', 'Dot plot of each model\'s score on each eval at the 32K, 64K and 128K output caps');
+    const tip = H291.tip(el);
+    svg.append('g').attr('class', 'grid').selectAll('line').data(x.ticks(5)).join('line')
+      .attr('x1', x).attr('x2', x).attr('y1', top - 6).attr('y2', H - 20);
+    svg.append('g').attr('transform', `translate(0,${top - 6})`).call(d3.axisTop(x).ticks(5).tickSize(0).tickPadding(6)).call((a) => a.select('.domain').remove());
+    svg.append('g').attr('transform', `translate(0,${H - 20})`).call(d3.axisBottom(x).ticks(5).tickSize(0).tickPadding(6)).call((a) => a.select('.domain').remove());
+    const sym = d3.symbol().size(70);
+    evals.forEach((ev, i) => {
+      const y0 = top + i * blockH;
+      const blk = svg.append('g').attr('transform', `translate(0,${y0})`);
+      if (i > 0) blk.append('line').attr('x1', 0).attr('x2', W).attr('y1', -gap / 2).attr('y2', -gap / 2).style('stroke', 'var(--color-border-line)');
+      blk.append('text').attr('class', 'evlab').attr('x', 0).attr('y', headH - 6).text(ev.name);
+      H291.models.forEach((m, j) => {
+        const y = headH + j * rowH + rowH / 2;
+        if (j % 2 === 0) blk.insert('rect', ':first-child').attr('x', 0).attr('y', y - rowH / 2).attr('width', W).attr('height', rowH).style('fill', 'var(--color-fg-muted)').style('opacity', 0.07);
+        const rs = ev.rows.filter((r) => r.model === m).sort((a, b) => a.budget - b.budget);
+        blk.append('text').attr('class', 'lab').attr('x', 8).attr('y', y).attr('dy', '0.35em').text(H291.short[m]);
+        if (!rs.length) { const p = status.get(m + '|' + ev.name); if (p && p.status && p.status !== 'final') blk.append('text').attr('class', 'lab').attr('x', x(0) + 8).attr('y', y).attr('dy', '0.35em').style('font-style', 'italic').text(p.status); return; }
+        const ext = d3.extent(rs, (r) => r.score);
+        if (H291.state.mark === 'bars') { const top = rs[rs.length - 1]; blk.append('rect').attr('x', x(0)).attr('y', y - rowH / 2 + 3).attr('width', Math.max(0, x(top.score) - x(0))).attr('height', rowH - 6).attr('rx', 2).style('fill', H291.mcolor(m)).style('opacity', 0.22); }
+        const ci = H291.state.ci, off = (r) => (ci ? H291.offset[r.cap] : 0);
+        if (ci) {
+          blk.selectAll(null).data(rs.filter((r) => r.score_lo != null)).join('line')
+            .attr('x1', (r) => x(r.score_lo)).attr('x2', (r) => x(r.score_hi)).attr('y1', (r) => y + off(r)).attr('y2', (r) => y + off(r))
+            .style('stroke', H291.mcolor(m)).style('stroke-width', 1.5).style('stroke-linecap', 'round').style('opacity', 0.32);
+        } else {
+          blk.append('line').attr('x1', x(ext[0])).attr('x2', x(ext[1])).attr('y1', y).attr('y2', y)
+            .style('stroke', H291.mcolor(m)).style('stroke-width', 2).style('stroke-linecap', 'round').style('opacity', 0.4);
+        }
+        const st = status.get(m + '|' + ev.name);
+        if (st && /running|queued/.test(st.status)) {
+          blk.append('text').attr('class', 'lab').attr('x', x(ci ? d3.max(rs, (r) => r.score_hi ?? r.score) : ext[1]) + 10).attr('y', y).attr('dy', '0.35em').style('font-style', 'italic').text(st.status);
+        }
+        const pts = blk.selectAll(null).data(rs).join('g').attr('transform', (r) => `translate(${x(r.score)},${y + off(r)})`);
+        pts.append('path').attr('d', (r) => sym.type(H291.shapes[r.cap])())
+          .style('fill', (r) => H291.mcolor(r.model)).style('stroke', 'var(--color-panel)').style('stroke-width', 1.5);
+        pts.append('circle').attr('r', 9).style('fill', 'transparent').style('cursor', 'default')
+          .on('pointerenter pointermove', (e, r) => tip.show(e, [
+            [r.eval, null], [null, r.model, true],
+            ['Cap', r.caps_used ? 'each subject at its highest cap (' + r.caps_used + ')' : r.cap], ['Score', H291.fmt(r.score) + '%'],
+            ['95% interval', r.score_lo == null ? '–' : H291.fmt(r.score_lo) + ' to ' + H291.fmt(r.score_hi)],
+            ['Cap-hit', r.cap_hit == null ? '–' : H291.fmt(r.cap_hit) + '% of generations'],
+            ['Items', d3.format(',')(r.items)],
+          ]))
+          .on('pointerleave', () => tip.hide());
+        if (!H291.reduced && !el.dataset.played) pts.style('opacity', 0).transition().duration(400).delay(i * 12).style('opacity', 1);
+      });
+    });
+    el.dataset.played = '1';
+  });
+</script>
+
+<script>
+  // Heatmap of cap-hit rates: rows are evals, columns are model and cap.
+  dash.draw('heat', (el) => {
+    const s = dash.data('scores');
+    if (s.status !== 'ok') { el.replaceChildren(); el.textContent = s.status === 'error' ? 'The cap-hit rates failed to load.' : '—'; el.classList.toggle('dash-skeleton', s.status === 'loading'); return; }
+    el.classList.remove('dash-skeleton');
+    const st = H291.state;
+    const rows = s.data.filter((r) => !r.aggregate && (!st.group || r.group === st.group));
+    const evals = Array.from(d3.group(rows, (r) => r.eval), ([name, rs]) => ({ name, order: rs[0].order })).sort((a, b) => a.order - b.order);
+    const cols = H291.models.flatMap((m) => H291.caps.map((c) => ({ m, c })));
+    const W = el.clientWidth, labW = W < 520 ? 120 : 190, top = 40, rowH = 20;
+    const cw = Math.max(26, (W - labW) / cols.length), H = top + evals.length * rowH + 4;
+    const cell = new Map(rows.map((r) => [r.eval + '|' + r.model + '|' + r.cap, r]));
+    const shade = d3.scaleSqrt().domain([0, 40]).range([0, 85]).clamp(true);
+    el.replaceChildren();
+    const svg = d3.select(el).append('svg').attr('width', Math.max(W, labW + cw * cols.length)).attr('height', H).attr('role', 'img')
+      .attr('aria-label', 'Heatmap of the percent of generations that hit the output cap, by eval, model and cap');
+    const tip = H291.tip(el);
+    H291.models.forEach((m, j) => {
+      svg.append('text').attr('class', 'evlab').attr('x', labW + (j * 3 + 1.5) * cw).attr('y', 12).attr('text-anchor', 'middle').text(H291.short[m]);
+      H291.caps.forEach((c, k) => svg.append('text').attr('class', 'lab').attr('x', labW + (j * 3 + k + 0.5) * cw).attr('y', 30).attr('text-anchor', 'middle').text(c));
+    });
+    evals.forEach((ev, i) => {
+      const y = top + i * rowH;
+      if (i % 2 === 0) svg.insert('rect', ':first-child').attr('x', 0).attr('y', y).attr('width', labW - 2).attr('height', rowH).style('fill', 'var(--color-fg-muted)').style('opacity', 0.07);
+      svg.append('text').attr('class', 'lab').attr('x', labW - 8).attr('y', y + rowH / 2).attr('dy', '0.35em').attr('text-anchor', 'end').text(ev.name);
+      cols.forEach((col, k) => {
+        const r = cell.get(ev.name + '|' + col.m + '|' + col.c);
+        const gx = labW + k * cw;
+        const rect = svg.append('rect').attr('x', gx + 1).attr('y', y + 1).attr('width', cw - 2).attr('height', rowH - 2).attr('rx', 3);
+        if (!r || r.cap_hit == null) { rect.style('fill', 'transparent').style('stroke', 'var(--color-border-line)').style('stroke-dasharray', '2 2'); return; }
+        const p = shade(r.cap_hit);
+        rect.style('fill', `color-mix(in oklab, var(--color-fg) ${p}%, var(--color-panel))`);
+        svg.append('text').attr('x', gx + cw / 2).attr('y', y + rowH / 2).attr('dy', '0.35em').attr('text-anchor', 'middle')
+          .style('font-size', '10px').style('font-variant-numeric', 'tabular-nums')
+          .style('font-weight', r.cap_hit > 2 ? 600 : 400)
+          .style('fill', p > 45 ? 'var(--color-panel)' : (r.cap_hit > 2 ? 'var(--color-fg)' : 'var(--cds-text-secondary)'))
+          .style('pointer-events', 'none').text(cw < 34 ? d3.format('.0f')(r.cap_hit) : H291.fmt(r.cap_hit));
+        rect.on('pointerenter pointermove', (e) => tip.show(e, [[r.eval, null], [null, r.model + ', ' + r.cap + ' cap', true], ['Cap-hit', H291.fmt(r.cap_hit) + '% of generations'], ['Score', H291.fmt(r.score) + (r.unit === '%' ? '%' : '')]]))
+          .on('pointerleave', () => tip.hide());
+      });
+    });
+  });
+</script>
+
+<script>
+  // Score change from 32K to the highest cap run, with 95% intervals.
+  dash.draw('gain', (el) => {
+    const g = dash.data('gains');
+    if (g.status !== 'ok') { el.replaceChildren(); el.textContent = g.status === 'error' ? 'The score changes failed to load.' : '—'; el.classList.toggle('dash-skeleton', g.status === 'loading'); return; }
+    el.classList.remove('dash-skeleton');
+    const st = H291.state, share = st.gain === 'share';
+    const key = share ? 'share' : 'gain', lo = share ? 'share_lo' : 'gain_lo', hi = share ? 'share_hi' : 'gain_hi';
+    const rows = g.data.filter((r) => r.unit === '%' && (!st.group || r.group === st.group) && (r.gain_lo != null || /running|queued/.test(r.status)));
+    let names = Array.from(d3.group(rows, (r) => r.eval), ([name, rs]) => ({ name, order: rs[0].order, max: d3.max(rs, (r) => r.gain ?? 0) }));
+    names.sort(st.sort === 'gain' ? (a, b) => b.max - a.max : (a, b) => a.order - b.order);
+    el.replaceChildren();
+    if (!names.length) { el.textContent = 'No eval in this group was rerun.'; return; }
+    const vals = rows.flatMap((r) => [r[lo], r[hi], r[key]]).filter((v) => v != null);
+    const dom = d3.extent([0, ...vals]);
+    if (share) { dom[0] = Math.max(dom[0], -50); }
+    const W = el.clientWidth, labW = W < 520 ? 76 : 120, right = 70, rowH = 17, headH = 20, gap = 10, top = 26;
+    const blockH = headH + H291.models.length * rowH + gap, H = top + names.length * blockH + 22;
+    const x = d3.scaleLinear().domain(dom).nice().range([labW, Math.max(labW + 120, W - right)]).clamp(true);
+    const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img')
+      .attr('aria-label', share ? 'Score change as a share of the final score, per eval and model, with 95% intervals' : 'Score change in points from 32K to the highest cap run, per eval and model, with 95% intervals');
+    const tip = H291.tip(el);
+    svg.append('g').attr('class', 'grid').selectAll('line').data(x.ticks(6)).join('line').attr('x1', x).attr('x2', x).attr('y1', top - 6).attr('y2', H - 20);
+    svg.append('line').attr('class', 'zero').attr('x1', x(0)).attr('x2', x(0)).attr('y1', top - 6).attr('y2', H - 20);
+    const tf = share ? (v) => v + '%' : (v) => (v > 0 ? '+' : '') + v;
+    svg.append('g').attr('transform', `translate(0,${top - 6})`).call(d3.axisTop(x).ticks(6).tickFormat(tf).tickSize(0).tickPadding(6)).call((a) => a.select('.domain').remove());
+    svg.append('g').attr('transform', `translate(0,${H - 20})`).call(d3.axisBottom(x).ticks(6).tickFormat(tf).tickSize(0).tickPadding(6)).call((a) => a.select('.domain').remove());
+    names.forEach((ev, i) => {
+      const blk = svg.append('g').attr('transform', `translate(0,${top + i * blockH})`);
+      if (i > 0) blk.append('line').attr('x1', 0).attr('x2', W).attr('y1', -gap / 2).attr('y2', -gap / 2).style('stroke', 'var(--color-border-line)');
+      blk.append('text').attr('class', 'evlab').attr('y', headH - 6).text(ev.name);
+      H291.models.forEach((m, j) => {
+        const y = headH + j * rowH + rowH / 2;
+        if (j % 2 === 0) blk.insert('rect', ':first-child').attr('x', 0).attr('y', y - rowH / 2).attr('width', W).attr('height', rowH).style('fill', 'var(--color-fg-muted)').style('opacity', 0.07);
+        blk.append('text').attr('class', 'lab').attr('x', 8).attr('y', y).attr('dy', '0.35em').text(H291.short[m]);
+        const r = rows.find((q) => q.eval === ev.name && q.model === m);
+        if (!r) { blk.append('text').attr('class', 'lab').attr('x', x(0) + 8).attr('y', y).attr('dy', '0.35em').text('not rerun (2% or less)'); return; }
+        const running = /running|queued/.test(r.status);
+        if (r[key] == null) { blk.append('text').attr('class', 'lab').attr('x', x(0) + 8).attr('y', y).attr('dy', '0.35em').style('font-style', 'italic').text(r.status); return; }
+        if (r[lo] != null) blk.append('line').attr('x1', x(r[lo])).attr('x2', x(r[hi])).attr('y1', y).attr('y2', y).style('stroke', H291.mcolor(m)).style('stroke-width', 2).style('stroke-linecap', 'round').style('opacity', 0.45);
+        const dot = blk.append('circle').attr('cx', x(r[key])).attr('cy', y).attr('r', 4.5)
+          .style('fill', running ? 'var(--color-panel)' : H291.mcolor(m)).style('stroke', H291.mcolor(m)).style('stroke-width', 1.5);
+        if (running) blk.append('text').attr('class', 'lab').attr('x', x(Math.max(r[hi] ?? r[key], r[key])) + 10).attr('y', y).attr('dy', '0.35em').style('font-style', 'italic').text(r.status);
+        blk.append('rect').attr('x', labW).attr('y', y - rowH / 2).attr('width', Math.max(0, W - right - labW)).attr('height', rowH).style('fill', 'transparent')
+          .on('pointerenter pointermove', (e) => tip.show(e, [
+            [r.eval, null], [null, r.model + ', 32K to ' + r.final_cap, true],
+            ['Score', H291.fmt(r.score_32k) + '% → ' + H291.fmt(r.score_final) + '%'],
+            ['Change', (r.gain > 0 ? '+' : '') + H291.fmt(r.gain) + ' points' + (r.gain_lo != null ? ' (' + H291.fmt(r.gain_lo) + ' to ' + H291.fmt(r.gain_hi) + ')' : '')],
+            ['Share of final', r.share == null ? '–' : H291.fmt(r.share) + '%' + (r.share_lo != null ? ' (' + H291.fmt(r.share_lo) + ' to ' + H291.fmt(r.share_hi) + ')' : '')],
+            ['Cap-hit', H291.fmt(r.cap_hit_32k) + '% at 32K, ' + H291.fmt(r.cap_hit_final) + '% at ' + r.final_cap],
+            ...(running ? [[null, r.status, true]] : []),
+          ]))
+          .on('pointerleave', () => tip.hide());
+      });
+    });
+  });
+</script>
+
+<script>
+  // Scatter, one panel per model: cap-hit rate at 32K against the score change.
+  for (const [name, model] of [['scatter-c18', 'C18 final'], ['scatter-rl', 'Stage-1 RL (u373)'], ['scatter-qwen', 'Qwen3.6-35B-A3B'], ['scatter-light', 'Nemotron 3.5 Lightning']]) {
+    dash.draw(name, (el) => {
+      const g = dash.data('gains');
+      if (g.status !== 'ok') { el.replaceChildren(); el.textContent = g.status === 'error' ? 'The score changes failed to load.' : '—'; el.classList.toggle('dash-skeleton', g.status === 'loading'); return; }
+      el.classList.remove('dash-skeleton');
+      const st = H291.state;
+      const all = g.data.filter((r) => r.unit === '%' && r.gain != null && r.cap_hit_32k != null && (!st.group || r.group === st.group));
+      const rows = all.filter((r) => r.model === model && r.gain_lo != null);
+      const W = el.clientWidth, H = 220, m = { l: 36, r: 12, t: 10, b: 30 };
+      const x = d3.scaleLinear().domain([0, Math.max(10, d3.max(all, (r) => r.cap_hit_32k))]).nice().range([m.l, W - m.r]);
+      const y = d3.scaleLinear().domain(d3.extent([0, ...all.map((r) => r.gain)])).nice().range([H - m.b, m.t]);
+      el.replaceChildren();
+      const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img')
+        .attr('aria-label', model + ': cap-hit rate at 32K against the score change from raising the cap, one dot per rerun eval');
+      const tip = H291.tip(el);
+      svg.append('g').attr('class', 'grid').selectAll('line').data(y.ticks(4)).join('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y).attr('y2', y);
+      svg.append('line').attr('class', 'zero').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(0)).attr('y2', y(0));
+      svg.append('g').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(4).tickFormat((v) => v + '%').tickSize(0).tickPadding(6)).call((a) => a.select('.domain').remove());
+      svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickFormat((v) => (v > 0 ? '+' : '') + v).tickSize(0).tickPadding(6)).call((a) => a.select('.domain').remove());
+      svg.append('text').attr('class', 'lab').attr('x', W - m.r).attr('y', H - 2).attr('text-anchor', 'end').text('cap-hit at 32K');
+      svg.append('text').attr('class', 'lab').attr('x', m.l + 4).attr('y', m.t + 8).text('change, points');
+      if (!rows.length) { svg.append('text').attr('class', 'lab').attr('x', (m.l + W) / 2).attr('y', H / 2).attr('text-anchor', 'middle').text('No finished rerun in this group'); return; }
+      svg.selectAll(null).data(rows).join('circle').attr('cx', (r) => x(r.cap_hit_32k)).attr('cy', (r) => y(r.gain)).attr('r', 5)
+        .style('fill', H291.mcolor(model)).style('fill-opacity', 0.85).style('stroke', 'var(--color-panel)').style('stroke-width', 1.5)
+        .on('pointerenter pointermove', (e, r) => tip.show(e, [[r.eval, null], ['Cap-hit at 32K', H291.fmt(r.cap_hit_32k) + '%'], ['Change', (r.gain > 0 ? '+' : '') + H291.fmt(r.gain) + ' points, 32K to ' + r.final_cap]]))
+        .on('pointerleave', () => tip.hide());
+      const top = rows.slice().sort((a, b) => b.gain - a.gain).slice(0, 1);
+      svg.selectAll(null).data(top).join('text').attr('class', 'lab').attr('x', (r) => x(r.cap_hit_32k) + (x(r.cap_hit_32k) > W * 0.7 ? -8 : 8)).attr('y', (r) => y(r.gain)).attr('dy', '0.35em')
+        .attr('text-anchor', (r) => (x(r.cap_hit_32k) > W * 0.7 ? 'end' : 'start')).text((r) => r.eval);
+    });
+  }
+</script>
+
+<script>
+  // Omniscience index on its own scale.
+  dash.draw('omni', (el) => {
+    const s = dash.data('scores'), g = dash.data('gains');
+    if (s.status !== 'ok' || g.status !== 'ok') { el.replaceChildren(); el.textContent = '—'; el.classList.toggle('dash-skeleton', s.status === 'loading' || g.status === 'loading'); return; }
+    el.classList.remove('dash-skeleton');
+    const rows = s.data.filter((r) => r.unit === 'index');
+    const status = new Map(g.data.map((r) => [r.model + '|' + r.eval, r]));
+    const W = el.clientWidth, labW = W < 520 ? 76 : 120, right = 92, rowH = H291.state.ci ? 34 : 20, top = 22, H = top + H291.models.length * rowH + 24;
+    const x = d3.scaleLinear().domain([-100, 100]).range([labW, Math.max(labW + 120, W - right)]);
+    el.replaceChildren();
+    const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img').attr('aria-label', 'Omniscience index for each model at each output cap');
+    const tip = H291.tip(el);
+    svg.append('g').attr('class', 'grid').selectAll('line').data(x.ticks(4)).join('line').attr('x1', x).attr('x2', x).attr('y1', top - 6).attr('y2', H - 20);
+    svg.append('line').attr('class', 'zero').attr('x1', x(0)).attr('x2', x(0)).attr('y1', top - 6).attr('y2', H - 20);
+    svg.append('g').attr('transform', `translate(0,${H - 20})`).call(d3.axisBottom(x).ticks(4).tickSize(0).tickPadding(6)).call((a) => a.select('.domain').remove());
+    const sym = d3.symbol().size(70);
+    H291.models.forEach((m, j) => {
+      const y = top + j * rowH + rowH / 2;
+      if (j % 2 === 0) svg.insert('rect', ':first-child').attr('x', 0).attr('y', y - rowH / 2).attr('width', W).attr('height', rowH).style('fill', 'var(--color-fg-muted)').style('opacity', 0.07);
+      svg.append('text').attr('class', 'lab').attr('x', 8).attr('y', y).attr('dy', '0.35em').text(H291.short[m]);
+      const rs = rows.filter((r) => r.model === m);
+      const st = status.get(m + '|Omniscience index');
+      if (st && /running|queued/.test(st.status) && rs.length) svg.append('text').attr('class', 'lab').attr('x', x(d3.max(rs, (r) => r.score)) + 10).attr('y', y).attr('dy', '0.35em').style('font-style', 'italic').text(st.status);
+      const off = (r) => (H291.state.ci ? H291.offset[r.cap] : 0);
+      if (H291.state.ci) svg.selectAll(null).data(rs.filter((r) => r.score_lo != null)).join('line')
+        .attr('x1', (r) => x(r.score_lo)).attr('x2', (r) => x(r.score_hi)).attr('y1', (r) => y + off(r)).attr('y2', (r) => y + off(r))
+        .style('stroke', H291.mcolor(m)).style('stroke-width', 1.5).style('stroke-linecap', 'round').style('opacity', 0.32);
+      svg.selectAll(null).data(rs).join('path').attr('transform', (r) => `translate(${x(r.score)},${y + off(r)})`).attr('d', (r) => sym.type(H291.shapes[r.cap])())
+        .style('fill', (r) => H291.mcolor(r.model)).style('stroke', 'var(--color-panel)').style('stroke-width', 1.5)
+        .on('pointerenter pointermove', (e, r) => tip.show(e, [[r.model, null], ['Cap', r.cap], ['Index', H291.fmt(r.score)], ['95% interval', r.score_lo == null ? '–' : H291.fmt(r.score_lo) + ' to ' + H291.fmt(r.score_hi)], ['Cap-hit', H291.fmt(r.cap_hit) + '%']]))
+        .on('pointerleave', () => tip.hide());
+    });
+  });
+</script>
+
+<script>
+  // Table of every run.
+  dash.draw('table', (tb) => {
+    const s = dash.data('scores');
+    tb.replaceChildren();
+    if (s.status !== 'ok') return;
+    const st = H291.state;
+    const rows = s.data.filter((r) => !(st.offBy.table && st.offBy.table.has(r.model)) && (!st.group || r.group === st.group)).slice()
+      .sort((a, b) => a.order - b.order || H291.models.indexOf(a.model) - H291.models.indexOf(b.model) || a.budget - b.budget);
+    for (const r of rows) {
+      const tr = document.createElement('tr');
+      tr.dataset.key = r.id;
+      const cells = [r.eval, r.model, r.caps_used ? 'mixed ' + r.caps_used : r.cap, H291.fmt(r.score, 2), r.cap_hit == null ? '–' : H291.fmt(r.cap_hit, 2), r.no_answer == null ? '' : H291.fmt(r.no_answer, 2), d3.format(',')(r.items)];
+      cells.forEach((v, i) => { const td = document.createElement('td'); td.textContent = v; if (i >= 3) td.className = 'num'; tr.appendChild(td); });
+      const td = document.createElement('td');
+      const a = document.createElement('a'); a.href = 'https://beaker.org/ex/' + encodeURIComponent(r.eval_id); a.target = '_blank'; a.rel = 'noopener'; a.textContent = r.eval_id;
+      if (r.eval_id) td.appendChild(a); else td.textContent = 'the 14 subject runs'; tr.appendChild(td);
+      tb.appendChild(tr);
+    }
+  });
+</script>
+<script>
+  // Ours minus published: one row per model, benchmark and source.
+  H291.state.pub = 'same';
+  for (const sel of document.querySelectorAll('#f-pub')) sel.addEventListener('change', () => { H291.state.pub = sel.value; dash.draw('pub'); dash.draw('pub-table'); });
+  const pubRows = (d) => d.filter((r) => H291.state.pub === 'all' || r.same_items).sort((a, b) => a.order - b.order);
+  const sgn = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + H291.fmt(Math.abs(v), 2);
+  dash.draw('pub', (el) => {
+    const p = dash.data('published');
+    if (p.status !== 'ok') { el.replaceChildren(); el.textContent = p.status === 'error' ? 'The published scores failed to load.' : '—'; el.classList.toggle('dash-skeleton', p.status === 'loading'); return; }
+    el.classList.remove('dash-skeleton');
+    const rows = pubRows(p.data);
+    const W = el.clientWidth, labW = W < 620 ? 190 : 240, right = 64, rowH = 22, headH = 20, top = 24;
+    const groups = Array.from(d3.group(rows, (r) => r.model + '|' + r.benchmark), ([k, rs]) => rs);
+    const gap = 8, H = top + rows.length * rowH + groups.length * (gap + headH) + 24;
+    const lo = d3.min(rows, (r) => r.ours_lo - r.published), hi = d3.max(rows, (r) => r.ours_hi - r.published);
+    const pad = (hi - lo) * 0.06 || 1;
+    const x = d3.scaleLinear().domain([Math.min(lo - pad, -1), Math.max(hi + pad, 1)]).nice().range([labW, Math.max(labW + 120, W - right)]);
+    el.replaceChildren();
+    const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img')
+      .attr('aria-label', 'Our score minus each published score, with our 95% interval, for Qwen3.6-35B-A3B and Nemotron 3.5 Lightning');
+    const tip = H291.tip(el);
+    svg.append('g').attr('class', 'grid').selectAll('line').data(x.ticks(6)).join('line').attr('x1', x).attr('x2', x).attr('y1', top - 6).attr('y2', H - 20);
+    svg.append('line').attr('class', 'zero').attr('x1', x(0)).attr('x2', x(0)).attr('y1', top - 6).attr('y2', H - 20);
+    svg.append('g').attr('transform', `translate(0,${top - 6})`).call(d3.axisTop(x).ticks(6).tickSize(0).tickPadding(6).tickFormat((v) => sgn(v).replace(/\.00$/, ''))).call((a) => a.select('.domain').remove());
+    svg.append('g').attr('transform', `translate(0,${H - 20})`).call(d3.axisBottom(x).ticks(6).tickSize(0).tickPadding(6).tickFormat((v) => sgn(v).replace(/\.00$/, ''))).call((a) => a.select('.domain').remove());
+    const sym = d3.symbol().type(d3.symbolDiamond).size(72);
+    let y0 = top;
+    groups.forEach((rs, gi) => {
+      if (gi > 0) { svg.append('line').attr('x1', 0).attr('x2', W).attr('y1', y0 + gap / 2 - 2).attr('y2', y0 + gap / 2 - 2).style('stroke', 'var(--color-border-line)'); y0 += gap; }
+      svg.append('text').attr('class', 'evlab').attr('x', 0).attr('y', y0 + headH - 6).text(H291.short[rs[0].model] + ' · ' + rs[0].benchmark);
+      y0 += headH;
+      rs.forEach((r, ri) => {
+        const y = y0 + rowH / 2;
+        if (ri % 2 === 0) svg.insert('rect', ':first-child').attr('x', 0).attr('y', y - rowH / 2).attr('width', W).attr('height', rowH).style('fill', 'var(--color-fg-muted)').style('opacity', 0.07);
+        svg.append('text').attr('class', 'lab').attr('x', 8).attr('y', y).attr('dy', '0.35em').text('vs ' + (W < 620 ? r.source.replace(', Table 22 (BF16)', '') : r.source));
+        const c = H291.mcolor(r.model);
+        svg.append('line').attr('x1', x(r.ours_lo - r.published)).attr('x2', x(r.ours_hi - r.published)).attr('y1', y).attr('y2', y)
+          .style('stroke', c).style('stroke-width', 1.5).style('stroke-linecap', 'round').style('opacity', 0.32);
+        svg.append('path').attr('transform', `translate(${x(r.diff)},${y})`).attr('d', sym())
+          .style('fill', r.same_items ? c : 'var(--color-panel)').style('stroke', r.same_items ? 'var(--color-panel)' : c).style('stroke-width', 1.5);
+        svg.append('text').attr('class', 'lab').attr('x', Math.max(labW + 120, W - right) + 8).attr('y', y).attr('dy', '0.35em').text(sgn(r.diff));
+        svg.append('rect').attr('x', labW).attr('y', y - rowH / 2).attr('width', Math.max(120, W - right - labW)).attr('height', rowH).style('fill', 'transparent')
+          .on('pointerenter pointermove', (e) => tip.show(e, [
+            [r.benchmark, null], [null, r.model + ', vs ' + r.source, true],
+            ['Ours', H291.fmt(r.ours, 2) + ' (' + H291.fmt(r.ours_lo, 2) + ' to ' + H291.fmt(r.ours_hi, 2) + '), ' + r.ours_cap],
+            ['Published', H291.fmt(r.published, 2)], ['Ours − published', sgn(r.diff)],
+            ['Items', r.comparable + (r.same_items ? '' : ', not comparable')],
+            [null, r.ours_desc, true], ...(r.note ? [[null, r.note, true]] : []),
+          ]))
+          .on('pointerleave', () => tip.hide());
+        y0 += rowH;
+      });
+    });
+  });
+  dash.draw('pub-table', (tb) => {
+    const p = dash.data('published');
+    tb.replaceChildren();
+    if (p.status !== 'ok') return;
+    for (const r of pubRows(p.data)) {
+      const tr = document.createElement('tr');
+      tr.dataset.key = r.id;
+      const cells = [r.model, r.benchmark, r.comparable, H291.fmt(r.ours, 2), H291.fmt(r.ours_lo, 2) + ' to ' + H291.fmt(r.ours_hi, 2), r.ours_cap, H291.fmt(r.published, 2)];
+      cells.forEach((v, i) => { const td = document.createElement('td'); td.textContent = v; if ([3, 4, 6].includes(i)) td.className = 'num'; tr.appendChild(td); });
+      const td = document.createElement('td');
+      const a = document.createElement('a'); a.href = r.url; a.target = '_blank'; a.rel = 'noopener'; a.textContent = r.source;
+      td.appendChild(a); tr.appendChild(td);
+      const d = document.createElement('td'); d.className = 'num'; d.textContent = sgn(r.diff); tr.appendChild(d);
+      tb.appendChild(tr);
+    }
+  });
+</script>
+
+<script>
+  // Lead figures for update 373, and the diverging charts of update 373 minus C18 final.
+  dash.calc('rlsum', {
+    title: 'Update 373 against C18 final, summary',
+    description: 'Evals where update 373 has a result at a cap C18 final also ran: how many, how many higher or lower, and the mean difference in points (Omniscience index left out of the mean).',
+    inputs: ['rl'],
+    fn: (rl) => {
+      const done = rl.filter((r) => r.delta != null && !r.aggregate && !r.extra);
+      const pct = done.filter((r) => r.unit === '%');
+      return [{ done: done.length, up: done.filter((r) => r.delta > 0).length, down: done.filter((r) => r.delta < 0).length, mean_delta: pct.length ? d3.mean(pct, (r) => r.delta) : null }];
+    },
+  });
+  dash.calc('pendsum', {
+    title: 'Update 373 runs not finished',
+    description: 'Count of eval and cap runs of update 373 without a result.',
+    inputs: ['pending'],
+    fn: (pending) => [{ cells: pending.length }],
+  });
+  for (const [name, src, field, f] of [['rl-done', 'rlsum', 'done', (v) => String(v)], ['rl-up', 'rlsum', 'up', (v) => String(v)], ['rl-down', 'rlsum', 'down', (v) => String(v)],
+    ['rl-mean', 'rlsum', 'mean_delta', (v) => (v == null ? '—' : (v > 0 ? '+' : v < 0 ? '−' : '') + H291.fmt(Math.abs(v), 2))], ['rl-pending', 'pendsum', 'cells', (v) => String(v)]]) {
+    dash.draw(name, (el) => {
+      const c = dash.data(src);
+      const row = c.status === 'ok' && c.data ? c.data[0] : null;
+      el.textContent = row && row[field] != null ? f(row[field]) : '—';
+      el.classList.toggle('dash-skeleton', c.status === 'loading');
+    });
+  }
+  const sg = (v, d = 2) => (v == null ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '') + H291.fmt(Math.abs(v), d));
+  const deltaChart = (source, label, filtered) => (el) => {
+    const s = dash.data(source);
+    if (s.status !== 'ok') { el.replaceChildren(); el.textContent = s.status === 'error' ? 'The differences failed to load.' : '—'; el.classList.toggle('dash-skeleton', s.status === 'loading'); return; }
+    el.classList.remove('dash-skeleton');
+    const st = H291.state;
+    const rows = s.data.filter((r) => r.unit === '%' && H291.famOk(r) && (!filtered || !st.group || r.group === st.group)).slice().sort((a, b) => a.order - b.order);
+    el.replaceChildren();
+    if (!rows.length) { el.textContent = 'No eval in this group.'; return; }
+    const vals = rows.flatMap((r) => (st.ci ? [r.delta_lo, r.delta_hi, r.delta] : [r.delta])).filter((v) => v != null);
+    const dom = d3.extent([-2, 2, ...vals]);
+    const W = el.clientWidth, labW = W < 520 ? 130 : 230, right = 64, rowH = 20, top = 26, H = top + rows.length * rowH + 24;
+    const x = d3.scaleLinear().domain(dom).nice().range([labW, Math.max(labW + 120, W - right)]);
+    const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img').attr('aria-label', label);
+    const tip = H291.tip(el);
+    svg.append('g').attr('class', 'grid').selectAll('line').data(x.ticks(6)).join('line').attr('x1', x).attr('x2', x).attr('y1', top - 6).attr('y2', H - 20);
+    svg.append('line').attr('class', 'zero').attr('x1', x(0)).attr('x2', x(0)).attr('y1', top - 6).attr('y2', H - 20);
+    const tf = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v);
+    svg.append('g').attr('transform', `translate(0,${top - 6})`).call(d3.axisTop(x).ticks(6).tickFormat(tf).tickSize(0).tickPadding(6)).call((a) => a.select('.domain').remove());
+    svg.append('g').attr('transform', `translate(0,${H - 20})`).call(d3.axisBottom(x).ticks(6).tickFormat(tf).tickSize(0).tickPadding(6)).call((a) => a.select('.domain').remove());
+    let lastGroup = null;
+    rows.forEach((r, i) => {
+      const y = top + i * rowH + rowH / 2;
+      if (i % 2 === 0) svg.insert('rect', ':first-child').attr('x', 0).attr('y', y - rowH / 2).attr('width', W).attr('height', rowH).style('fill', 'var(--color-fg-muted)').style('opacity', 0.07);
+      if (lastGroup !== null && r.group !== lastGroup) svg.append('line').attr('x1', 0).attr('x2', W).attr('y1', y - rowH / 2).attr('y2', y - rowH / 2).style('stroke', 'var(--color-border-line)');
+      lastGroup = r.group;
+      svg.append('text').attr('class', 'lab').attr('x', labW - 8).attr('y', y).attr('dy', '0.35em').attr('text-anchor', 'end').text(W < 520 ? r.eval.replace('MMLU-Pro ', 'MP ').replace('multi-turn', 'MT').replace('FrontierScience', 'FS') : r.eval);
+      if (r.delta == null) { svg.append('text').attr('class', 'lab').attr('x', x(0) + 8).attr('y', y).attr('dy', '0.35em').style('font-style', 'italic').text(r.status); return; }
+      const capped = r.note === 'CAPPED';
+      const c = capped ? 'var(--color-fg-muted)' : r.delta >= 0 ? 'var(--h291-up)' : 'var(--h291-down)';
+      if (st.mark === 'bars') svg.append('rect').attr('x', Math.min(x(0), x(r.delta))).attr('y', y - 6).attr('width', Math.abs(x(r.delta) - x(0))).attr('height', 12).attr('rx', 2).style('fill', c).style('opacity', 0.3);
+      if (st.ci && r.delta_lo != null) svg.append('line').attr('x1', x(r.delta_lo)).attr('x2', x(r.delta_hi)).attr('y1', y).attr('y2', y).style('stroke', c).style('stroke-width', 2).style('stroke-linecap', 'round').style('opacity', 0.5);
+      svg.append('circle').attr('cx', x(r.delta)).attr('cy', y).attr('r', 4.5).style('fill', r.clear && !capped ? c : 'var(--color-panel)').style('stroke', c).style('stroke-width', 1.5);
+      svg.append('text').attr('class', 'lab').attr('x', Math.max(labW + 120, W - right) + 8).attr('y', y).attr('dy', '0.35em').text(sg(r.delta, 1) + (capped ? ' *' : ''));
+      svg.append('rect').attr('x', labW).attr('y', y - rowH / 2).attr('width', Math.max(120, W - right - labW)).attr('height', rowH).style('fill', 'transparent')
+        .on('pointerenter pointermove', (e) => tip.show(e, [
+          [r.eval, null], [null, 'Update 373 minus C18 final' + (r.cap ? ', ' + r.cap + ' cap' : ''), true],
+          ['C18 final', H291.fmt(r.c18, 2) + '%'], ['Update 373', H291.fmt(r.rl, 2) + '%'],
+          ['Difference', sg(r.delta) + ' points' + (r.delta_lo != null ? ' (' + sg(r.delta_lo) + ' to ' + sg(r.delta_hi) + ')' : '')],
+          ...(r.qwen != null ? [['Qwen3.6', H291.fmt(r.qwen, 2) + '% at ' + r.qwen_cap]] : []), ...(r.lightning != null ? [['Lightning', H291.fmt(r.lightning, 2) + '% at ' + r.lightning_cap]] : []), ...(r.olmo31 != null ? [['Olmo 3.1 32B', H291.fmt(r.olmo31, 2) + '% at ' + r.olmo31_cap]] : []), ...(r.gemma4 != null ? [['Gemma 4 26B', H291.fmt(r.gemma4, 2) + '% at ' + r.gemma4_cap]] : []),
+          ...(r.items != null ? [['Items', d3.format(',')(r.items)]] : []),
+          ...(capped ? [[null, 'CAPPED: cap-hit rates differ by more than 15 points, so this row decides nothing', true]] : []),
+          ...(r.status && r.status !== 'final' ? [[null, 'Still to finish: ' + r.status, true]] : []),
+        ]))
+        .on('pointerleave', () => tip.hide());
+    });
+  };
+  const OM = [{ k: 'c18', m: 'C18 final', name: 'SFT (C18 final)' }, { k: 'rl', m: 'Stage-1 RL (u373)', name: 'Stage-1 RL (update 373)' }, { k: 's2', m: 'Stage-2 RL (u200)', name: 'Stage-2 RL (update 200)' }, { k: 'qwen', m: 'Qwen3.6-35B-A3B', name: 'Qwen3.6', peer: true }, { k: 'lightning', m: 'Nemotron 3.5 Lightning', name: 'Lightning', peer: true }, { k: 'olmo31', m: 'Olmo 3.1 32B Think', name: 'Olmo 3.1 32B', peer: true }, { k: 'gemma4', m: 'Gemma 4 26B A4B', name: 'Gemma 4 26B', peer: true }];
+  const oursChart = (el) => {
+    const a = dash.data('rl'), b = dash.data('dev');
+    if (a.status !== 'ok' || b.status !== 'ok') { el.replaceChildren(); el.textContent = a.status === 'error' || b.status === 'error' ? 'The scores failed to load.' : '—'; el.classList.toggle('dash-skeleton', a.status === 'loading' || b.status === 'loading'); return; }
+    el.classList.remove('dash-skeleton');
+    const st = H291.state, o = st.ours, change = o.view === 'change';
+    const pick = (rows, suite, filtered) => rows.filter((r) => (r.unit === '%' || change) && H291.famOk(r) && (!filtered || !st.group || r.group === st.group)).slice().sort((p, q) => p.order - q.order).map((r) => ({ ...r, suite }));
+    const sets = [...(o.suite !== 'dev' ? [['Test suite', pick(a.data, 'Test suite', true)]] : []), ...(o.suite !== 'test' ? [['Dev and agentic evals', pick(b.data, 'Dev and agentic', false)]] : [])].filter(([, rs]) => rs.length);
+    el.replaceChildren();
+    if (!sets.length) { el.textContent = 'No eval in this group.'; return; }
+    const ms = OM.filter((m) => !o.off.has(m.m));
+    const series = change
+      ? ms.filter((m) => m.k === 'rl' || m.k === 's2').map((m) => ({ ...m, v: (r) => (m.k === 'rl' ? r.delta : r.s2c_delta), ci: (r) => (m.k === 'rl' ? (r.delta_lo == null ? null : [r.delta_lo, r.delta_hi]) : (r.s2c_lo == null ? null : [r.s2c_lo, r.s2c_hi])) }))
+      : ms.map((m) => ({ ...m, v: (r) => r[m.k], ci: (r) => (r[m.k + '_slo'] == null ? null : [+r[m.k + '_slo'], +r[m.k + '_shi']]) }));
+    if (!series.length) { el.textContent = change ? 'Tick stage-1 or stage-2 RL to see its change from SFT.' : 'Tick a model to see its scores.'; return; }
+    // Layout lines: a header per suite when both are shown, then one line per eval.
+    const lines = sets.flatMap(([name, rs]) => [...(sets.length > 1 ? [{ head: name }] : []), ...rs.map((r) => ({ r }))]);
+    if (o.mark === 'vbars') {
+      // Vertical grouped bars: one group per eval, one bar per ticked model. Scrolls sideways when the groups do not fit.
+      const rows = sets.flatMap(([, rs]) => rs), n = series.length;
+      const tags = o.tags !== false, TAG = ({ c18: 'SFT', rl: 'S1', s2: 'S2', qwen: 'Qwen', lightning: 'Lightning', olmo31: 'Olmo 3.1', gemma4: 'Gemma 4' });
+      const W = Math.max(280, el.clientWidth), left = 38, topm = tags ? 54 : 14, plotH = W < 560 ? 240 : 320, labH = tags && change ? 170 : 130;
+      const gw = Math.max(34, n * (tags ? 12 : 6) + 10), Wd = Math.max(W, left + rows.length * gw + 10), H = topm + plotH + labH;
+      const wrap = d3.select(el).append('div').style('overflow-x', 'auto');
+      const svg = wrap.append('svg').attr('width', Wd).attr('height', H).attr('role', 'img')
+        .attr('aria-label', change ? 'Change from the SFT checkpoint on each eval, in points, as vertical bars' : 'Score of each ticked model on each eval, in percent, as vertical bars');
+      const vals = rows.flatMap((r) => series.map((s) => s.v(r))).filter((v) => v != null);
+      const y = (change ? d3.scaleLinear().domain(d3.extent([-2, 2, ...vals])).nice() : d3.scaleLinear().domain([0, 100])).range([topm + plotH, topm]);
+      const xb = d3.scaleBand().domain(d3.range(rows.length)).range([left, Wd - 10]).paddingInner(0.2).paddingOuter(0.1);
+      const xi = d3.scaleBand().domain(d3.range(n)).range([0, xb.bandwidth()]).paddingInner(0.1);
+      const tf = change ? (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) : (v) => v;
+      const tip = H291.tip(el), u0 = (r) => (r.unit === '%' ? '%' : '');
+      svg.append('g').attr('class', 'grid').selectAll('line').data(y.ticks(5)).join('line').attr('x1', left).attr('x2', Wd - 10).attr('y1', y).attr('y2', y);
+      svg.append('g').attr('transform', `translate(${left},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(tf).tickSize(0).tickPadding(6)).call((a) => a.select('.domain').remove());
+      const short = (t) => t.replace(' (8 draws, extra)', ' ×8').replace('FrontierScience', 'FrontierSci.').replace('LiveCodeBench', 'LCB').replace('creative writing', 'creative').replace('hard prompts', 'hard').replace('multi-turn', 'MT');
+      let lastSuite = null;
+      rows.forEach((r, i) => {
+        const gx = xb(i), bw = xb.bandwidth(), step = xb.step(), px = gx - (step - bw) / 2;
+        if (i % 2 === 0) svg.insert('rect', ':first-child').attr('x', px).attr('y', topm).attr('width', step).attr('height', plotH + labH).style('fill', 'var(--color-fg-muted)').style('opacity', 0.07);
+        if (lastSuite !== null && r.suite !== lastSuite) svg.append('line').attr('x1', px).attr('x2', px).attr('y1', topm).attr('y2', H).style('stroke', 'var(--color-border-line)');
+        lastSuite = r.suite;
+        series.forEach((s, j) => {
+          const v = s.v(r); if (v == null) return;
+          const ya = y(Math.max(0, v)), yb = y(Math.min(0, v));
+          svg.append('rect').attr('x', gx + xi(j)).attr('y', ya).attr('width', xi.bandwidth()).attr('height', Math.max(1, yb - ya)).attr('rx', 1.5).style('fill', H291.mcolor(s.m)).style('opacity', s.peer ? 0.5 : 0.92);
+          if (tags) { const cx = gx + xi(j) + xi.bandwidth() / 2, ty = v < 0 ? yb + 3 : ya - 3; svg.append('text').attr('transform', `translate(${cx},${ty}) rotate(-90)`).attr('dy', '0.35em').attr('text-anchor', v < 0 ? 'end' : 'start').style('font-size', '9px').style('fill', 'var(--color-fg-muted)').style('pointer-events', 'none').text(TAG[s.k] || s.name); }
+        });
+        svg.append('text').attr('class', 'lab').attr('transform', `translate(${gx + bw / 2 + 4},${topm + plotH + 10}) rotate(-40)`).attr('text-anchor', 'end').text(short(r.eval) + (r.unit !== '%' ? ' (index)' : '') + (r.note === 'CAPPED' ? ' *' : '')).append('title').text(r.eval);
+        svg.append('rect').attr('x', px).attr('y', topm).attr('width', step).attr('height', plotH).style('fill', 'transparent')
+          .on('pointerenter pointermove', (e) => tip.show(e, [[r.eval, null], [null, r.suite + (r.cap ? ', ' + r.cap + ' cap' : ''), true],
+            ...series.filter((s) => s.v(r) != null).map((s) => [s.name, change ? tf(+H291.fmt(s.v(r), 2)) + ' points' : H291.fmt(s.v(r), 2) + u0(r) + (s.peer && r[s.k + '_cap'] ? ' at ' + r[s.k + '_cap'] : '')])]))
+          .on('pointerleave', () => tip.hide());
+      });
+      if (change) svg.append('line').attr('class', 'zero').attr('x1', left).attr('x2', Wd - 10).attr('y1', y(0)).attr('y2', y(0));
+      return;
+    }
+    const W = Math.max(280, el.clientWidth), narrow = W < 560, bars = o.mark === 'bars', rowH = Math.max(38, 14 + (bars ? 11 : 8) * series.length), top = 44, bottom = 26, H = top + lines.length * rowH + bottom, right = 52;
+    const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img')
+      .attr('aria-label', change ? 'Change from the SFT checkpoint on each eval, in points, with 95% intervals' : 'Score of the SFT checkpoint, stage-1 RL and stage-2 RL on each eval, in percent, with 95% intervals');
+    const short = (t) => t.replace(' (8 draws, extra)', '').replace('MMLU-Pro ', 'MMLU-Pro ').replace('FrontierScience', 'FrontierSci.').replace('LiveCodeBench', 'LCB').replace('Terminal-Bench', 'TB').replace('creative writing', 'creative').replace('hard prompts', 'hard').replace('multi-turn', 'MT').replace(' (loose)', '');
+    const name = (r) => (narrow ? short(r.eval) : r.eval.replace(' (8 draws, extra)', ' ×8')) + (r.unit !== '%' ? ' (index points)' : '') + (r.note === 'CAPPED' ? ' *' : '');
+    // Measure the labels so the gutter fits the longest one and nothing is cut off or drawn over.
+    const probe = svg.append('text').attr('class', 'lab').style('visibility', 'hidden');
+    const tw = (t) => { probe.text(t); return probe.node().getComputedTextLength() || t.length * 6.5; };
+    const maxLab = Math.floor(W * (narrow ? 0.42 : 0.3));
+    const fit = (t) => { if (tw(t) <= maxLab) return t; let s = t; while (s.length > 4 && tw(s + '…') > maxLab) s = s.slice(0, -1); return s + '…'; };
+    const labs = lines.map((l) => (l.r ? fit(name(l.r)) : null));
+    const labW = Math.ceil(Math.min(maxLab, d3.max(labs.filter(Boolean), tw))) + 14;
+    probe.remove();
+    const x0 = labW + 8, x1 = Math.max(x0 + 100, W - right);
+    const vals = lines.flatMap((l) => (l.r ? series.flatMap((s) => [s.v(l.r), ...((st.ci && s.ci(l.r)) || [])]) : [])).filter((v) => v != null);
+    const x = change ? d3.scaleLinear().domain(d3.extent([-2, 2, ...vals])).nice().range([x0, x1]) : d3.scaleLinear().domain([0, 100]).range([x0, x1]);
+    const cid = 'ours-clip-' + (H291.clipN = (H291.clipN || 0) + 1);
+    svg.append('clipPath').attr('id', cid).append('rect').attr('x', x0 - 6).attr('y', 0).attr('width', x1 - x0 + 12).attr('height', H);
+    const tip = H291.tip(el);
+    const nt = x1 - x0 < 300 ? 5 : 10, tf = change ? (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) : (v) => v;
+    const y0 = top - 6, y1 = H - bottom + 6;
+    svg.append('g').attr('class', 'grid').selectAll('line').data(x.ticks(nt)).join('line').attr('x1', x).attr('x2', x).attr('y1', y0).attr('y2', y1);
+    if (change) svg.append('line').attr('class', 'zero').attr('x1', x(0)).attr('x2', x(0)).attr('y1', y0).attr('y2', y1);
+    svg.append('g').attr('transform', `translate(0,${y0})`).call(d3.axisTop(x).ticks(nt).tickFormat(tf).tickSize(0).tickPadding(6)).call((g) => g.select('.domain').remove());
+    svg.append('g').attr('transform', `translate(0,${y1})`).call(d3.axisBottom(x).ticks(nt).tickFormat(tf).tickSize(0).tickPadding(6)).call((g) => g.select('.domain').remove());
+    svg.append('text').attr('class', 'lab').attr('x', W - 2).attr('y', 10).attr('text-anchor', 'end').style('font-size', '10px').text('S1 − SFT');
+    const plot = svg.append('g').attr('clip-path', `url(#${cid})`);
+    let lastGroup = null, band = false;
+    lines.forEach((l, i) => {
+      const y = top + i * rowH + rowH / 2;
+      if (l.head) {
+        band = false;
+        svg.append('rect').attr('x', 0).attr('y', y - rowH / 2 + 2).attr('width', W).attr('height', rowH - 4).attr('rx', 3).style('fill', 'var(--color-border-line)').style('opacity', 0.45);
+        svg.append('text').attr('class', 'lab').attr('x', 8).attr('y', y).attr('dy', '0.35em').style('font-weight', 600).style('fill', 'var(--color-fg)').text(l.head);
+        lastGroup = null; return;
+      }
+      const r = l.r, capped = r.note === 'CAPPED';
+      // A faint band on every other row ties the label, the points and the number at the right together.
+      if ((band = !band)) svg.insert('rect', ':first-child').attr('x', 0).attr('y', y - rowH / 2).attr('width', W).attr('height', rowH).style('fill', 'var(--color-fg-muted)').style('opacity', 0.07);
+      // Group separators stay inside the plot, clear of the labels.
+      if (lastGroup !== null && r.group !== lastGroup) svg.append('line').attr('x1', x0 - 6).attr('x2', x1 + 6).attr('y1', y - rowH / 2).attr('y2', y - rowH / 2).style('stroke', 'var(--color-border-line)');
+      lastGroup = r.group;
+      svg.append('text').attr('class', 'lab').attr('x', labW).attr('y', y).attr('dy', '0.35em').attr('text-anchor', 'end').text(labs[i]).append('title').text(r.eval);
+      const pts = series.map((s) => ({ s, v: s.v(r), ci: s.ci(r) })).filter((p) => p.v != null);
+      if (!pts.length) { svg.append('text').attr('class', 'lab').attr('x', x0 + 4).attr('y', y).attr('dy', '0.35em').style('font-style', 'italic').text(r.status && r.status !== 'final' ? r.status : 'not run'); return; }
+      const step = pts.length > 1 ? Math.min(bars ? 12 : 10, (rowH - 14) / (pts.length - 1)) : 0;
+      pts.forEach((p, j) => {
+        const yy = y + (j - (pts.length - 1) / 2) * step, c = H291.mcolor(p.s.m);
+        if (bars) { const bh = pts.length > 1 ? Math.max(4, step - 2) : 12, z = x(0); plot.append('rect').attr('x', Math.min(z, x(p.v))).attr('y', yy - bh / 2).attr('width', Math.max(1, Math.abs(x(p.v) - z))).attr('height', bh).attr('rx', 1.5).style('fill', c).style('opacity', p.s.peer ? 0.45 : 0.9);
+          if (o.tags !== false && bh >= 8) { const t = ({ c18: 'SFT', rl: 'S1', s2: 'S2', qwen: 'Qwen', lightning: 'Lightning', olmo31: 'Olmo 3.1', gemma4: 'Gemma 4' })[p.s.k] || p.s.name, tl = t.length * 4.8 + 6, xe = x(p.v), neg = p.v < 0; const out = neg ? xe - tl > x0 - 6 : xe + tl < x1 + 6;
+            plot.append('text').attr('x', neg ? (out ? xe - 3 : xe + 3) : (out ? xe + 3 : xe - 3)).attr('y', yy).attr('dy', '0.35em').attr('text-anchor', neg === out ? 'end' : 'start').style('font-size', '9px').style('fill', out ? 'var(--color-fg-muted)' : 'var(--color-panel)').style('pointer-events', 'none').text(t); }
+          return; }
+        if (st.ci && p.ci) plot.append('line').attr('x1', x(p.ci[0])).attr('x2', x(p.ci[1])).attr('y1', yy).attr('y2', yy).style('stroke', c).style('stroke-width', 2).style('opacity', 0.4);
+        const solid = !change || (p.ci && (p.ci[0] > 0 || p.ci[1] < 0) && !capped);
+        if (p.s.peer) plot.append('path').attr('transform', `translate(${x(p.v)},${yy})`).attr('d', d3.symbol().type(d3.symbolSquare).size(56)()).style('fill', c).style('stroke', 'var(--color-panel)').style('stroke-width', 1);
+        else plot.append('circle').attr('cx', x(p.v)).attr('cy', yy).attr('r', 4).style('fill', solid ? c : 'var(--color-panel)').style('stroke', c).style('stroke-width', 1.5);
+      });
+      if (r.delta != null) svg.append('text').attr('class', 'lab').attr('x', W - 2).attr('y', y).attr('dy', '0.35em').attr('text-anchor', 'end').style('font-variant-numeric', 'tabular-nums').style('fill', capped || !r.clear ? null : r.delta > 0 ? 'var(--h291-up)' : 'var(--h291-down)').text(sg(r.delta, 1));
+      const u = r.unit === '%' ? '%' : '';
+      svg.append('rect').attr('x', 0).attr('y', y - rowH / 2).attr('width', W).attr('height', rowH).style('fill', 'transparent')
+        .on('pointerenter pointermove', (e) => tip.show(e, [
+          [r.eval, null], [null, r.suite + (r.cap ? ', ' + r.cap + ' cap' : ''), true],
+          ['SFT (C18 final)', H291.fmt(r.c18, 2) + u], ['Stage-1 RL', H291.fmt(r.rl, 2) + u],
+          ...(r.s2 != null ? [['Stage-2 RL u200', H291.fmt(r.s2, 2) + u + (r.s2_cap ? ' at ' + r.s2_cap : '')]] : []),
+          ...OM.filter((m) => m.peer && r[m.k] != null).map((m) => [m.name, H291.fmt(r[m.k], 2) + u + (r[m.k + '_cap'] ? ' at ' + r[m.k + '_cap'] : '')]),
+          ['Stage 1 minus SFT', sg(r.delta) + ' points' + (r.delta_lo != null ? ' (' + sg(r.delta_lo) + ' to ' + sg(r.delta_hi) + ')' : '')],
+          ...(r.s2_delta != null ? [['Stage 2 minus stage 1', sg(r.s2_delta) + ' points (' + sg(r.s2_lo) + ' to ' + sg(r.s2_hi) + ')']] : []),
+          ...(r.s2c_delta != null ? [['Stage 2 minus SFT', sg(r.s2c_delta) + ' points (' + sg(r.s2c_lo) + ' to ' + sg(r.s2c_hi) + ')']] : []),
+          ...(r.items != null ? [['Items', d3.format(',')(r.items)]] : []),
+          ...(capped ? [[null, 'CAPPED: cap-hit rates differ by more than 15 points, so this row decides nothing', true]] : []),
+        ]))
+        .on('pointerleave', () => tip.hide());
+    });
+  };
+  dash.draw('rl-chart', oursChart);
+  const cellsRow = (tb, r, cells, numFrom, deltaAt) => {
+    const tr = document.createElement('tr'); tr.dataset.key = r.id;
+    cells.forEach((v, i) => { const td = document.createElement('td'); td.textContent = v; if (numFrom.includes(i)) td.className = 'num'; if (i === deltaAt && r.delta != null && r.clear && r.note !== 'CAPPED') td.className = 'num ' + (r.delta > 0 ? 'up' : 'down'); tr.appendChild(td); });
+    tb.appendChild(tr);
+  };
+  dash.draw('rl-table', (tb) => {
+    const s = dash.data('rl'); tb.replaceChildren(); if (s.status !== 'ok') return;
+    const st = H291.state;
+    for (const r of s.data.filter((q) => H291.famOk(q) && (!st.group || q.group === st.group)).slice().sort((a, b) => a.order - b.order)) {
+      cellsRow(tb, r, [r.eval, r.cap ?? '–', H291.fmt(r.c18, 2), H291.fmt(r.rl, 2), sg(r.delta), r.delta_lo == null ? '–' : sg(r.delta_lo) + ' to ' + sg(r.delta_hi),
+        r.s2 == null ? '–' : H291.fmt(r.s2, 2) + ' (' + r.s2_cap + ')', r.s2_delta == null ? '–' : sg(r.s2_delta) + ' [' + sg(r.s2_lo) + ', ' + sg(r.s2_hi) + ']',
+        r.qwen == null ? '–' : H291.fmt(r.qwen, 2) + ' (' + r.qwen_cap + ')', r.lightning == null ? '–' : H291.fmt(r.lightning, 2) + ' (' + r.lightning_cap + ')', r.olmo31 == null ? '–' : H291.fmt(r.olmo31, 2) + ' (' + r.olmo31_cap + ')', r.gemma4 == null ? '–' : H291.fmt(r.gemma4, 2) + ' (' + r.gemma4_cap + ')', r.status === 'final' ? 'all finished' : r.status], [2, 3, 4, 5, 6, 7, 8, 9, 10, 11], 4);
+    }
+  });
+  dash.draw('dev-table', (tb) => {
+    const s = dash.data('dev'); tb.replaceChildren(); if (s.status !== 'ok') return;
+    for (const r of s.data.filter((q) => H291.famOk(q)).slice().sort((a, b) => a.order - b.order)) {
+      cellsRow(tb, r, [r.eval, r.group, H291.fmt(r.c18, 2), H291.fmt(r.rl, 2), sg(r.delta), r.delta_lo == null ? '–' : sg(r.delta_lo) + ' to ' + sg(r.delta_hi), d3.format(',')(r.items), r.note || ''], [2, 3, 4, 5, 6], 4);
+    }
+  });
+  dash.draw('pending-table', (tb) => {
+    const s = dash.data('pending'); tb.replaceChildren(); if (s.status !== 'ok') return;
+    for (const r of s.data) {
+      const tr = document.createElement('tr'); tr.dataset.key = r.id;
+      for (const v of [r.eval, r.cap, r.status]) { const td = document.createElement('td'); td.textContent = v; tr.appendChild(td); }
+      tb.appendChild(tr);
+    }
+  });
+</script>
