@@ -245,6 +245,8 @@ DEV = [
     ("sdev_ifeval__t10__sglang__tplc19108fc", "prompt_level_loose_acc", "IFEval (loose)", "Instructions and chat", ""),
     ("sdev_ifeval_ood__t10__sglang__tplc19108fc", "prompt_level_loose_acc", "IFEval OOD (loose)", "Instructions and chat", ""),
     ("sdev_multichallenge__t10__sglang__tplc19108fc", "draw_mean@accuracy", "MultiChallenge", "Instructions and chat", ""),
+    ("sdev_multi_if__t10__sglang__tplc19108fc", "multi_if", "Multi-IF (all languages)", "Instructions and chat", ""),
+    ("sdev_mt_bench__t10__sglang__tplc19108fc", "draw_mean@score", "MT-Bench (score x10)", "Instructions and chat", ""),
     ("sdev_bfcl_simple__vllm__tplc19108fc", "accuracy", "BFCL simple", "Tool use", ""),
     ("sdev_bfcl_multiple__vllm__tplc19108fc", "accuracy", "BFCL multiple", "Tool use", ""),
     ("sdev_bfcl_parallel__vllm__tplc19108fc", "accuracy", "BFCL parallel", "Tool use", ""),
@@ -256,9 +258,11 @@ DEV = [
     ("sdev_bfcl_multi_turn_base__vllm__tplc19108fc", "accuracy", "BFCL multi-turn base", "Tool use", ""),
     ("sdev_bfcl_multi_turn_miss_param__vllm__tplc19108fc", "accuracy", "BFCL multi-turn missing parameter", "Tool use", ""),
     ("sdev_bfcl_multi_turn_long_context__vllm__tplc19108fc", "accuracy", "BFCL multi-turn long context", "Tool use", ""),
+    ("sdev_bfcl_multi_turn_miss_func__vllm__tplc19108fc", "accuracy", "BFCL multi-turn missing function", "Tool use", ""),
     ("sdev_ruler_plus_all__65536__sglang__tplc19108fc", "substring_recall", "RULER+ 64K", "Long context", ""),
     ("sdev_ruler_plus_all__131072__sglang__tplc19108fc", "substring_recall", "RULER+ 128K", "Long context", ""),
     ("sdev_ruler_plus_all__262144__sglang__tplc19108fc", "substring_recall", "RULER+ 256K", "Long context", ""),
+    ("sdev_ruler_plus_all_chat__65536__sglang", "substring_recall", "Chat RULER+ 64K", "Long context", ""),
     ("sdev_harmbench__t10__sglang__tplc19108fc", "safety_judge", "HarmBench", "Safety", ""),
     ("sdev_wildguardtest__t10__sglang__tplc19108fc", "safety_judge", "WildGuardTest", "Safety", ""),
     ("sdev_xstest__t10__sglang__tplc19108fc", "safety_judge", "XSTest", "Safety", ""),
@@ -267,9 +271,13 @@ dev = []
 devvec = {}
 dev2vec = {}
 for i, (task, metric, name, group, note) in enumerate(DEV):
+    # MT-Bench is a 1-10 judge score: shown times 10 so that it sits on the 0-100 axis with the rest.
+    sc = 0.1 if name.startswith("MT-Bench") else 1.0
+    svec = lambda p: {k: v * sc for k, v in vec(p).items()}
     a, z = latest[("H269", "c18", task, metric)], latest[("H287", "s1-end", task, metric)]
+    a, z = dict(a, value=a["value"] * sc), dict(z, value=z["value"] * sc)
     try:
-        va_, vz_ = vec(a["per_example"]), vec(z["per_example"]); devvec[name] = (va_, vz_)
+        va_, vz_ = svec(a["per_example"]), svec(z["per_example"]); devvec[name] = (va_, vz_)
         lo, hi, paired, _ = diff_ci(va_, vz_)
     except Exception as e:
         print("no interval for", name, e); lo = hi = paired = None
@@ -278,18 +286,19 @@ for i, (task, metric, name, group, note) in enumerate(DEV):
                 "note": note, "status": "final", "clear": bool(lo is not None and (lo > 0 or hi < 0)), "eval_id": z.get("eval") or z.get("beaker"), "task": task, "metric": metric})
     # Stage-2 update 200 on the same cell, once it is recorded: against stage 1 (s2_delta) and against SFT (s2c_delta).
     z2 = latest.get(("H287", "s2-u200", task, metric)); row = dev[-1]
+    z2 = z2 and dict(z2, value=z2["value"] * sc)
     row.update(s2=None, s2_delta=None, s2_lo=None, s2_hi=None, s2c_delta=None, s2c_lo=None, s2c_hi=None)
     if z2:
         row.update(s2=round(z2["value"] * 100, 2), s2_delta=round((z2["value"] - z["value"]) * 100, 2), s2c_delta=round((z2["value"] - a["value"]) * 100, 2), s2_eval_id=z2.get("eval") or z2.get("beaker"))
         try:
-            v2 = vec(z2["per_example"]); dev2vec[name] = (va_, vz_, v2)
+            v2 = svec(z2["per_example"]); dev2vec[name] = (va_, vz_, v2)
             l1, h1, _, _ = diff_ci(vz_, v2); l2, h2, _, _ = diff_ci(va_, v2)
             row.update(s2_lo=l1, s2_hi=h1, s2c_lo=l2, s2c_hi=h2)
         except Exception as e:
             print("no stage-2 interval for", name, e)
 
 # ---- families on the dev read: the unweighted mean of the member evals, with a bootstrap that resamples items within each member
-FAMS = [("HMMT", "HMMT ", "mean of the three sittings"), ("BFCL", "BFCL ", "mean of the 11 categories"), ("RULER+", "RULER+ ", "mean of the three lengths")]
+FAMS = [("HMMT", "HMMT ", "mean of the three sittings"), ("BFCL", "BFCL ", "mean of the 12 categories"), ("RULER+", "RULER+ ", "mean of the three lengths")]
 for fam, prefix, how in FAMS:
     mem = [r for r in dev if r["eval"].startswith(prefix)]
     for r in mem: r["family"] = fam
