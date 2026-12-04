@@ -1,0 +1,175 @@
+version: v2
+description: 'Small Test v2 on h269 stage-2 RL update 200 (core-aime-b65536)'
+tasks:
+- name: main
+  image:
+    beaker: 01M632ZP67Y4WMV060J74FSC3R
+  command:
+  - bash
+  - /gantry/entrypoint.sh
+  arguments:
+  - bash
+  - /gantry-runtime/src/olmo_eval/launch/beaker/scripts/cuda13_driver
+  - olmo-eval
+  - run
+  - -O
+  - /results
+  - -m
+  - /weka/olmo-3p5-post-checkpoints/kevinfarhat/h287/s2-u200/hf_u200-producer-assistant-history-tplc19108fc
+  - -t
+  - aime_2025:pass_at_32_v2_t10_32k
+  - -o
+  - max_tokens=65536
+  - -t
+  - aime_2026:pass_at_32_v2_t10_32k
+  - -o
+  - max_tokens=65536
+  - --experiment-group
+  - small-rl-testv2
+  - --experiment-name
+  - small-rl-testv2-s2u200-core-aime-b65536
+  - --no-upload
+  - --harness
+  - codex_universal
+  - -o
+  - provider.tokenizer=/weka/olmo-3p5-post-checkpoints/kevinfarhat/h287/s2-u200/hf_u200-producer-assistant-history-tplc19108fc
+  - -o
+  - provider.kind=sglang
+  - -o
+  - provider.kwargs.model_registration=olmo_sglang:register
+  - -o
+  - provider.trust_remote_code=true
+  - -o
+  - provider.kwargs.tensor_parallel_size=1
+  - -o
+  - provider.dtype=bfloat16
+  - -o
+  - provider.max_model_len=262272
+  - -o
+  - provider.kwargs.profile=generic
+  - -o
+  - provider.kwargs.disable_radix_cache=false
+  - -o
+  - provider.kwargs.max_running_requests=512
+  - -o
+  - provider.kwargs.cuda_graph_backend_decode=full
+  - -o
+  - provider.kwargs.cuda_graph_max_bs_decode=512
+  - -o
+  - provider.kwargs.cuda_graph_backend_prefill=disabled
+  - -o
+  - provider.kwargs.mem_fraction_static=0.7
+  - -o
+  - provider.kwargs.chunked_prefill_size=8192
+  - -o
+  - provider.kwargs.attention_backend=triton
+  - -o
+  - provider.kwargs.sampling_backend=flashinfer
+  - -o
+  - provider.kwargs.mamba_radix_cache_strategy=extra_buffer
+  - -o
+  - provider.kwargs.startup_timeout=3600
+  - -o
+  - provider.num_instances=3
+  envVars:
+  - name: GANTRY_VERSION
+    value: 3.7.0
+  - name: GITHUB_REPO
+    value: allenai/olmo-eval-internal
+  - name: GIT_REF
+    value: 42ec92aace54cc988145fcc2b68fda742f7e5421
+  - name: GANTRY_TASK_NAME
+    value: main
+  - name: RESULTS_DIR
+    value: /results
+  - name: GANTRY_RUNTIME_DIR
+    value: /gantry-runtime
+  - name: GANTRY_EXEC_METHOD
+    value: exec
+  - name: GANTRY_NO_PYTHON
+    value: '1'
+  - name: GANTRY_INSTALL_CMD
+    value: export UV_PROJECT_ENVIRONMENT=/opt/venv && mkdir -p /dev/net && [ -e /dev/net/tun ] || mknod /dev/net/tun c 10 200 && chmod 666 /dev/net/tun && if [ -n "$MIRROR_HOSTS" ]; then /gantry-runtime/src/olmo_eval/launch/beaker/podman/setup_dockerio_mirror "$MIRROR_HOSTS"; fi && source /gantry-runtime/src/olmo_eval/launch/beaker/scripts/setup_artifact_registry && export UV_CACHE_DIR=/weka/oe-eval-default/olmo-eval-pypi-cache && uv pip freeze -q | grep -E '^(torch(==| @ )|nvidia-)' | grep -vE '^nvidia-cutlass-dsl' > /tmp/cuda-constraints.txt && cd /gantry-runtime && uv pip install -e '.[s3,sandbox,sglang,beaker]' -c /tmp/cuda-constraints.txt && uv pip install 'antlr4-python3-runtime>=4.11,<4.12' -c /tmp/cuda-constraints.txt
+  - name: BEAKER_AUTHOR
+    value: kevinfarhat
+  - name: BEAKER_WORKSPACE
+    value: ai2/olmo-rl
+  - name: OLMO_CONTAINER_RUNTIME
+    value: podman
+  - name: SWEREX_REGISTRY
+    value: us-east1-docker.pkg.dev/ai2-allennlp/olmo-eval
+  - name: OLMO_PASTA_HOST_IP
+    value: 169.254.1.2
+  - name: OLMO_RESULT_DIR
+    value: /results
+  - name: OLMO_EVAL_LAUNCH_ID
+    value: 5d35f4fc96c2
+  - name: OLMO_EVAL_BEAKER_CLUSTER
+    value: ai2/holmes
+  - name: OLMO_EVAL_BEAKER_PRIORITY
+    value: urgent
+  - name: OLMO_EVAL_BEAKER_IMAGE
+    value: 01M632ZP67Y4WMV060J74FSC3R
+  - name: OLMO_EVAL_BEAKER_BUDGET
+    value: ai2/oe-other
+  - name: HF_HOME
+    value: /weka/oe-eval-default/oyvindt/hf-cache
+  - name: HF_HUB_CACHE
+    value: /weka/oe-eval-default/oyvindt/hf-cache
+  - name: INSPECT_CACHE_DIR
+    value: /weka/oe-training-default/olmo-eval/inspect-cache
+  - name: UV_LINK_MODE
+    value: copy
+  - name: UV_CACHE_DIR
+    value: /weka/oe-eval-default/olmo-eval-pypi-cache
+  - name: BEAKER_ALLOW_SUBCONTAINERS
+    value: '1'
+  - name: BEAKER_SKIP_DOCKER_SOCKET
+    value: '1'
+  - name: MIRROR_HOSTS
+    value: jupiter-cs-aus-141.reviz.ai2.in:5000,saturn-cs-aus-254.reviz.ai2.in:5000,neptune-cs-aus-266.reviz.ai2.in:5000
+  - name: SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN
+    value: '1'
+  - name: HF_TOKEN
+    secret: kevinfarhat_HF_TOKEN
+  - name: WANDB_API_KEY
+    secret: kevinfarhat_WANDB_API_KEY
+  - name: OPENAI_API_KEY
+    secret: openai_api_key
+  - name: BEAKER_TOKEN
+    secret: kevinfarhat_BEAKER_TOKEN
+  datasets:
+  - mountPath: /gantry
+    source:
+      beaker: 01M8YN0XRH7NJY1EE9RZ656ND4
+  - mountPath: /weka/oe-training-default
+    source:
+      weka: oe-training-default
+  - mountPath: /weka/oe-eval-default
+    source:
+      weka: oe-eval-default
+  - mountPath: /weka/oe-adapt-default
+    source:
+      weka: oe-adapt-default
+  - mountPath: /weka/olmo-3p5-post-checkpoints
+    source:
+      weka: olmo-3p5-post-checkpoints
+  - mountPath: /weka/olmo-3p5-checkpoints
+    source:
+      weka: olmo-3p5-checkpoints
+  result:
+    path: /results
+  resources:
+    gpuCount: 3
+    sharedMemory: 10 GiB
+  context:
+    priority: urgent
+    minRuntime: 6h0m0s
+    autoResume: true
+  constraints:
+    cluster:
+    - ai2/holmes
+  hostNetworking: false
+  propagateFailure: false
+  propagatePreemption: false
+  timeout: 72h0m0s
