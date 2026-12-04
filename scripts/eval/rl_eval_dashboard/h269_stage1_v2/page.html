@@ -155,7 +155,8 @@
         <table data-source="dev" data-row-key="id">
           <thead><tr>
             <th data-field="eval">Eval</th><th data-field="group">Group</th><th class="num" data-field="c18">SFT (C18)</th><th class="num" data-field="rl">Stage-1 RL</th>
-            <th class="num" data-field="delta">Difference</th><th class="num" data-field="delta_lo">95% interval</th><th class="num" data-field="items">Items</th><th data-field="note">Note</th>
+            <th class="num" data-field="delta">Difference</th><th class="num" data-field="delta_lo">95% interval</th>
+            <th class="num" data-field="s2">Stage-2 u200</th><th class="num" data-field="s2_delta">vs stage 1</th><th class="num" data-field="s2_lo">95% interval</th><th class="num" data-field="items">Items</th><th data-field="note">Note</th>
           </tr></thead>
           <tbody data-draw="dev-table"></tbody>
         </table>
@@ -1055,7 +1056,7 @@
   dash.draw('dev-table', (tb) => {
     const s = dash.data('dev'); tb.replaceChildren(); if (s.status !== 'ok') return;
     for (const r of s.data.filter((q) => H291.famOk(q)).slice().sort((a, b) => a.order - b.order)) {
-      cellsRow(tb, r, [r.eval, r.group, H291.fmt(r.c18, 2), H291.fmt(r.rl, 2), sg(r.delta), r.delta_lo == null ? '–' : sg(r.delta_lo) + ' to ' + sg(r.delta_hi), d3.format(',')(r.items), r.note || ''], [2, 3, 4, 5, 6], 4);
+      cellsRow(tb, r, [r.eval, r.group, H291.fmt(r.c18, 2), H291.fmt(r.rl, 2), sg(r.delta), r.delta_lo == null ? '–' : sg(r.delta_lo) + ' to ' + sg(r.delta_hi), r.s2 == null ? '–' : H291.fmt(r.s2, 2), r.s2_delta == null ? '–' : sg(r.s2_delta), r.s2_lo == null ? '–' : sg(r.s2_lo) + ' to ' + sg(r.s2_hi), d3.format(',')(r.items), r.note || ''], [2, 3, 4, 5, 6, 7, 8, 9], 4);
     }
   });
   dash.draw('pending-table', (tb) => {

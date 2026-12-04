@@ -712,5 +712,11 @@ while _M in src:
     src = src[:_s] + '    <div class="o-head">\n    <div class="o-main">\n' + src[_s:_m] + '    </div>\n    <div class="o-models" role="group" aria-label="Models to show">\n      <span class="o-models-h">Models</span>\n' + _labs + '    </div>\n    </div>\n' + src[_e:]
     _cnt += 1
 assert _cnt == 5, _cnt
+# Dev table: stage-2 update 200 beside stage 1, filled as its dev cells are recorded.
+rep("""<th class="num" data-field="delta">Difference</th><th class="num" data-field="delta_lo">95% interval</th><th class="num" data-field="items">Items</th><th data-field="note">Note</th>""",
+    """<th class="num" data-field="delta">Difference</th><th class="num" data-field="delta_lo">95% interval</th>
+            <th class="num" data-field="s2">Stage-2 u200</th><th class="num" data-field="s2_delta">vs stage 1</th><th class="num" data-field="s2_lo">95% interval</th><th class="num" data-field="items">Items</th><th data-field="note">Note</th>""")
+rep("sg(r.delta), r.delta_lo == null ? '–' : sg(r.delta_lo) + ' to ' + sg(r.delta_hi), d3.format(',')(r.items), r.note || ''], [2, 3, 4, 5, 6], 4);",
+    "sg(r.delta), r.delta_lo == null ? '–' : sg(r.delta_lo) + ' to ' + sg(r.delta_hi), r.s2 == null ? '–' : H291.fmt(r.s2, 2), r.s2_delta == null ? '–' : sg(r.s2_delta), r.s2_lo == null ? '–' : sg(r.s2_lo) + ' to ' + sg(r.s2_hi), d3.format(',')(r.items), r.note || ''], [2, 3, 4, 5, 6, 7, 8, 9], 4);")
 open(sys.argv[2], 'w').write(src)
 print(len(src))

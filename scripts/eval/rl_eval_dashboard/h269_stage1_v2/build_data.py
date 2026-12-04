@@ -254,6 +254,7 @@ DEV = [
 ]
 dev = []
 devvec = {}
+dev2vec = {}
 for i, (task, metric, name, group, note) in enumerate(DEV):
     a, z = latest[("H269", "c18", task, metric)], latest[("H287", "s1-end", task, metric)]
     try:
@@ -264,6 +265,17 @@ for i, (task, metric, name, group, note) in enumerate(DEV):
     dev.append({"id": name, "eval": name, "group": group, "order": i, "unit": "%", "c18": round(a["value"] * 100, 2), "rl": round(z["value"] * 100, 2),
                 "delta": round((z["value"] - a["value"]) * 100, 2), "delta_lo": lo, "delta_hi": hi, "paired": paired, "items": z["n"],
                 "note": note, "status": "final", "clear": bool(lo is not None and (lo > 0 or hi < 0)), "eval_id": z.get("eval") or z.get("beaker"), "task": task, "metric": metric})
+    # Stage-2 update 200 on the same cell, once it is recorded: against stage 1 (s2_delta) and against SFT (s2c_delta).
+    z2 = latest.get(("H287", "s2-u200", task, metric)); row = dev[-1]
+    row.update(s2=None, s2_delta=None, s2_lo=None, s2_hi=None, s2c_delta=None, s2c_lo=None, s2c_hi=None)
+    if z2:
+        row.update(s2=round(z2["value"] * 100, 2), s2_delta=round((z2["value"] - z["value"]) * 100, 2), s2c_delta=round((z2["value"] - a["value"]) * 100, 2), s2_eval_id=z2.get("eval") or z2.get("beaker"))
+        try:
+            v2 = vec(z2["per_example"]); dev2vec[name] = (va_, vz_, v2)
+            l1, h1, _, _ = diff_ci(vz_, v2); l2, h2, _, _ = diff_ci(va_, v2)
+            row.update(s2_lo=l1, s2_hi=h1, s2c_lo=l2, s2c_hi=h2)
+        except Exception as e:
+            print("no stage-2 interval for", name, e)
 
 # ---- families on the dev read: the unweighted mean of the member evals, with a bootstrap that resamples items within each member
 FAMS = [("HMMT", "HMMT ", "mean of the three sittings"), ("BFCL", "BFCL ", "mean of the 11 categories"), ("RULER+", "RULER+ ", "mean of the three lengths")]
@@ -281,6 +293,14 @@ for fam, prefix, how in FAMS:
                 "delta": round(rlv - c18, 2), "delta_lo": lo, "delta_hi": hi, "paired": all(r["paired"] for r in mem), "items": sum(r["items"] for r in mem),
                 "note": how + (", includes CAPPED " + ", ".join(capped) if capped else ""), "status": "final", "clear": bool(lo > 0 or hi < 0), "eval_id": "", "task": "", "metric": "",
                 "family": fam, "aggregate": True, "fam_only": True, "members": len(mem)})
+    row = dev[-1]; row.update(s2=None, s2_delta=None, s2_lo=None, s2_hi=None, s2c_delta=None, s2c_lo=None, s2c_hi=None)
+    if all(r["eval"] in dev2vec for r in mem):
+        s2v = round(float(np.mean([r["s2"] for r in mem])), 2)
+        d1 = np.mean([diff_ci(dev2vec[r["eval"]][1], dev2vec[r["eval"]][2])[3] for r in mem], axis=0)
+        d2 = np.mean([diff_ci(dev2vec[r["eval"]][0], dev2vec[r["eval"]][2])[3] for r in mem], axis=0)
+        row.update(s2=s2v, s2_delta=round(s2v - rlv, 2), s2c_delta=round(s2v - c18, 2),
+                   s2_lo=round(float(np.percentile(d1, 2.5)), 2), s2_hi=round(float(np.percentile(d1, 97.5)), 2),
+                   s2c_lo=round(float(np.percentile(d2, 2.5)), 2), s2c_hi=round(float(np.percentile(d2, 97.5)), 2))
 dev.sort(key=lambda r: r["order"])
 
 # ---- pending cells of update 373
