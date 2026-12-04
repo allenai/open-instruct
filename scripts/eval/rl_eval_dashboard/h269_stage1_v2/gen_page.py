@@ -611,5 +611,12 @@ rep("? ms.filter((m) => m.k !== 'c18').map(", "? ms.filter((m) => m.k === 'rl' |
 rep("narrow = W < 560, rowH = 38, top = 44,", "narrow = W < 560, rowH = Math.max(38, 14 + 8 * series.length), top = 44,")
 rep("          ['Stage 1 minus SFT', sg(r.delta)", "          ...OM.filter((m) => m.peer && r[m.k] != null).map((m) => [m.name, H291.fmt(r[m.k], 2) + u + (r[m.k + '_cap'] ? ' at ' + r[m.k + '_cap'] : '')]),\n          ['Stage 1 minus SFT', sg(r.delta)")
 rep("The number at the right (S1 − SFT) is stage-1 RL minus SFT, in points.", "Tick a peer model to add its score at the highest cap it ran (no interval is drawn for peers here; the sections below have them, and peers have no dev or agentic rows). The number at the right (S1 − SFT) is stage-1 RL minus SFT, in points.")
+# First chart: a bar view (no interval bars), toggled by a select.
+_suite = '<select class="dash-select" id="o-suite" aria-label="Which evals">'
+rep(_suite, '<select class="dash-select" id="o-mark" aria-label="Marks"><option value="dots">Dots with 95% intervals</option><option value="bars">Bars, no intervals</option></select>\n        ' + _suite)
+rep("[['o-view', 'view'], ['o-suite', 'suite']]", "[['o-view', 'view'], ['o-suite', 'suite'], ['o-mark', 'mark']]")
+rep("rowH = Math.max(38, 14 + 8 * series.length), top = 44,", "bars = o.mark === 'bars', rowH = Math.max(38, 14 + (bars ? 11 : 8) * series.length), top = 44,")
+rep("      const step = pts.length > 1 ? Math.min(10, (rowH - 14) / (pts.length - 1)) : 0;\n      pts.forEach((p, j) => {\n        const yy = y + (j - (pts.length - 1) / 2) * step, c = H291.mcolor(p.s.m);\n",
+    "      const step = pts.length > 1 ? Math.min(bars ? 12 : 10, (rowH - 14) / (pts.length - 1)) : 0;\n      pts.forEach((p, j) => {\n        const yy = y + (j - (pts.length - 1) / 2) * step, c = H291.mcolor(p.s.m);\n        if (bars) { const bh = pts.length > 1 ? Math.max(4, step - 2) : 12, z = x(0); plot.append('rect').attr('x', Math.min(z, x(p.v))).attr('y', yy - bh / 2).attr('width', Math.max(1, Math.abs(x(p.v) - z))).attr('height', bh).attr('rx', 1.5).style('fill', c).style('opacity', 0.85); return; }\n")
 open(sys.argv[2], 'w').write(src)
 print(len(src))
