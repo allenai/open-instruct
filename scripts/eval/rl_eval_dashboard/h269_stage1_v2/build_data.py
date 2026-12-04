@@ -20,9 +20,14 @@ ARMS = {("H269", "c18"): "C18 final", ("H287", "s1-end"): RL, ("H287", "s2-u200"
         ("H291", "peer-qwen3.6-35b-a3b"): "Qwen3.6-35B-A3B",
         ("H291", "peer-nvidia-nemotron-3.5-lightning-30b-a3b-bf16"): "Nemotron 3.5 Lightning",
         ("H291", "peer-olmo-3.1-32b-think"): "Olmo 3.1 32B Think",
-        ("H291", "peer-gemma-4-26b-a4b-it"): "Gemma 4 26B A4B"}
-MODELS = ["C18 final", RL, S2, "Qwen3.6-35B-A3B", "Nemotron 3.5 Lightning", "Olmo 3.1 32B Think", "Gemma 4 26B A4B"]
+        ("H291", "peer-gemma-4-26b-a4b-it"): "Gemma 4 26B A4B",
+        ("H291", "peer-qwen4-35b-a3b"): "Qwen4-35B-A3B",
+        ("H291", "peer-nemotron-3.5-bolt-74b-a9b"): "Nemotron 3.5 Bolt",
+        ("H291", "peer-gpt-oss-20b"): "gpt-oss-20b"}
+MODELS = ["C18 final", RL, S2, "Qwen3.6-35B-A3B", "Nemotron 3.5 Lightning", "Olmo 3.1 32B Think", "Gemma 4 26B A4B", "Qwen4-35B-A3B", "Nemotron 3.5 Bolt", "gpt-oss-20b"]
 CAPS = {32768: "32K", 65536: "64K", 131072: "128K"}
+# peers added after the first four: (model, field prefix on the rl rows)
+XP = [("Qwen4-35B-A3B", "qwen4"), ("Nemotron 3.5 Bolt", "bolt"), ("gpt-oss-20b", "gptoss")]
 
 chris = json.load(open(CHRIS))["rows"]
 meta = {}
@@ -153,6 +158,8 @@ for spec, m in sorted(meta.items(), key=lambda kv: kv[1]["order"]):
     q, l, o, ge = best("Qwen3.6-35B-A3B"), best("Nemotron 3.5 Lightning"), best("Olmo 3.1 32B Think"), best("Gemma 4 26B A4B")
     row = {"id": m["eval"], **m, "status": pend(spec) or ("final" if common else "not run"), "olmo31": o and o["score"], "olmo31_cap": o and o["cap"], "gemma4": ge and ge["score"], "gemma4_cap": ge and ge["cap"],
            "qwen": q and q["score"], "qwen_cap": q and q["cap"], "lightning": l and l["score"], "lightning_cap": l and l["cap"]}
+    for _m, _k in XP:
+        _b = best(_m); row[_k] = _b and _b["score"]; row[_k + "_cap"] = _b and _b["cap"]
     if common:
         b = common[-1]
         a = next(r for r in scores if r["model"] == "C18 final" and r["spec"] == spec and r["budget"] == b)
@@ -212,6 +219,8 @@ if RL in ovec and "C18 final" in ovec:
                "c18_slo": a["score_lo"], "c18_shi": a["score_hi"], "rl_slo": z["score_lo"], "rl_shi": z["score_hi"],
                "c18_cap_hit": None, "rl_cap_hit": None, "items": z["items"], "clear": bool(lo > 0 or hi < 0)})
     row = rl[-1]; row.update(s2=None, s2_cap=None, s2_cap_hit=None, s2_delta=None, s2_lo=None, s2_hi=None)
+    for _m, _k in XP:
+        _b = g(_m); row[_k] = _b and _b["score"]; row[_k + "_cap"] = _b and _b["caps_used"]
     top = lambda m, sp: max(b for (mm, s_, b) in vecs if mm == m and s_ == sp)
     # Only once stage 2 has every subject at the cap stage 1 was read at; a lower cap on some subjects would bias the overall.
     if S2 in ovec and all(top(S2, sp) >= top(RL, sp) for sp in subj):
