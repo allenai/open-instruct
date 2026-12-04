@@ -8,5 +8,6 @@
  "small-rl-testv2-s2u200-rest-safety-b32768": "01M8ZXB8WFJCB6ABV90106AAF6",
  "small-rl-testv2-s2u200-mif-en-b32768": "01M8ZXBHMP4AHR87DD13XZGZYZ",
  "small-rl-testv2-s2u200-gpqa8-b65536": "01M8ZXB9NAVMAS59X2JGYHWFBB",
- "small-rl-testv2-s2u200-arena-hard-b65536": "01M9039DCHT2TKPGK66GBN5JTE"
+ "small-rl-testv2-s2u200-arena-hard-b65536": "01M9039DCHT2TKPGK66GBN5JTE",
+ "small-rl-testv2-s2u200-zebra-b65536": "01M905506D5H30F5P7WH8JHPS3"
 }
