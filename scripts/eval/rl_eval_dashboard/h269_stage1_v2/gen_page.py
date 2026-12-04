@@ -601,5 +601,15 @@ rep_n("      const y = top + i * rowH;\n      svg.append('text').attr('class', '
 rep("offset: { '32K': -5, '64K': 0, '128K': 5, 'mixed': 0 }", "offset: { '32K': -9, '64K': 0, '128K': 9, 'mixed': 0 }")
 rep("right = 92, rowH = H291.state.ci ? 22 : 17, headH = 20", "right = 92, rowH = H291.state.ci ? 34 : 20, headH = 22")
 rep("right = 92, rowH = 20, top = 22, H = top + H291.models.length * rowH + 24;", "right = 92, rowH = H291.state.ci ? 34 : 20, top = 22, H = top + H291.models.length * rowH + 24;")
+# First chart: peer models as optional series (off by default).
+_peers = [('qwen', 'Qwen3.6-35B-A3B', 'Qwen3.6', 'm1'), ('lightning', 'Nemotron 3.5 Lightning', 'Lightning', 'm2'), ('olmo31', 'Olmo 3.1 32B Think', 'Olmo 3.1 32B', 'm4'), ('gemma4', 'Gemma 4 26B A4B', 'Gemma 4 26B', 'm5')]
+rep("{ k: 's2', m: 'Stage-2 RL (u200)', name: 'Stage-2 RL (update 200)' }];", "{ k: 's2', m: 'Stage-2 RL (u200)', name: 'Stage-2 RL (update 200)' }, " + ", ".join("{ k: '%s', m: '%s', name: '%s', peer: true }" % (k, m, n) for k, m, n, c in _peers) + "];")
+rep("ours: { view: 'scores', suite: 'test', off: new Set() } },", "ours: { view: 'scores', suite: 'test', off: new Set([" + ", ".join("'%s'" % m for k, m, n, c in _peers) + "]) } },")
+_s2lab = '<label><input type="checkbox" class="o-model" data-model="Stage-2 RL (u200)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m6)"></rect></svg> Stage-2 RL (update 200)</label>'
+rep(_s2lab, _s2lab + "".join('\n      <label><input type="checkbox" class="o-model" data-model="%s"> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-%s)"></rect></svg> %s</label>' % (m, c, n) for k, m, n, c in _peers))
+rep("? ms.filter((m) => m.k !== 'c18').map(", "? ms.filter((m) => m.k === 'rl' || m.k === 's2').map(")
+rep("narrow = W < 560, rowH = 38, top = 44,", "narrow = W < 560, rowH = Math.max(38, 14 + 8 * series.length), top = 44,")
+rep("          ['Stage 1 minus SFT', sg(r.delta)", "          ...OM.filter((m) => m.peer && r[m.k] != null).map((m) => [m.name, H291.fmt(r[m.k], 2) + u + (r[m.k + '_cap'] ? ' at ' + r[m.k + '_cap'] : '')]),\n          ['Stage 1 minus SFT', sg(r.delta)")
+rep("The number at the right (S1 − SFT) is stage-1 RL minus SFT, in points.", "Tick a peer model to add its score at the highest cap it ran (no interval is drawn for peers here; the sections below have them, and peers have no dev or agentic rows). The number at the right (S1 − SFT) is stage-1 RL minus SFT, in points.")
 open(sys.argv[2], 'w').write(src)
 print(len(src))
