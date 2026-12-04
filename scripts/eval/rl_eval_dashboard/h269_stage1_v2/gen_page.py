@@ -332,5 +332,165 @@ rep('<th class="num" data-field="delta_lo">95% interval</th>\n          <th clas
 rep("r.delta_lo == null ? '–' : sg(r.delta_lo) + ' to ' + sg(r.delta_hi),\n        r.qwen == null", "r.delta_lo == null ? '–' : sg(r.delta_lo) + ' to ' + sg(r.delta_hi),\n        r.s2 == null ? '–' : H291.fmt(r.s2, 2) + ' (' + r.s2_cap + ')', r.s2_delta == null ? '–' : sg(r.s2_delta) + ' [' + sg(r.s2_lo) + ', ' + sg(r.s2_hi) + ']',\n        r.qwen == null")
 rep("[2, 3, 4, 5, 6, 7, 8, 9], 4);", "[2, 3, 4, 5, 6, 7, 8, 9, 10, 11], 4);")
 rep("<li>WMDP is the safe rate", "<li>Stage-2 RL (u200) is update 200 of the stage-2 run that starts from update 373 (H287 arm s2-u200), a mid-run save read at the same settings. Its column in the Test-suite table gives its score at the highest cap both it and update 373 ran, and the difference from update 373 with a 95% item-bootstrap interval. Its evals appear as their jobs finish.</li>\n      <li>WMDP is the safe rate")
+# ---- consolidation for presenting: one "our checkpoints" chart, per-chart model checkboxes, folding sections
+rep('<h1 id="title">Small Test suite after stage-1 RL: update 373 beside C18 final, Qwen3.6-35B-A3B and Nemotron 3.5 Lightning</h1>',
+    '<h1 id="title">Olmo 3.5 Small through RL: the SFT checkpoint, stage-1 RL and stage-2 RL beside peer models</h1>')
+rep('can be compared with C18 final at the same output cap', 'can be compared with C18 final, the SFT checkpoint RL started from, at the same output cap')
+resub(r' <span class="stat" data-draw="rl-pending" data-source="pendsum" data-field="cells">—</span> eval runs of update 373 are still running or queued, and this page fills in as they finish\.',
+      ' Results for update 200 of stage-2 RL are added as their jobs finish.<span hidden data-draw="rl-pending" data-source="pendsum" data-field="cells"></span>')
+# global model checkboxes go; each chart gets its own row
+src, _n = re.subn(r'\n    <span style="color: var\(--color-fg-muted\)">Models:</span>(\n    <label><input type="checkbox" class="f-model"[^\n]*</label>)+', '', src)
+assert _n == 1
+_ALL = [('C18 final', 0, 'SFT (C18 final)'), (RL, 3, 'Stage-1 RL'), (S2, 6, 'Stage-2 RL u200'), ('Qwen3.6-35B-A3B', 1, 'Qwen3.6'), ('Nemotron 3.5 Lightning', 2, 'Lightning'), (O31, 4, 'Olmo 3.1 32B'), (G4, 5, 'Gemma 4 26B')]
+def boxes(chart, cls='f-model', models=_ALL):
+    return ('<div class="controls mrow"><span>Models:</span>' + ''.join(
+        f'\n      <label><input type="checkbox" class="{cls}" data-chart="{chart}" data-model="{m}" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m{c})"></rect></svg> {lab}</label>'
+        for m, c, lab in models) + '\n    </div>\n    ')
+rep('<div class="chart" id="dots-chart"', boxes('dots') + '<div class="chart" id="dots-chart"')
+rep('<div class="chart" id="heat-chart"', boxes('heat') + '<div class="chart" id="heat-chart"')
+rep('<div class="chart" id="gain-chart"', boxes('gain') + '<div class="chart" id="gain-chart"')
+rep('<div class="chart" style="min-height: 120px" data-draw="omni"', boxes('omni') + '<div class="chart" style="min-height: 120px" data-draw="omni"')
+rep('<div class="tablewrap">\n      <table data-source="scores"', boxes('table') + '<div class="tablewrap">\n      <table data-source="scores"')
+# the scores legend keeps only the cap shapes; the checkboxes carry the model colours
+src, _n = re.subn(r'\n      <span><svg width="12" height="12"><rect x="1" y="1" width="10" height="10" rx="2" style="fill: var\(--h291-m\d\)"></rect></svg>[^<]*</span>', '', src)
+assert _n == 7, _n
+# the merged section
+_new = """<section class="card" id="rl">
+    <h2>Our checkpoints: SFT, stage-1 RL and stage-2 RL</h2>
+    <p class="sub">C18 final is the SFT checkpoint RL started from. Update 373 is the end of stage-1 RL. Update 200 is a mid-run save of stage-2 RL, which starts from update 373; its evals appear as their jobs finish. Each score is at the highest output cap C18 final and update 373 both ran. Lines are 95% intervals from resampling items. The number at the right is stage-1 RL minus SFT, in points.</p>
+    <div class="controls mrow">
+      <label>Show
+        <select class="dash-select" id="o-view" aria-label="What to show"><option value="scores">Scores</option><option value="change">Change from SFT</option></select>
+      </label>
+      <label>Evals
+        <select class="dash-select" id="o-suite" aria-label="Which evals"><option value="test">Test suite</option><option value="both">Test suite, then dev and agentic</option><option value="dev">Dev and agentic only</option></select>
+      </label>""" + ''.join(
+    f'\n      <label><input type="checkbox" class="o-model" data-model="{m}" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m{c})"></rect></svg> {lab}</label>'
+    for m, c, lab in [('C18 final', 0, 'SFT (C18 final)'), (RL, 3, 'Stage-1 RL (update 373)'), (S2, 6, 'Stage-2 RL (update 200)')]) + """
+    </div>
+    <div class="chart" id="rl-chart" data-draw="rl-chart" data-source="rl dev"></div>
+    <details class="fold sub-fold">
+      <summary>Table: Test suite, with the peer models</summary>
+      <div class="tablewrap" style="margin-top: var(--cds-gap-sm)">
+        <table data-source="rl" data-row-key="id">
+          <thead><tr>
+            <th data-field="eval">Eval</th><th data-field="cap">Cap</th><th class="num" data-field="c18">SFT (C18)</th><th class="num" data-field="rl">Stage-1 RL</th>
+            <th class="num" data-field="delta">Difference</th><th class="num" data-field="delta_lo">95% interval</th>
+            <th class="num" data-field="s2">Stage-2 u200</th><th class="num" data-field="s2_delta">vs stage 1</th>
+            <th class="num" data-field="qwen">Qwen3.6</th><th class="num" data-field="lightning">Lightning</th><th class="num" data-field="olmo31">Olmo 3.1 32B</th><th class="num" data-field="gemma4">Gemma 4 26B</th><th data-field="status">Update 373 runs</th>
+          </tr></thead>
+          <tbody data-draw="rl-table"></tbody>
+        </table>
+      </div>
+    </details>
+    <details class="fold sub-fold">
+      <summary>Table: dev and agentic evals</summary>
+      <p class="sub">From H287's recorded read: SWE-bench Verified and Terminal-Bench Lite (agentic), and the dev suite. Rows marked CAPPED cannot decide anything: the two models hit the output cap at very different rates. The peer models were not run on these cells.</p>
+      <div class="tablewrap">
+        <table data-source="dev" data-row-key="id">
+          <thead><tr>
+            <th data-field="eval">Eval</th><th data-field="group">Group</th><th class="num" data-field="c18">SFT (C18)</th><th class="num" data-field="rl">Stage-1 RL</th>
+            <th class="num" data-field="delta">Difference</th><th class="num" data-field="delta_lo">95% interval</th><th class="num" data-field="items">Items</th><th data-field="note">Note</th>
+          </tr></thead>
+          <tbody data-draw="dev-table"></tbody>
+        </table>
+      </div>
+    </details>
+  </section>"""
+resub(r'<section class="card" id="rl">.*?</section>\s*<section class="card" id="dev">.*?</section>', _new)
+# folding sections, closed by default
+for _id in ['caphit', 'gain', 'scatter', 'table', 'pending', 'published']:
+    _i = src.index(f'<section class="card" id="{_id}">'); _j = src.index('</section>', _i)
+    _blk = src[_i:_j]
+    _blk, _n = re.subn(r'^<section class="card" id="' + _id + r'">\n    <h2>(.*?)</h2>', lambda m: f'<details class="card fold" id="{_id}">\n    <summary><h2>{m.group(1)}</h2></summary>', _blk, flags=re.S)
+    assert _n == 1, _id
+    src = src[:_i] + _blk + '</details>' + src[_j + len('</section>'):]
+rep('  .h291 details li { margin: 0 0 4px; }', """  .h291 details li { margin: 0 0 4px; }
+  .h291 details.fold { font-size: inherit; color: inherit; }
+  .h291 details.fold > summary { cursor: pointer; }
+  .h291 details.fold > summary h2 { display: inline; margin: 0; }
+  .h291 details.card.fold[open] > summary { margin-bottom: var(--cds-gap-sm); }
+  .h291 details.sub-fold { margin-top: var(--cds-gap-md); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+  .h291 .controls.mrow { margin: 0 0 var(--cds-gap-sm); gap: var(--cds-gap-sm) var(--cds-gap-md); }""")
+# state and per-chart model sets
+rep("get models() { return this.allModels.filter((m) => !this.state.off.has(m)); },", "get models() { const off = this.state.offBy[this.cur]; return off ? this.allModels.filter((m) => !off.has(m)) : this.allModels; },")
+rep("mark: 'dots', fam: false, off: new Set() },", "mark: 'dots', fam: true, offBy: {}, ours: { view: 'scores', suite: 'test', off: new Set() } },")
+rep('<input type="checkbox" id="f-fam"> Average families', '<input type="checkbox" id="f-fam" checked> Average families')
+rep("  for (const [id, key] of [['f-group', 'group'],", """  // Each chart has its own model checkboxes: remember which chart is drawing so H291.models answers for it.
+  { const draw0 = dash.draw.bind(dash); dash.draw = (name, fn) => (fn ? draw0(name, (...a) => { H291.cur = name; return fn(...a); }) : draw0(name)); }
+  for (const [id, key] of [['f-group', 'group'],""")
+resub(r"  for \(const cb of document\.querySelectorAll\('\.f-model'\)\) cb\.addEventListener\('change', \(\) => \{.*?\}\);\n",
+      """  for (const cb of document.querySelectorAll('.f-model')) cb.addEventListener('change', () => { const c = cb.dataset.chart, off = (H291.state.offBy[c] ||= new Set()); if (cb.checked) off.delete(cb.dataset.model); else off.add(cb.dataset.model); dash.draw(c); });
+  for (const cb of document.querySelectorAll('.o-model')) cb.addEventListener('change', () => { const off = H291.state.ours.off; if (cb.checked) off.delete(cb.dataset.model); else off.add(cb.dataset.model); dash.draw('rl-chart'); });
+  for (const [id, key] of [['o-view', 'view'], ['o-suite', 'suite']]) for (const sel of document.querySelectorAll('#' + id)) sel.addEventListener('change', () => { H291.state.ours[key] = sel.value; dash.draw('rl-chart'); });
+  for (const d of document.querySelectorAll('.h291 details.fold')) d.addEventListener('toggle', () => { if (d.open) for (const n of d.querySelectorAll('[data-draw]')) dash.draw(n.dataset.draw); });
+""")
+rep("const rows = s.data.filter((r) => !st.off.has(r.model) && (!st.group || r.group === st.group)).slice()", "const rows = s.data.filter((r) => !(st.offBy.table && st.offBy.table.has(r.model)) && (!st.group || r.group === st.group)).slice()")
+src = src.replace("dash.draw('rl-chart'); dash.draw('dev-chart');", "dash.draw('rl-chart');").replace("'rl-chart', 'rl-table', 'dev-chart', 'dev-table'", "'rl-chart', 'rl-table', 'dev-table'")
+assert "'dev-chart'" not in src.replace("dash.draw('dev-chart', deltaChart", '')
+_chart = r"""
+  const OM = [{ k: 'c18', m: 'C18 final', name: 'SFT (C18 final)' }, { k: 'rl', m: 'Stage-1 RL (u373)', name: 'Stage-1 RL (update 373)' }, { k: 's2', m: 'Stage-2 RL (u200)', name: 'Stage-2 RL (update 200)' }];
+  const oursChart = (el) => {
+    const a = dash.data('rl'), b = dash.data('dev');
+    if (a.status !== 'ok' || b.status !== 'ok') { el.replaceChildren(); el.textContent = a.status === 'error' || b.status === 'error' ? 'The scores failed to load.' : '—'; el.classList.toggle('dash-skeleton', a.status === 'loading' || b.status === 'loading'); return; }
+    el.classList.remove('dash-skeleton');
+    const st = H291.state, o = st.ours, change = o.view === 'change';
+    const pick = (rows, suite, filtered) => rows.filter((r) => r.unit === '%' && H291.famOk(r) && (!filtered || !st.group || r.group === st.group)).slice().sort((p, q) => p.order - q.order).map((r) => ({ ...r, suite }));
+    const rows = [...(o.suite !== 'dev' ? pick(a.data, 'Test suite', true) : []), ...(o.suite !== 'test' ? pick(b.data, 'Dev and agentic', false) : [])];
+    el.replaceChildren();
+    if (!rows.length) { el.textContent = 'No eval in this group.'; return; }
+    const ms = OM.filter((m) => !o.off.has(m.m));
+    const series = change
+      ? ms.filter((m) => m.k !== 'c18').map((m) => ({ ...m, v: (r) => (m.k === 'rl' ? r.delta : r.s2c_delta), ci: (r) => (m.k === 'rl' ? (r.delta_lo == null ? null : [r.delta_lo, r.delta_hi]) : (r.s2c_lo == null ? null : [r.s2c_lo, r.s2c_hi])) }))
+      : ms.map((m) => ({ ...m, v: (r) => r[m.k], ci: (r) => r[m.k + '_ci'] }));
+    if (!series.length) { el.textContent = change ? 'Tick stage-1 or stage-2 RL to see its change from SFT.' : 'Tick a model to see its scores.'; return; }
+    const vals = rows.flatMap((r) => series.flatMap((s) => [s.v(r), ...((st.ci && s.ci(r)) || [])])).filter((v) => v != null);
+    const W = el.clientWidth, labW = W < 520 ? 130 : 230, right = 64, rowH = 24, top = 26, H = top + rows.length * rowH + 24, xr = Math.max(labW + 120, W - right);
+    const x = change ? d3.scaleLinear().domain(d3.extent([-2, 2, ...vals])).nice().range([labW, xr]) : d3.scaleLinear().domain([0, 100]).range([labW, xr]);
+    const svg = d3.select(el).append('svg').attr('width', W).attr('height', H).attr('role', 'img')
+      .attr('aria-label', change ? 'Change from the SFT checkpoint on each eval, in points, with 95% intervals' : 'Score of the SFT checkpoint, stage-1 RL and stage-2 RL on each eval, in percent, with 95% intervals');
+    const tip = H291.tip(el);
+    const nt = W < 520 ? 5 : 10, tf = change ? (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v) : (v) => v;
+    svg.append('g').attr('class', 'grid').selectAll('line').data(x.ticks(nt)).join('line').attr('x1', x).attr('x2', x).attr('y1', top - 6).attr('y2', H - 20);
+    if (change) svg.append('line').attr('class', 'zero').attr('x1', x(0)).attr('x2', x(0)).attr('y1', top - 6).attr('y2', H - 20);
+    svg.append('g').attr('transform', `translate(0,${top - 6})`).call(d3.axisTop(x).ticks(nt).tickFormat(tf).tickSize(0).tickPadding(6)).call((g) => g.select('.domain').remove());
+    svg.append('g').attr('transform', `translate(0,${H - 20})`).call(d3.axisBottom(x).ticks(nt).tickFormat(tf).tickSize(0).tickPadding(6)).call((g) => g.select('.domain').remove());
+    let last = null;
+    rows.forEach((r, i) => {
+      const y = top + i * rowH + rowH / 2, key = r.suite + '|' + r.group;
+      if (last !== null && key !== last) svg.append('line').attr('x1', 0).attr('x2', W).attr('y1', y - rowH / 2).attr('y2', y - rowH / 2).style('stroke', 'var(--color-border-line)').style('stroke-width', last.split('|')[0] !== r.suite ? 2 : 1);
+      last = key;
+      const capped = r.note === 'CAPPED';
+      svg.append('text').attr('class', 'lab').attr('x', labW - 8).attr('y', y).attr('dy', '0.35em').attr('text-anchor', 'end')
+        .text((W < 520 ? r.eval.replace('MMLU-Pro ', 'MP ').replace('multi-turn', 'MT').replace('FrontierScience', 'FS').replace(' (8 draws, extra)', '') : r.eval) + (capped ? ' *' : ''));
+      const pts = series.map((s) => ({ s, v: s.v(r), ci: s.ci(r) })).filter((p) => p.v != null);
+      if (!pts.length) { svg.append('text').attr('class', 'lab').attr('x', (change ? x(0) : labW) + 8).attr('y', y).attr('dy', '0.35em').style('font-style', 'italic').text(r.status && r.status !== 'final' ? r.status : 'not run'); return; }
+      if (!change && pts.length > 1) svg.append('line').attr('x1', x(d3.min(pts, (p) => p.v))).attr('x2', x(d3.max(pts, (p) => p.v))).attr('y1', y).attr('y2', y).style('stroke', 'var(--color-fg-muted)').style('stroke-width', 1).style('opacity', 0.45);
+      pts.forEach((p, j) => {
+        const yy = y + (st.ci && pts.length > 1 ? (j - (pts.length - 1) / 2) * 5 : 0), c = H291.mcolor(p.s.m);
+        if (st.ci && p.ci) svg.append('line').attr('x1', x(p.ci[0])).attr('x2', x(p.ci[1])).attr('y1', yy).attr('y2', yy).style('stroke', c).style('stroke-width', 2).style('stroke-linecap', 'round').style('opacity', 0.45);
+        const solid = !change || (p.ci && (p.ci[0] > 0 || p.ci[1] < 0) && !capped);
+        svg.append('circle').attr('cx', x(p.v)).attr('cy', yy).attr('r', 4.5).style('fill', solid ? c : 'var(--color-panel)').style('stroke', c).style('stroke-width', 1.5);
+      });
+      if (r.delta != null) svg.append('text').attr('class', 'lab').attr('x', xr + 8).attr('y', y).attr('dy', '0.35em').style('fill', capped || !r.clear ? null : r.delta > 0 ? 'var(--h291-up)' : 'var(--h291-down)').text(sg(r.delta, 1));
+      svg.append('rect').attr('x', labW).attr('y', y - rowH / 2).attr('width', Math.max(120, xr - labW)).attr('height', rowH).style('fill', 'transparent')
+        .on('pointerenter pointermove', (e) => tip.show(e, [
+          [r.eval, null], [null, r.suite + (r.cap ? ', ' + r.cap + ' cap' : ''), true],
+          ['SFT (C18 final)', H291.fmt(r.c18, 2) + '%'], ['Stage-1 RL', H291.fmt(r.rl, 2) + '%'],
+          ...(r.s2 != null ? [['Stage-2 RL u200', H291.fmt(r.s2, 2) + '%' + (r.s2_cap ? ' at ' + r.s2_cap : '')]] : []),
+          ['Stage 1 minus SFT', sg(r.delta) + ' points' + (r.delta_lo != null ? ' (' + sg(r.delta_lo) + ' to ' + sg(r.delta_hi) + ')' : '')],
+          ...(r.s2_delta != null ? [['Stage 2 minus stage 1', sg(r.s2_delta) + ' points (' + sg(r.s2_lo) + ' to ' + sg(r.s2_hi) + ')']] : []),
+          ...(r.s2c_delta != null ? [['Stage 2 minus SFT', sg(r.s2c_delta) + ' points (' + sg(r.s2c_lo) + ' to ' + sg(r.s2c_hi) + ')']] : []),
+          ...(r.items != null ? [['Items', d3.format(',')(r.items)]] : []),
+          ...(capped ? [[null, 'CAPPED: cap-hit rates differ by more than 15 points, so this row decides nothing', true]] : []),
+        ]))
+        .on('pointerleave', () => tip.hide());
+    });
+  };
+  dash.draw('rl-chart', oursChart);
+"""
+resub(r"  dash\.draw\('rl-chart', deltaChart\('rl'.*?\n  dash\.draw\('dev-chart', deltaChart\('dev'[^\n]*\n", _chart.lstrip('\n'))
+rep("<li>WMDP is the safe rate", "<li>In the first chart, the Omniscience index is left out because it is not a percentage; it has its own section. With \"Change from SFT\", a filled mark is a change whose 95% interval excludes zero. The dev and agentic rows have no per-score intervals recorded, only the interval on the difference.</li>\n      <li>WMDP is the safe rate")
+rep("short: { 'C18 final': 'C18 final', 'Stage-1 RL (u373)': 'RL u373', 'Stage-2 RL (u200)': 'RL s2 u200',", "short: { 'C18 final': 'SFT (C18)', 'Stage-1 RL (u373)': 'RL stage 1', 'Stage-2 RL (u200)': 'RL stage 2 u200',")
 open(sys.argv[2], 'w').write(src)
 print(len(src))
