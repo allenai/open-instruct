@@ -150,7 +150,7 @@ for spec, m in sorted(meta.items(), key=lambda kv: kv[1]["order"]):
         a = next(r for r in scores if r["model"] == "C18 final" and r["spec"] == spec and r["budget"] == b)
         z = next(r for r in scores if r["model"] == RL and r["spec"] == spec and r["budget"] == b)
         lo, hi, paired, _ = diff_ci(vecs[("C18 final", spec, b)], vecs[(RL, spec, b)])
-        row.update(c18_ci=[a["score_lo"], a["score_hi"]], rl_ci=[z["score_lo"], z["score_hi"]])
+        row.update(c18_slo=a["score_lo"], c18_shi=a["score_hi"], rl_slo=z["score_lo"], rl_shi=z["score_hi"])
         row.update(cap=CAPS[b], c18=a["score"], rl=z["score"], delta=round(z["score"] - a["score"], 2), delta_lo=lo, delta_hi=hi, paired=paired,
                    c18_cap_hit=a["cap_hit"], rl_cap_hit=z["cap_hit"], items=z["items"], clear=bool(lo > 0 or hi < 0))
     else:
@@ -162,7 +162,7 @@ for spec, m in sorted(meta.items(), key=lambda kv: kv[1]["order"]):
         z1 = next(r for r in scores if r["model"] == RL and r["spec"] == spec and r["budget"] == b2)
         z2 = next(r for r in scores if r["model"] == S2 and r["spec"] == spec and r["budget"] == b2)
         lo2, hi2, _, _ = diff_ci(vecs[(RL, spec, b2)], vecs[(S2, spec, b2)])
-        row.update(s2_ci=[z2["score_lo"], z2["score_hi"]])
+        row.update(s2_slo=z2["score_lo"], s2_shi=z2["score_hi"])
         if ("C18 final", spec, b2) in vecs:
             a2 = next(r for r in scores if r["model"] == "C18 final" and r["spec"] == spec and r["budget"] == b2)
             lo3, hi3, _, _ = diff_ci(vecs[("C18 final", spec, b2)], vecs[(S2, spec, b2)])
@@ -197,7 +197,7 @@ if RL in ovec and "C18 final" in ovec:
     rl.append({"id": OV, "olmo31": o and o["score"], "olmo31_cap": o and o["caps_used"], "gemma4": ge and ge["score"], "gemma4_cap": ge and ge["caps_used"], "spec": a["spec"], "eval": OV, "group": "MMLU-Pro", "unit": "%", "order": 6.5, "status": "final", "aggregate": True,
                "qwen": q and q["score"], "qwen_cap": q and q["caps_used"], "lightning": l and l["score"], "lightning_cap": l and l["caps_used"],
                "cap": "mixed", "c18": a["score"], "rl": z["score"], "delta": round(z["score"] - a["score"], 2), "delta_lo": lo, "delta_hi": hi, "paired": paired,
-               "c18_ci": [a["score_lo"], a["score_hi"]], "rl_ci": [z["score_lo"], z["score_hi"]],
+               "c18_slo": a["score_lo"], "c18_shi": a["score_hi"], "rl_slo": z["score_lo"], "rl_shi": z["score_hi"],
                "c18_cap_hit": None, "rl_cap_hit": None, "items": z["items"], "clear": bool(lo > 0 or hi < 0)})
     rl.sort(key=lambda r: r["order"])
 scores.sort(key=lambda r: (r["order"], MODELS.index(r["model"]), r["budget"] or 0))

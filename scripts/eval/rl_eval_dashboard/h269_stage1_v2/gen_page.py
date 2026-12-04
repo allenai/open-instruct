@@ -442,7 +442,7 @@ _chart = r"""
     const ms = OM.filter((m) => !o.off.has(m.m));
     const series = change
       ? ms.filter((m) => m.k !== 'c18').map((m) => ({ ...m, v: (r) => (m.k === 'rl' ? r.delta : r.s2c_delta), ci: (r) => (m.k === 'rl' ? (r.delta_lo == null ? null : [r.delta_lo, r.delta_hi]) : (r.s2c_lo == null ? null : [r.s2c_lo, r.s2c_hi])) }))
-      : ms.map((m) => ({ ...m, v: (r) => r[m.k], ci: (r) => r[m.k + '_ci'] }));
+      : ms.map((m) => ({ ...m, v: (r) => r[m.k], ci: (r) => (r[m.k + '_slo'] == null ? null : [+r[m.k + '_slo'], +r[m.k + '_shi']]) }));
     if (!series.length) { el.textContent = change ? 'Tick stage-1 or stage-2 RL to see its change from SFT.' : 'Tick a model to see its scores.'; return; }
     const vals = rows.flatMap((r) => series.flatMap((s) => [s.v(r), ...((st.ci && s.ci(r)) || [])])).filter((v) => v != null);
     const W = el.clientWidth, labW = W < 520 ? 130 : 230, right = 64, rowH = 24, top = 26, H = top + rows.length * rowH + 24, xr = Math.max(labW + 120, W - right);
@@ -509,7 +509,7 @@ src = src[:_i] + r"""  const oursChart = (el) => {
     const ms = OM.filter((m) => !o.off.has(m.m));
     const series = change
       ? ms.filter((m) => m.k !== 'c18').map((m) => ({ ...m, v: (r) => (m.k === 'rl' ? r.delta : r.s2c_delta), ci: (r) => (m.k === 'rl' ? (r.delta_lo == null ? null : [r.delta_lo, r.delta_hi]) : (r.s2c_lo == null ? null : [r.s2c_lo, r.s2c_hi])) }))
-      : ms.map((m) => ({ ...m, v: (r) => r[m.k], ci: (r) => r[m.k + '_ci'] }));
+      : ms.map((m) => ({ ...m, v: (r) => r[m.k], ci: (r) => (r[m.k + '_slo'] == null ? null : [+r[m.k + '_slo'], +r[m.k + '_shi']]) }));
     if (!series.length) { el.textContent = change ? 'Tick stage-1 or stage-2 RL to see its change from SFT.' : 'Tick a model to see its scores.'; return; }
     // Layout lines: a header per suite when both are shown, then one line per eval.
     const lines = sets.flatMap(([name, rs]) => [...(sets.length > 1 ? [{ head: name }] : []), ...rs.map((r) => ({ r }))]);
