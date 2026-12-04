@@ -1,10 +1,12 @@
 """CPU regressions for TPU tooling; cloud commands and checkpoint I/O are replaced locally."""
 
 import copy
+import fcntl
 import hashlib
 import json
 import math
 import os
+import random
 import re
 import runpy
 import shutil
@@ -16,6 +18,7 @@ from pathlib import Path
 
 import datasets
 import numpy as np
+import pyarrow as pa
 import pytest
 import torch
 import yaml
@@ -645,3 +648,344 @@ else:
     assert any(call[0].endswith("resize_vocab.py") for call in calls)
     assert (tmp_path / "out").is_dir()
     assert not list((tmp_path / "scratch").iterdir())
+
+
+SMALL_ONE_COMMAND = SCRIPTS / "olmo35-small-sft/train.sh"
+C18_MANIFEST = {"files": 66278, "rows": 1060448, "epochs": {"E1": 33139, "E2": 33139}}
+
+
+def run_small_one_command(tmp_path, *extra, env=None, manifest=C18_MANIFEST):
+    (tmp_path / "MANIFEST.json").write_text(json.dumps(manifest))
+    args = ["--stream", str(tmp_path), "--base", "gs://b/items", "--output", "gs://o/runs", "--name", "c18-text-s0"]
+    args += ["--chips", "3072", "--mesh", "ici_data_parallelism=24 ici_fsdp_parallelism=4 ici_expert_parallelism=32"]
+    return subprocess.run(
+        ["bash", str(SMALL_ONE_COMMAND), "--dry-run", *args, *extra],
+        env={**os.environ, **(env or {})},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def dry_run_args(stdout):
+    line = next(line for line in stdout.splitlines() if line.startswith("DRY_RUN:"))
+    return dict(arg.split("=", 1) for arg in line.rstrip(")").split() if "=" in arg)
+
+
+@pytest.mark.parametrize(
+    "extra,steps,lr,rows_trained",
+    [
+        ((), 11046, 1.8e-4, 11046 * 96),  # no --epochs: all of C18's two epochs, at 96 rows
+        (("--epochs", "0.5", "--rows", "16", "--chips", "512"), 16569, 7.3e-5, 16569 * 16),
+        (("--epochs", "1", "--rows", "32", "--chips", "1024"), 16569, 1.8e-4 * math.sqrt(32 / 96), 16569 * 32),
+    ],
+)
+def test_small_one_command_schedule_follows_epochs_and_rows(tmp_path, extra, steps, lr, rows_trained):
+    result = run_small_one_command(tmp_path, *extra)
+    assert result.returncode == 0, result.stdout + result.stderr
+    args = dry_run_args(result.stdout)
+    assert (
+        int(args["steps"])
+        == int(args["learning_rate_schedule_steps"])
+        == int(args["OLMO_MM_TEXT_ROWS"]) // (rows_trained // steps)
+        == steps
+    )
+    assert int(args["OLMO_MM_TEXT_ROWS"]) == rows_trained <= C18_MANIFEST["rows"]
+    assert math.isclose(float(args["learning_rate"]), lr)
+    warmup, decay = float(args["warmup_steps_fraction"]), float(args["wsd_decay_steps_fraction"])
+    assert int(steps * warmup) == int(steps * 0.03) and int(steps * warmup) + int(steps * decay) == steps - 1
+    assert (args["lr_schedule_type"], args["wsd_decay_style"], args["learning_rate_final_fraction"]) == (
+        "wsd",
+        "linear",
+        "0.0",
+    )
+    assert int(args["skip_guard_max_skips"]) == round(steps / 100)
+    assert args["load_parameters_path"] == "gs://b/items" and args["base_output_directory"] == "gs://o/runs"
+
+
+def test_small_one_command_makes_local_paths_absolute(tmp_path):
+    # The trainer runs from /deps, so a relative path must not be read against it.
+    (tmp_path / "c18").mkdir()
+    (tmp_path / "c18" / "MANIFEST.json").write_text(json.dumps(C18_MANIFEST))
+    args = ["--stream", "c18/", "--base", "base/items", "--output", "runs", "--name", "c18-text-s0", "--chips", "3072"]
+    result = subprocess.run(
+        ["bash", str(SMALL_ONE_COMMAND), "--dry-run", *args, "--mesh", "ici_expert_parallelism=32"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    dry = dry_run_args(result.stdout)
+    root = os.path.realpath(tmp_path)
+    assert os.path.realpath(dry["OLMO_MM_TEXT_NPZ_DIR"]) == os.path.join(root, "c18", "steps")
+    assert os.path.realpath(dry["load_parameters_path"]) == os.path.join(root, "base", "items")
+    assert os.path.realpath(dry["base_output_directory"]) == os.path.join(root, "runs")
+
+
+@pytest.mark.parametrize(
+    "extra,env,manifest,message",
+    [
+        (("--epochs", "3"), {}, C18_MANIFEST, "0 < epochs <= 2"),
+        (("--mesh", "per_device_batch_size=1"), {}, C18_MANIFEST, "per_device_batch_size comes from"),
+        ((), {"LIBTPU_INIT_ARGS": "--xla_tpu_enable_async_ragged_all_to_all=true"}, C18_MANIFEST, "must not set"),
+        ((), {}, {"files": 3, "rows": 48, "epochs": {"E1": 2, "E2": 1}}, "equal epochs"),
+        ((), {}, {"files": 0, "rows": 0, "epochs": {"E1": 0}}, "must be positive"),
+        (("--name", "../x"), {}, C18_MANIFEST, "--name must start"),
+        (("--rows", "29", "--chips", "100"), {}, C18_MANIFEST, "MaxText turns into 28 rows"),
+    ],
+)
+def test_small_one_command_refuses_bad_settings(tmp_path, extra, env, manifest, message):
+    result = run_small_one_command(tmp_path, *extra, env=env, manifest=manifest)
+    assert result.returncode != 0
+    assert message in result.stdout + result.stderr
+    assert "DRY_RUN:" not in result.stdout
+
+
+def test_small_one_command_v4_flags_are_optional(tmp_path):
+    on = run_small_one_command(tmp_path, env={"LIBTPU_INIT_ARGS": "", "TPU_MEGACORE": ""})
+    off = run_small_one_command(tmp_path, "--no-v4-flags", env={"LIBTPU_INIT_ARGS": "", "TPU_MEGACORE": ""})
+    assert on.returncode == off.returncode == 0, on.stderr + off.stderr
+    assert "TPU_MEGACORE MEGACORE_DENSE" in on.stdout and "xla_tpu_scoped_vmem_limit_kib" in on.stdout
+    assert "libtpu     : <unset>; TPU_MEGACORE <unset>" in off.stdout
+
+
+SMALL_PREPARE = "olmo35-small-sft/prepare.py"
+
+
+@pytest.fixture
+def prepare(monkeypatch, tmp_path):
+    """prepare.py with a word-level tokenizer standing in for C18's (its hashes and special ids pinned instead)."""
+    module = load_script(SMALL_PREPARE)
+    words = ["[UNK]", "<|im_start|>", "<|im_end|>", "<|endoftext|>", "system", "user", "assistant", "document"]
+    backend = Tokenizer(models.WordLevel({w: i for i, w in enumerate(words + [f"w{i}" for i in range(64)])}, "[UNK]"))
+    backend.pre_tokenizer = pre_tokenizers.WhitespaceSplit()
+    tokenizer = PreTrainedTokenizerFast(tokenizer_object=backend, unk_token="[UNK]", eos_token="<|endoftext|>")
+    tokenizer.chat_template = (
+        "{% for m in messages %}<|im_start|> {{ m.role }} {{ m.content }}"
+        "{% if m.role == 'assistant' %} <|endoftext|>{% else %} <|im_end|>{% endif %} {% endfor %}"
+        "{% if add_generation_prompt %}<|im_start|> assistant {% endif %}"
+    )
+    tokenizer.save_pretrained(tmp_path / "tokenizer")
+    pins = {
+        name: hashlib.sha256((tmp_path / "tokenizer" / name).read_bytes()).hexdigest()
+        for name in module.TOKENIZER_SHA256
+    }
+    monkeypatch.setattr(module, "TOKENIZER_SHA256", pins)
+    monkeypatch.setattr(module, "SPECIAL_IDS", {"<|im_start|>": 1})
+    monkeypatch.setattr(module, "EOS_ID", 3)
+    monkeypatch.setattr(module, "PAD_ID", 0)  # no pad token: the unknown token's id
+    return module
+
+
+def words(rng, n):
+    return " ".join(f"w{rng.randrange(64)}" for _ in range(n))
+
+
+def write_chats(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    datasets.Dataset.from_list(rows).to_parquet(path)
+
+
+def test_prepare_packs_every_document_once_per_epoch_for_train_sh(prepare, tmp_path):
+    rnd = random.Random(0)
+
+    def chat(i):
+        turns = [("user", rnd.randint(1, 50)), ("assistant", rnd.randint(1, 400))]
+        return {"id": str(i), "source": "s", "messages": [{"role": r, "content": words(rnd, n)} for r, n in turns]}
+
+    write_chats(tmp_path / "text" / "a.parquet", [chat(i) for i in range(20)])
+    write_chats(tmp_path / "text" / "b.parquet", [chat(i) for i in range(20, 30)])
+    replay = [{"role": "document", "content": words(rnd, 70_000)}]  # longer than a row: keeps its first 65,536
+    write_chats(tmp_path / "long" / "pool-0.parquet", [{"id": "r", "source": "replay", "messages": replay}])
+    write_chats(tmp_path / "long" / "stats.parquet", [{"id": "x", "n": 1}])  # no messages; the glob leaves it out
+    out = tmp_path / "stream"
+    args = ["--data", str(tmp_path / "text"), "--data", str(tmp_path / "long" / "pool-*.parquet")]
+    args += ["--epochs", "2", "--tokenizer", str(tmp_path / "tokenizer"), "--output", str(out), "--workers", "1"]
+    prepare.main(args)
+
+    manifest = json.loads((out / "MANIFEST.json").read_text())
+    assert (manifest["files"], manifest["rows"], manifest["epochs"]) == (2, 32, {"E1": 1, "E2": 1})
+    counts = ("documents_per_epoch", "truncated_per_epoch", "untrained_per_epoch")
+    assert [manifest[k] for k in counts] == [31, 1, 0]
+    sums = dict(line.split()[::-1] for line in (out / "SHA256SUMS").read_text().splitlines())
+    assert sums == {
+        f"steps/step0000{k}.npz": hashlib.sha256((out / f"steps/step0000{k}.npz").read_bytes()).hexdigest()
+        for k in (1, 2)
+    }
+    # The rendered documents, each as (tokens, labels).
+    rendered = []
+    for part in ("a", "b", "pool-0"):
+        ids = np.fromfile(out / "render" / part / "input_ids.i32", dtype="<i4")
+        mask = np.fromfile(out / "render" / part / "label_mask.u8", dtype="u1").astype(bool)
+        for row in pq.read_table(out / "render" / part / "rows.parquet").to_pylist():
+            span = slice(row["offset"], row["offset"] + row["length"])
+            rendered.append((ids[span].tobytes(), mask[span].tobytes()))
+    assert max(len(t) for t, _ in rendered) == 4 * 65_536
+    first_orders = []
+    for k in (1, 2):
+        with np.load(out / f"steps/step0000{k}.npz") as step:
+            assert list(step.files) == ["input_ids", "label_mask", "doc_lens_flat", "doc_lens_offsets"]
+            ids, mask, flat, offsets = (step[f] for f in step.files)
+        assert ids.shape == mask.shape == (16, 65_536) and len(offsets) == 17
+        packed = []
+        for r in range(16):
+            pos = 0
+            for n in flat[offsets[r] : offsets[r + 1]]:
+                packed.append((ids[r, pos : pos + n].tobytes(), mask[r, pos : pos + n].tobytes()))
+                assert not mask[r, pos]  # no loss on a document's first token
+                pos += n
+            assert not ids[r, pos:].any() and not mask[r, pos:].any()
+        assert sorted(packed) == sorted(rendered)  # every document exactly once per epoch
+        first_orders.append(packed)
+    assert first_orders[0] != first_orders[1]
+
+    # Resuming rewrites a missing step file byte for byte; a finished stream is refused.
+    before = (out / "steps/step00002.npz").read_bytes()
+    with pytest.raises(SystemExit, match="that stream is finished"):
+        prepare.main(args)
+    (out / "MANIFEST.json").unlink()
+    (out / "steps/step00002.npz").unlink()
+    prepare.main(args)
+    assert (out / "steps/step00002.npz").read_bytes() == before
+
+    # train.sh reads the stream: two epochs of 16 rows at 16 rows a step.
+    result = run_small_one_command(out, "--rows", "16", "--chips", "16", manifest=manifest)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (dry_run_args(result.stdout)["steps"], dry_run_args(result.stdout)["OLMO_MM_TEXT_ROWS"]) == ("2", "32")
+
+
+def test_prepare_labels_and_tool_conversion(prepare, tmp_path):
+    prepare.init(tmp_path / "tokenizer")
+    turns = [
+        {"role": "system", "content": "w1"},
+        {"role": "user", "content": "w2 w3"},
+        {"role": "assistant", "content": "w4 w5"},
+        {"role": "user", "content": "w6"},
+        {"role": "assistant", "content": "w7"},
+    ]
+    tokens, labels, uncapped = prepare.render_one(turns)
+    text = prepare.TOKENIZER.convert_ids_to_tokens(tokens.tolist())
+    trained = [t for t, keep in zip(text, labels) if keep]
+    assert trained == ["w4", "w5", "<|endoftext|>", "w7", "<|endoftext|>"] and uncapped == len(tokens)
+    tokens, labels, _ = prepare.render_one([{"role": "document", "content": "w1 w2"}])
+    assert prepare.TOKENIZER.convert_ids_to_tokens(tokens.tolist()) == ["w1", "w2", "<|endoftext|>"]
+    assert labels.tolist() == [0, 1, 1]
+
+    # prerender.py's conversion: tools into the system message, structured calls rendered; rendered rows pass as is.
+    rendered = {"messages": [{"role": "assistant", "content": "", "tool_calls": ["<tool_call>x</tool_call>"]}]}
+    assert prepare.template_messages(rendered) is rendered["messages"]
+    tools = json.dumps([{"name": "f", "parameters": {}}])
+    call = {"function": {"name": "f", "arguments": json.dumps({"x": 1, "y": "a b"})}}
+    row = {
+        "tools": tools,
+        "messages": [{"role": "user", "content": "q"}, {"role": "assistant", "content": "", "tool_calls": [call]}],
+    }
+    system, user, assistant = prepare.template_messages(row)
+    assert (
+        system["content"].startswith(prepare.DEFAULT_SYSTEM + "\n\n# Tools\n\n")
+        and '\n{"name": "f",' in system["content"]
+    )
+    assert assistant["tool_calls"] == [
+        "<tool_call>\n<function=f>\n<parameter=x>\n1\n</parameter>\n<parameter=y>\na b\n</parameter>\n</function>\n</tool_call>"
+    ]
+    assert user == {"role": "user", "content": "q", "reasoning_content": None, "tool_calls": None}
+    # Tools as JSON text (or none) keep exactly what each row held; a struct reads keys a row lacks back as nulls.
+    messages = pa.list_(pa.struct([("role", pa.string()), ("content", pa.string())]))
+    for tools in (pa.null(), pa.string(), pa.large_string()):
+        assert not prepare.lossy_structs(pa.schema([("messages", messages), ("tools", tools)]))
+    assert prepare.lossy_structs(
+        pa.schema([("messages", messages), ("tools", pa.list_(pa.struct([("n", pa.int64())])))])
+    )
+
+
+def test_prepare_packing_is_c18s():
+    # Layout hashes from C18's own packer and epoch order (pack_layout_13082f4a.py, pack_c17.py as pack_c18.py ran
+    # it), on these lengths: epoch 1 in input order with seed 0, epoch 2 after Random("h269-c18-epoch2") with seed 1.
+    module = load_script(SMALL_PREPARE)
+    docs = [module.Doc(0, i, (i * 7919) % 30011 + 1, 0) for i in range(2000)]
+    expected = {
+        1: "142c090f26993845642230fbb574adeb2fc0fa386242e6239ecbfbd1482f80a3",
+        2: "3462cb87d32c2d9e2636f8c0f7b524d2bba990ff3482ed040d5c103c60dabe17",
+    }
+    for epoch, digest in expected.items():
+        order = module.epoch_order(docs, epoch, "h269-c18")
+        bins = module.layout(order, seed=epoch - 1)
+        assert len(bins) == 480 == module.rows_for(sum(d.length for d in docs))
+        assert hashlib.sha256(json.dumps([[order[i].offset for i in b] for b in bins]).encode()).hexdigest() == digest
+    # Where whole documents need more rows than 98% plus C18's 2% of growth, the epoch takes the rows best-fit needs.
+    bins = module.layout([module.Doc(0, i, 40_000, 0) for i in range(1024)], seed=0)
+    assert len(bins) == 1024 > module.rows_for(1024 * 40_000) * 1.02 and sorted(map(len, bins)) == [1] * 1024
+    # Documents that fill whole files exactly, fewer than the 98% count: one file.
+    assert len(module.layout([module.Doc(0, i, 65_536, 0) for i in range(16)], seed=0)) == 16
+
+
+@pytest.mark.parametrize(
+    "case,message",
+    [
+        ("tokenizer", "not C18's"),
+        ("schema", "has no `messages` column"),
+        ("names", "share a name"),
+        ("few", "cannot fill"),
+        ("empty", "holds no documents"),
+        ("changed", "rendered from other contents"),
+        ("arguments", "as JSON strings"),
+        ("assistant-first", "row 0: it opens with an assistant turn"),
+        ("no-assistant", "row 0: it has no assistant turn"),
+        ("untrained", "trains no token"),
+        ("locked", "in use by another prepare.py"),
+        ("rewritten", "step00001.npz is not what these arguments write"),
+    ],
+)
+def test_prepare_refuses_bad_inputs(prepare, tmp_path, case, message):
+    chat = {
+        "id": "0",
+        "source": "s",
+        "messages": [{"role": "user", "content": "w1"}, {"role": "assistant", "content": "w2"}],
+    }
+    write_chats(tmp_path / "a" / "x.parquet", [chat] * (3 if case == "few" else 20))
+    if case == "empty":
+        datasets.Dataset.from_list([chat]).select([]).to_parquet(tmp_path / "a" / "x.parquet")
+    data = ["--data", str(tmp_path / "a")]
+    if case == "schema":
+        write_chats(tmp_path / "a" / "stats.parquet", [{"id": "x"}])
+    if case == "arguments":
+        call = {"function": {"name": "f", "arguments": {"x": 1}}}
+        write_chats(
+            tmp_path / "a" / "x.parquet", [{**chat, "messages": [{"role": "assistant", "tool_calls": [call]}]}]
+        )
+    if case in ("assistant-first", "no-assistant"):
+        kept = slice(1, None) if case == "assistant-first" else slice(0, 1)
+        write_chats(tmp_path / "a" / "x.parquet", [{**chat, "messages": chat["messages"][kept]}] * 20)
+    if case == "untrained":  # the prompt fills the window, so truncation cuts every answer
+        long = [{"role": "user", "content": " ".join(["w1"] * 65_536)}, chat["messages"][1]]
+        write_chats(tmp_path / "a" / "x.parquet", [{**chat, "messages": long}] * 2)
+    if case == "names":
+        write_chats(tmp_path / "b" / "x.parquet", [chat])
+        data += ["--data", str(tmp_path / "b")]
+    if case == "tokenizer":
+        (tmp_path / "tokenizer" / "chat_template.jinja").write_text("{{ messages }}")
+    args = [
+        *data,
+        "--epochs",
+        "1",
+        "--tokenizer",
+        str(tmp_path / "tokenizer"),
+        "--output",
+        str(tmp_path / "o"),
+        "--workers",
+        "1",
+    ]
+    if case in ("changed", "rewritten"):  # a render is reused only for the same input bytes; a step file is checked
+        prepare.main(args)
+        (tmp_path / "o" / "MANIFEST.json").unlink()
+        if case == "changed":
+            write_chats(tmp_path / "a" / "x.parquet", [chat] * 21)
+        else:
+            np.savez_compressed(tmp_path / "o" / "steps" / "step00001.npz", input_ids=np.zeros((16, 65_536), "<i4"))
+    if case == "locked":
+        (tmp_path / "o").mkdir()
+        held = (tmp_path / "o" / ".lock").open("w")
+        fcntl.flock(held, fcntl.LOCK_EX)
+    with pytest.raises(SystemExit, match=message):
+        prepare.main(args)
