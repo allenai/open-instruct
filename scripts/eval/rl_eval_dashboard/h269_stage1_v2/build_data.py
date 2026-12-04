@@ -207,6 +207,13 @@ if RL in ovec and "C18 final" in ovec:
                "cap": "mixed", "c18": a["score"], "rl": z["score"], "delta": round(z["score"] - a["score"], 2), "delta_lo": lo, "delta_hi": hi, "paired": paired,
                "c18_slo": a["score_lo"], "c18_shi": a["score_hi"], "rl_slo": z["score_lo"], "rl_shi": z["score_hi"],
                "c18_cap_hit": None, "rl_cap_hit": None, "items": z["items"], "clear": bool(lo > 0 or hi < 0)})
+    row = rl[-1]; row.update(s2=None, s2_cap=None, s2_cap_hit=None, s2_delta=None, s2_lo=None, s2_hi=None)
+    top = lambda m, sp: max(b for (mm, s_, b) in vecs if mm == m and s_ == sp)
+    # Only once stage 2 has every subject at the cap stage 1 was read at; a lower cap on some subjects would bias the overall.
+    if S2 in ovec and all(top(S2, sp) >= top(RL, sp) for sp in subj):
+        z2 = g(S2); lo2, hi2, _, _ = diff_ci(ovec[RL], ovec[S2]); lo3, hi3, _, _ = diff_ci(ovec["C18 final"], ovec[S2])
+        row.update(s2=z2["score"], s2_cap=z2["caps_used"], s2_slo=z2["score_lo"], s2_shi=z2["score_hi"], s2_delta=round(z2["score"] - z["score"], 2), s2_lo=lo2, s2_hi=hi2,
+                   s2c_delta=round(z2["score"] - a["score"], 2), s2c_lo=lo3, s2c_hi=hi3)
     rl.sort(key=lambda r: r["order"])
 scores.sort(key=lambda r: (r["order"], MODELS.index(r["model"]), r["budget"] or 0))
 print("MMLU-Pro overall", [(r["model"], r["score"], r["score_lo"], r["score_hi"], r["caps_used"], r["items"]) for r in scores if r["eval"] == OV], [(r["delta"], r["delta_lo"], r["delta_hi"]) for r in rl if r["eval"] == OV])
