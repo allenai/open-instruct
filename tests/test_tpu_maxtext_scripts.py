@@ -707,6 +707,8 @@ def test_small_one_command_makes_local_paths_absolute(tmp_path):
         ((), {}, {"files": 0, "rows": 0, "epochs": {"E1": 0}}, "must be positive"),
         (("--name", "../x"), {}, C18_MANIFEST, "--name must start"),
         (("--rows", "29", "--chips", "100"), {}, C18_MANIFEST, "MaxText turns into 28 rows"),
+        ((), {}, {**C18_MANIFEST, "sequence_length": 262144}, "rows of 262144 tokens"),
+        (("--extra", "context_parallel_load_balance=True"), {}, C18_MANIFEST, "must stay False"),
     ],
 )
 def test_small_one_command_refuses_bad_settings(tmp_path, extra, env, manifest, message):
@@ -714,6 +716,25 @@ def test_small_one_command_refuses_bad_settings(tmp_path, extra, env, manifest, 
     assert result.returncode != 0
     assert message in result.stdout + result.stderr
     assert "DRY_RUN:" not in result.stdout
+
+
+def test_small_one_command_trains_131072_token_rows(tmp_path):
+    # A stream of 131,072-token rows: half the rows per step, so the same tokens per step and the same LR.
+    long = {**C18_MANIFEST, "sequence_length": 131072}
+    mesh = "custom_mesh_and_rule=cp-as-ep ici_data_parallelism=12 ici_fsdp_parallelism=1"
+    mesh += " ici_context_parallelism=64 ici_expert_parallelism=4"
+    result = run_small_one_command(tmp_path, "--mesh", mesh, "--extra", "kda_pallas_fused=false", manifest=long)
+    assert result.returncode == 0, result.stdout + result.stderr
+    args = dry_run_args(result.stdout)
+    assert (int(args["steps"]), int(args["OLMO_MM_TEXT_ROWS"])) == (1060448 // 48, 1060448 // 48 * 48)
+    assert (float(args["per_device_batch_size"]), float(args["learning_rate"])) == (48 / 3072, 1.8e-4)
+    assert (args["max_target_length"], args["context_parallel_load_balance"]) == ("131072", "False")
+    assert args["ici_context_parallelism"] == "64" and "x 48 rows x 131072 tokens" in result.stdout
+    assert result.stdout.rstrip().endswith("kda_pallas_fused=false)")  # --extra stays last
+    # At 65,536 nothing is added, and 16 long rows take the LR of 32 short ones.
+    assert "max_target_length" not in dry_run_args(run_small_one_command(tmp_path).stdout)
+    short = run_small_one_command(tmp_path, "--rows", "16", "--chips", "1024", manifest=long)
+    assert math.isclose(float(dry_run_args(short.stdout)["learning_rate"]), 1.8e-4 * math.sqrt(32 / 96))
 
 
 def test_small_one_command_v4_flags_are_optional(tmp_path):
@@ -827,6 +848,78 @@ def test_prepare_packs_every_document_once_per_epoch_for_train_sh(prepare, tmp_p
     result = run_small_one_command(out, "--rows", "16", "--chips", "16", manifest=manifest)
     assert result.returncode == 0, result.stdout + result.stderr
     assert (dry_run_args(result.stdout)["steps"], dry_run_args(result.stdout)["OLMO_MM_TEXT_ROWS"]) == ("2", "32")
+
+
+def test_prepare_row_length_drops_and_skips(prepare, tmp_path):
+    def chat(i, n):
+        turns = [{"role": "user", "content": "w1"}, {"role": "assistant", "content": " ".join(["w2"] * n)}]
+        return {"id": str(i), "source": "s", "messages": turns}
+
+    # 32 chats that fit a 100-token row three at a time, and three that do not fit one.
+    rows = [chat(i, 20) for i in range(32)] + [chat(i, 200) for i in range(32, 35)]
+    rows += [{"id": "bad", "source": "s", "messages": rows[0]["messages"][1:]}]  # opens with an assistant turn
+    write_chats(tmp_path / "a" / "x.parquet", rows)
+    args = ["--data", str(tmp_path / "a"), "--epochs", "1", "--tokenizer", str(tmp_path / "tokenizer")]
+    args += ["--workers", "1", "--sequence-length", "100"]
+
+    def run(name, *extra):
+        prepare.main([*args, "--output", str(tmp_path / name), *extra])
+        manifest = json.loads((tmp_path / name / "MANIFEST.json").read_text())
+        with np.load(tmp_path / name / "steps" / "step00001.npz") as step:
+            return manifest, step["input_ids"].shape, sorted(step["doc_lens_flat"].tolist())
+
+    with pytest.raises(SystemExit, match="row 35: it opens with an assistant turn"):
+        run("stop")
+    manifest, shape, lengths = run("truncate", "--bad-rows", "skip")
+    counts = (
+        "sequence_length",
+        "documents_per_epoch",
+        "truncated_per_epoch",
+        "dropped_per_epoch",
+        "skipped_per_epoch",
+    )
+    assert [manifest[k] for k in counts] == [100, 35, 3, 0, 1] and manifest["rows"] == 16 and shape == (16, 100)
+    short = lengths[0]
+    assert short < 34 and lengths == [short] * 32 + [100] * 3
+    manifest, shape, lengths = run("drop", "--bad-rows", "skip", "--over-length", "drop")
+    assert [manifest[k] for k in counts] == [100, 32, 0, 3, 1] and shape == (16, 100) and lengths == [short] * 32
+    assert [manifest["inputs"][0][k] for k in ("rows", "dropped", "skipped")] == [32, 3, 1]
+    # train.sh trains 65,536-token rows only.
+    result = run_small_one_command(tmp_path / "drop", "--rows", "16", "--chips", "16", manifest=manifest)
+    assert result.returncode != 0 and "rows of 100 tokens" in result.stderr
+
+    # A render is reused only under the settings that made it.
+    (tmp_path / "drop" / "MANIFEST.json").unlink()
+    with pytest.raises(SystemExit, match="was rendered with"):
+        prepare.main([*args, "--output", str(tmp_path / "drop"), "--bad-rows", "skip"])
+
+
+def test_prepare_split_rows_writes_the_same_stream(prepare, tmp_path):
+    rnd = random.Random(1)
+    rows = [
+        {
+            "id": None,
+            "source": "s",
+            "messages": [{"role": "user", "content": "w1"}, {"role": "assistant", "content": a}],
+        }
+        for a in (words(rnd, rnd.randint(1, 30)) for _ in range(70))
+    ]
+    (tmp_path / "a").mkdir()
+    pq.write_table(pa.Table.from_pylist(rows), tmp_path / "a" / "x.parquet", row_group_size=10)  # 7 row groups
+    assert [(name, groups, first) for name, groups, first in prepare.pieces(tmp_path / "a" / "x.parquet", 25)] == [
+        ("x.rg00000-00003", [0, 1, 2], 0),
+        ("x.rg00003-00006", [3, 4, 5], 30),
+        ("x.rg00006-00007", [6], 60),
+    ]
+    args = ["--data", str(tmp_path / "a"), "--epochs", "2", "--tokenizer", str(tmp_path / "tokenizer")]
+    args += ["--sequence-length", "64", "--workers", "1"]
+    prepare.main([*args, "--output", str(tmp_path / "whole")])
+    prepare.main([*args, "--output", str(tmp_path / "split"), "--split-rows", "25"])
+    whole, split = (json.loads((tmp_path / name / "MANIFEST.json").read_text()) for name in ("whole", "split"))
+    assert whole == split and whole["inputs"][0]["rows"] == 70
+    assert (tmp_path / "whole" / "SHA256SUMS").read_text() == (tmp_path / "split" / "SHA256SUMS").read_text()
+    ids = pq.read_table(tmp_path / "split" / "render" / "x.rg00003-00006" / "rows.parquet")["id"].to_pylist()
+    assert ids == [f"x.parquet:{i}" for i in range(30, 60)]  # a row without an id is named by its place in the file
 
 
 def test_prepare_labels_and_tool_conversion(prepare, tmp_path):

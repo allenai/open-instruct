@@ -97,6 +97,16 @@ gcloud storage cp my-stream/MANIFEST.json gs://<bucket>/my-stream  # last: train
 - **Output:** files of 16 rows of 65,536 tokens, each row whole documents. A longer document keeps its first 65,536
   tokens; `MANIFEST.json` counts them, and the conversations left with no trained token (an assistant span
   MaxText's check rejects, or answers cut off). `render/` is scratch.
+- **Long documents and bad rows:** `--over-length drop` leaves a document longer than a row out whole instead of
+  cutting it. `--bad-rows skip` leaves out a row that cannot be rendered (an opening assistant turn, a system
+  message after the first turn, no assistant turn, tool-call arguments that are not a JSON object) instead of
+  stopping. `MANIFEST.json` counts both, per input file.
+- **131,072-token rows:** `--sequence-length 131072` packs rows twice as long, and `train.sh` reads the length from
+  `MANIFEST.json`: it sets `max_target_length`, defaults to 48 rows a step (C18's tokens per step) and needs one of
+  the meshes named at its top. Nothing has trained at this length yet; the ledger's H294 holds the compile checks
+  and the gates a production run must pass.
+- **Large inputs:** each input file renders in one process. `--split-rows 2000` renders a file in pieces of about
+  2,000 rows (whole parquet row groups) across the workers, and writes the same stream.
 - **Checked against C18:** `--data text/ --data medical/ --data 'agentic/pool-*.parquet' --epochs 2` over C18's
   upload gives C18's stream byte for byte. With `--workers 64`, tokenizing took 5.2 hours and each epoch's 33,139
   files 10 minutes; `render/` held 171 GB and each epoch's files 35 GB.

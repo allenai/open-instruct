@@ -12,12 +12,14 @@
 #
 # --stream  a prepacked stream: <stream>/MANIFEST.json ("files", "rows", "epochs": {"E1": files, ...}) and
 #           <stream>/steps/step00001.npz ... (input_ids and label_mask [rows, 65536], doc_lens), read row by row in
-#           file order. gs:// or a local path. prepare.py, beside this script, makes one from chat parquet.
+#           file order. gs:// or a local path. prepare.py, beside this script, makes one from chat parquet. Rows are
+#           65,536 tokens, or 131,072 when MANIFEST.json says "sequence_length": 131072 (prepare.py
+#           --sequence-length 131072); see "131,072-token rows" below.
 # --epochs  how much of the stream to train, in epochs of it (default: all of it). Steps = floor(epochs x rows per
 #           epoch / --rows); the LR schedule spans exactly those steps (3% warmup, one step at peak, then linear to 0).
-# --rows    sequences of 65,536 tokens per step (default 96, C18's). --lr defaults to 1.8e-4 x sqrt(rows / 96):
-#           1.8e-4 at 96 rows (C18) and 7.3e-5 at 16 rows (the 512-chip runs); other values are that rule, not a
-#           measured optimum.
+# --rows    sequences per step (default 96 of 65,536 tokens, C18's; 48 of 131,072, the same tokens per step). --lr
+#           defaults to 1.8e-4 x sqrt(rows / 96), with rows counted in 65,536-token units: 1.8e-4 at 96 rows (C18)
+#           and 7.3e-5 at 16 rows (the 512-chip runs); other values are that rule, not a measured optimum.
 # --chips   chips in the slice; per_device_batch_size = rows / chips.
 # --mesh    MaxText ici_* axes. On v4 (32 GiB of HBM) a 64K row needs 32 chips (expert 32) with this config's
 #           zero-drop MoE buffer (ragged_buffer_factor 14); the C18 mesh on 3,072 chips is data 24 x fsdp 4 x expert 32,
@@ -25,6 +27,19 @@
 # --extra   further MaxText overrides, last on the command line (e.g. ragged_buffer_factor=..., remat_policy=...).
 # --checkpoint-period  steps between checkpoints (default 500).
 # --dry-run print the settings and the command, then exit without touching TPUs.
+#
+# 131,072-token rows: the stream's length sets max_target_length (with the image limits the ledger's H294 compiled
+# beside it, unused in a text run). H294's compile checks on the 3,072-chip v4 slice (Beaker
+# 01M8Z90MZ4NDNPKG9K0CRZ45WV, compile only, with the image mixture) passed for two layouts:
+#   48 rows, the same tokens per step as C18, which needs context parallelism to cover the chips:
+#     --mesh "custom_mesh_and_rule=cp-as-ep ici_data_parallelism=12 ici_fsdp_parallelism=1 ici_context_parallelism=64 ici_expert_parallelism=4"
+#     --extra "kda_pallas_fused=false"    (the fused KDA kernel rejects a row split 64 ways)
+#   96 rows, twice C18's tokens per step, on C18's own mesh and kernel:
+#     --rows 96 --mesh "ici_data_parallelism=24 ici_fsdp_parallelism=4 ici_expert_parallelism=32"
+# A mesh with ici_context_parallelism above 1 runs with context_parallel_load_balance=False, the config's value:
+# with it on, the SFT input path gave wrong losses (the ledger's AGENTS.md), so setting it true is refused.
+# Nothing has trained at this length yet. H294's gates (step-1 loss against an HF forward, steps 1-6 against a second
+# mesh, the routing-drop budget) are the checks to pass before a production run.
 #
 # Rerunning the same command with the same --output and --name resumes from the latest checkpoint; the loader starts at
 # the restored step. Rerunning a finished run fails at once: MaxText refuses a checkpoint already at the last step.
@@ -43,7 +58,7 @@ usage() {
   exit "${1:-2}"
 }
 
-STREAM="" EPOCHS="" BASE="" OUTPUT="" NAME="" ROWS=96 CHIPS="" MESH="" LR="" EXTRA="" CHECKPOINT_PERIOD=500
+STREAM="" EPOCHS="" BASE="" OUTPUT="" NAME="" ROWS="" CHIPS="" MESH="" LR="" EXTRA="" CHECKPOINT_PERIOD=500
 DRY_RUN="${DRY_RUN:-}" V4_FLAGS=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -88,7 +103,7 @@ for v in STREAM BASE OUTPUT; do
 done
 
 # The schedule, from the stream's MANIFEST.json: steps, LR, warmup and decay fractions, the skip-guard cap.
-read -r STEPS PDBS LR WARMUP DECAY MAX_SKIPS TEXT_ROWS STREAM_EPOCHS < <(
+read -r STEPS PDBS LR WARMUP DECAY MAX_SKIPS TEXT_ROWS STREAM_EPOCHS ROWS SEQ < <(
   python3 - "$STREAM/MANIFEST.json" "$EPOCHS" "$ROWS" "$CHIPS" "$LR" <<'PY'
 import json, math, sys
 from fractions import Fraction
@@ -101,6 +116,9 @@ if path.startswith("gs://"):
 else:
   manifest = json.loads(open(path).read())
 files, total = int(manifest["files"]), int(manifest["rows"])
+seq = int(manifest.get("sequence_length", 65536))
+if seq not in (65536, 131072):  # the lengths with known settings for olmo35_small_mm_sft_64k.yml
+  sys.exit(f"MANIFEST.json: rows of {seq} tokens; train.sh trains rows of 65,536 or 131,072")
 if files <= 0 or total <= 0:
   sys.exit(f"MANIFEST.json: files and rows must be positive, got files={files} rows={total}")
 per_epoch = sorted(set(int(v) for v in manifest["epochs"].values()))
@@ -108,7 +126,7 @@ n_epochs = len(manifest["epochs"])
 if total % files or len(per_epoch) != 1 or per_epoch[0] * n_epochs != files:
   sys.exit(f"MANIFEST.json: expected equal epochs of whole files, got files={files} rows={total} epochs={manifest['epochs']}")
 rows_per_epoch = per_epoch[0] * (total // files)
-rows, chips = int(rows), int(chips)
+rows, chips = int(rows) if rows else 96 * 65536 // seq, int(chips)
 epochs = Fraction(epochs) if epochs else Fraction(n_epochs)
 if rows <= 0 or chips <= 0 or not 0 < epochs <= n_epochs:
   sys.exit(f"need rows > 0, chips > 0 and 0 < epochs <= {n_epochs} (the stream's epochs); got {rows}, {chips}, {epochs}")
@@ -119,12 +137,13 @@ steps = int(epochs * rows_per_epoch // rows)
 if steps < 1:
   sys.exit(f"{epochs} epochs of {rows_per_epoch} rows is less than one step of {rows} rows")
 measured_lr = dict([(96, 1.8e-4), (16, 7.3e-5)])  # no brace literals: bash 3.2 brace-expands them in this heredoc
-lr = float(lr) if lr else measured_lr.get(rows, 1.8e-4 * math.sqrt(rows / 96))
+units = Fraction(rows * seq, 65536)  # rows in 65,536-token units: the LR rule follows tokens per step
+lr = float(lr) if lr else measured_lr.get(units, 1.8e-4 * math.sqrt(units / 96))
 warmup = int(steps * 0.03)
 # int(steps * f) == warmup despite float rounding; decay covers the rest but one step at peak, as C18's schedule did.
 warmup_frac = (warmup + 0.5) / steps
 print(steps, float(pdbs), repr(lr), repr(warmup_frac), repr(1 - warmup_frac), max(1, round(steps / 100)),
-      steps * rows, n_epochs)
+      steps * rows, n_epochs, rows, seq)
 PY
 )
 
@@ -148,6 +167,18 @@ if [[ "${LIBTPU_INIT_ARGS:-}" == *xla_tpu_enable_async_ragged_all_to_all* ]]; th
 fi
 
 CONFIG=/deps/src/maxtext/configs/olmo/olmo35_small_mm_sft_64k.yml
+# Overrides the row length and the mesh need, placed before --extra.
+LENGTH=""
+if [[ "$SEQ" == 131072 ]]; then
+  LENGTH="max_target_length=131072 olmo_max_crops_per_seq=1024 olmo_max_pooled_patches_per_seq=131072"
+fi
+if [[ "$MESH $EXTRA" =~ context_parallel_load_balance=[Tt]rue ]]; then
+  echo "ERROR: context_parallel_load_balance must stay False for SFT (see the 131,072-token rows note in $0)" >&2
+  exit 1
+fi
+if [[ "$MESH" =~ ici_context_parallelism=([0-9]+) ]] && (( BASH_REMATCH[1] > 1 )); then
+  LENGTH="${LENGTH:+$LENGTH }context_parallel_load_balance=False"
+fi
 HOST="${JOB_COMPLETION_INDEX:-${TPU_WORKER_ID:-$(hostname)}}"
 LOG=/tmp/train.log
 cat <<INFO
@@ -155,8 +186,9 @@ cat <<INFO
   run        : $OUTPUT/$NAME (checkpoint every $CHECKPOINT_PERIOD steps)
   base       : $BASE
   stream     : $STREAM ($EPOCHS${EPOCHS:+ of }$STREAM_EPOCHS epochs)
-  schedule   : $STEPS steps x $ROWS rows x 65,536 tokens; LR $LR, warmup fraction $WARMUP, linear to 0
+  schedule   : $STEPS steps x $ROWS rows x $SEQ tokens; LR $LR, warmup fraction $WARMUP, linear to 0
   slice      : $CHIPS chips, per_device_batch_size $PDBS, $MESH
+  length/mesh: ${LENGTH:-<none>}
   extra      : ${EXTRA:-<none>}
   libtpu     : ${LIBTPU_INIT_ARGS:-<unset>}; TPU_MEGACORE ${TPU_MEGACORE:-<unset>}
 INFO
@@ -168,7 +200,7 @@ if [[ -n "${WANDB_API_KEY:-}" ]]; then
 fi
 
 set -f # overrides may hold [..] lists; no globbing
-# shellcheck disable=SC2206 # MESH and EXTRA are meant to split.
+# shellcheck disable=SC2206 # MESH, LENGTH and EXTRA are meant to split.
 cmd=(python3 -m maxtext.trainers.pre_train.train "$CONFIG"
   run_name="$NAME" base_output_directory="$OUTPUT" load_parameters_path="$BASE"
   steps="$STEPS" learning_rate_schedule_steps="$STEPS" learning_rate="$LR"
@@ -180,7 +212,7 @@ cmd=(python3 -m maxtext.trainers.pre_train.train "$CONFIG"
   abort_on_nan_loss=false abort_on_inf_loss=false olmo_mm_text_replay_eos_mask=true
   log_period=1 enable_single_replica_ckpt_restoring=false jax_cache_dir="$OUTPUT/jax_cache"
   ${wandb_args[@]+"${wandb_args[@]}"}
-  $EXTRA)
+  $LENGTH $EXTRA)
 if [[ -n "$DRY_RUN" ]]; then
   echo "DRY_RUN: OLMO_MM_TEXT_NPZ_DIR=$OLMO_MM_TEXT_NPZ_DIR OLMO_MM_TEXT_ROWS=$OLMO_MM_TEXT_ROWS (cd /deps && ${cmd[*]})"
   exit 0

@@ -18,17 +18,27 @@
              complete), plus render/: the tokenized documents, needed only while preparing. Rerunning resumes:
              finished renders are reused and existing step files are checked against what they should hold.
 --workers    tokenizing processes and writing threads (default: every CPU this process may use).
+--sequence-length  tokens per row: 65,536 (default, C18's) or 131,072, the lengths train.sh trains.
+--split-rows       render each input file in pieces of about this many rows (whole parquet row groups), so the
+             workers share one large file; the documents, their order and the step files do not change. Default:
+             one piece per file, as C18 was rendered.
+--over-length      a document longer than a row: `truncate` keeps its first --sequence-length tokens (default,
+             C18's); `drop` leaves the whole document out, so no document is ever cut.
+--bad-rows   a row that cannot be rendered (see Tokenization): `stop` ends the run naming it (default); `skip` leaves
+             it out and prints the first few per file.
+MANIFEST.json counts what each choice did, in total and per input file: `truncated`, `dropped` (over length) and
+`skipped` (bad rows).
 
 Tokenization: the chat template renders the whole conversation once; assistant turns are trained (the spans come
 from rendered prefixes, as MaxText's loader computes them with MAXTEXT_SFT_LABELS=prefix), everything else is not,
 and no document's first token is trained. A conversation must open with a system or user turn (MaxText would train
 an opening assistant turn from the template's preamble on; C18 has none) and hold an assistant turn. A document
-longer than 65,536 tokens keeps its first 65,536 (MANIFEST.json counts them as `truncated`). Packing, per epoch: whole
-documents into rows of 65,536 tokens by best-fit decreasing, with as many rows (a multiple of 16) as hold the epoch's
-tokens at 98%, or as best-fit needs if that is more, then a seeded shuffle of the rows (seed k - 1 for epoch k); 16
-rows per file, so epoch k's files follow epoch k - 1's.
+longer than a row (65,536 tokens unless --sequence-length says otherwise) keeps its first row's worth, or is left out
+with --over-length drop. Packing, per epoch: whole documents into rows by best-fit decreasing, with as many rows (a
+multiple of 16) as hold the epoch's tokens at 98%, or as best-fit needs if that is more, then a seeded shuffle of the
+rows (seed k - 1 for epoch k); 16 rows per file, so epoch k's files follow epoch k - 1's.
 
-Ported from the chain that built C18 (Olmo 3.5 Small's release SFT stream), unchanged in what it writes:
+Ported from the chain that built C18 (Olmo 3.5 Small's release SFT stream), unchanged in what it writes by default:
 render_control.py (sha256 7c4da7fc...) with prerender.py's tool conversion (4f5b6291...), the packer
 pack_layout_13082f4a.py and the epoch ordering of pack_c17.py, run as pack_c18.py (epoch-2 seed h269-c18-epoch2).
 Rebuilding C18's first epoch from gs://posttraining-data/olmo3.5/c18 gives step files byte-identical to
@@ -54,8 +64,10 @@ import pyarrow as pa
 from pyarrow import parquet as pq
 from transformers import AutoTokenizer
 
-SEQ = 65_536
+SEQ = 65_536  # tokens per row; main() and init() set it from --sequence-length
 ROWS_PER_FILE = 16
+OVER_LENGTH, BAD_ROWS = ("truncate", "drop"), ("stop", "skip")
+SKIPS_SHOWN = 5  # skipped rows printed per input file
 TOKENIZER_SHA256 = {
     "tokenizer.json": "799d80b76c4c6770c13b5958f4ec2550cb4c640c7004c1bd6a190fd37646efc1",
     "chat_template.jinja": "131eee0286746cb61d4008ca04bb947c97e9a692b2922b54c25aa7a9d5f5e13a",
@@ -280,7 +292,8 @@ def split_conversation(tokenizer, conversation):
     return _segments_from_spans(full_tokens, spans)
 
 
-# --- Render (render_control.py): each input file -> render/<stem>/{input_ids.i32, label_mask.u8, rows.parquet}.
+# --- Render (render_control.py): each input file -> render/<stem>/{input_ids.i32, label_mask.u8, rows.parquet}, or
+# with --split-rows each piece of it -> render/<stem>.rg<first row group>-<last + 1>/ holding the same three files.
 
 
 def check_tokenizer(directory):
@@ -291,8 +304,9 @@ def check_tokenizer(directory):
             raise SystemExit(f"--tokenizer: {path} has sha256 {got}, not C18's {want}")
 
 
-def init(tokenizer_dir):
-    global TOKENIZER, PAD
+def init(tokenizer_dir, sequence_length=SEQ):
+    global TOKENIZER, PAD, SEQ
+    SEQ = sequence_length
     check_tokenizer(tokenizer_dir)
     TOKENIZER = AutoTokenizer.from_pretrained(
         tokenizer_dir,
@@ -340,9 +354,24 @@ def render_one(messages):
     return tokens[:pos], labels[:pos], uncapped
 
 
+def pieces(source, split_rows):
+    """(directory name, row groups, index of the first row) for each piece of `source`; one piece without a split."""
+    if not split_rows:
+        return [(source.stem, None, 0)]
+    metadata = pq.ParquetFile(source).metadata
+    out, groups, first, rows = [], [], 0, 0
+    for g in range(metadata.num_row_groups):
+        groups.append(g)
+        rows += metadata.row_group(g).num_rows
+        if rows >= split_rows or g == metadata.num_row_groups - 1:
+            out.append((f"{source.stem}.rg{groups[0]:05d}-{g + 1:05d}", groups, first))
+            groups, first, rows = [], first + rows, 0
+    return out or [(source.stem, None, 0)]  # a file with no row group
+
+
 def render_file(job):
-    source, root = job
-    digest = sha256(source)
+    source, root, digest, groups, first, over_length, bad_rows = job
+    settings = {"sequence_length": SEQ, "over_length": over_length, "bad_rows": bad_rows, "row_groups": groups}
     complete = root / "COMPLETE.json"
     if complete.exists():
         done = json.loads(complete.read_text())
@@ -350,26 +379,43 @@ def render_file(job):
             raise SystemExit(
                 f"{root} was rendered from other contents ({done['file']}); delete it or use another --output"
             )
-        return done
+        # A render from before these settings existed is C18's: 65,536 tokens, truncate, stop.
+        was = {"sequence_length": 65_536, "over_length": "truncate", "bad_rows": "stop", "row_groups": None} | {
+            k: done[k] for k in settings if k in done
+        }
+        if was != settings:
+            raise SystemExit(f"{root} was rendered with {was}, not {settings}; delete it or use another --output")
+        return {"dropped": 0, "skipped": 0} | done
     root.mkdir(parents=True, exist_ok=True)
     names = pq.read_schema(source).names
     columns = [c for c in ("id", "source", "messages", "tools") if c in names]
     ids_file, mask_file, rows_file = root / "input_ids.i32", root / "label_mask.u8", root / "rows.parquet"
-    tokens = supervised = rows = truncated = 0
+    tokens = supervised = rows = truncated = dropped = skipped = 0
     with ids_file.open("wb") as ids, mask_file.open("wb") as masks, pq.ParquetWriter(rows_file, ROWS_SCHEMA) as meta:
-        for batch in pq.ParquetFile(source).iter_batches(batch_size=256, columns=columns):
+        # `rows` counts the documents kept; `index` is the row's place in the file, for messages and default ids.
+        index = first - 1
+        for batch in pq.ParquetFile(source).iter_batches(batch_size=256, columns=columns, row_groups=groups):
             out = []
             for row in batch.to_pylist():
+                index += 1
                 try:
                     values, mask, uncapped = render_one(template_messages(row))
                 except (ValueError, TypeError, KeyError) as error:
-                    raise SystemExit(f"--data: {source} row {rows}: {error}") from error
+                    if bad_rows == "stop":
+                        raise SystemExit(f"--data: {source} row {index}: {error}") from error
+                    skipped += 1
+                    if skipped <= SKIPS_SHOWN:
+                        print(f"skipped {source.name} row {index}: {str(error)[:200]}", flush=True)
+                    continue
+                if uncapped > len(values) and over_length == "drop":
+                    dropped += 1
+                    continue
                 ids.write(values.tobytes())
                 masks.write(mask.tobytes())
                 loss = int(mask.sum())
                 out.append(
                     {
-                        "id": f"{source.name}:{rows}" if row.get("id") is None else str(row["id"]),
+                        "id": f"{source.name}:{index}" if row.get("id") is None else str(row["id"]),
                         "source": source.stem if row.get("source") is None else str(row["source"]),
                         "offset": tokens,
                         "length": len(values),
@@ -385,10 +431,13 @@ def render_file(job):
     done = {
         "file": str(source.resolve()),
         "sha256": digest,
+        **settings,
         "rows": rows,
         "nonpadding": tokens,
         "supervised": supervised,
         "truncated": truncated,
+        "dropped": dropped,
+        "skipped": skipped,
         "input_sha256": sha256(ids_file),
         "mask_sha256": sha256(mask_file),
         "rows_sha256": sha256(rows_file),
@@ -396,7 +445,8 @@ def render_file(job):
     temporary = complete.with_suffix(".tmp")
     temporary.write_text(json.dumps(done) + "\n")
     temporary.replace(complete)
-    print(f"rendered {source.name}: {rows:,} documents, {tokens:,} tokens", flush=True)
+    left_out = f"; left out {dropped:,} over length, {skipped:,} bad" if dropped or skipped else ""
+    print(f"rendered {root.name}: {rows:,} documents, {tokens:,} tokens{left_out}", flush=True)
     return done
 
 
@@ -553,6 +603,16 @@ def write_file(path, rows, docs, banks):
 # --- Command.
 
 
+def per_file(rendered):
+    """MANIFEST.json's `inputs`: each input file's counts, summed over its pieces, in input order."""
+    out = {}
+    for r in rendered:
+        entry = out.setdefault(r["file"], {"file": r["file"]})
+        for k in ("rows", "nonpadding", "supervised", "truncated", "dropped", "skipped"):
+            entry[k] = entry.get(k, 0) + r[k]
+    return list(out.values())
+
+
 def lossy_structs(schema):
     """Whether `tools` or a tool call's `arguments` is an Arrow struct, which reads keys a row lacks back as nulls."""
     tools = schema.field("tools").type if "tools" in schema.names else pa.null()
@@ -594,6 +654,7 @@ def inputs(patterns):
 
 
 def main(argv=None):
+    global SEQ
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--data", action="append", required=True)
     p.add_argument("--epochs", type=int, required=True)
@@ -605,9 +666,14 @@ def main(argv=None):
         type=int,
         default=len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count(),
     )
+    p.add_argument("--sequence-length", type=int, default=SEQ)
+    p.add_argument("--split-rows", type=int, default=0)
+    p.add_argument("--over-length", choices=OVER_LENGTH, default="truncate")
+    p.add_argument("--bad-rows", choices=BAD_ROWS, default="stop")
     args = p.parse_args(argv)
-    if args.epochs < 1 or args.workers < 1:
-        raise SystemExit("--epochs and --workers must be at least 1")
+    if args.epochs < 1 or args.workers < 1 or args.sequence_length < 1 or args.split_rows < 0:
+        raise SystemExit("--epochs, --workers and --sequence-length must be at least 1, and --split-rows 0 or more")
+    SEQ = args.sequence_length
     files = inputs(args.data)
     check_tokenizer(args.tokenizer)
     args.output.mkdir(parents=True, exist_ok=True)
@@ -619,22 +685,28 @@ def main(argv=None):
     if (args.output / "MANIFEST.json").exists():
         raise SystemExit(f"{args.output}/MANIFEST.json exists: that stream is finished")
     render = args.output / "render"
-    jobs = [(f, render / f.stem) for f in files]
+    with ThreadPoolExecutor(args.workers) as pool:
+        digests = list(pool.map(sha256, files))
+    jobs = [
+        (f, render / name, digest, groups, first, args.over_length, args.bad_rows)
+        for f, digest in zip(files, digests)
+        for name, groups, first in pieces(f, args.split_rows)
+    ]
     if args.workers == 1:
-        init(args.tokenizer)
+        init(args.tokenizer, SEQ)
         rendered = [render_file(job) for job in jobs]
     else:
-        with ProcessPoolExecutor(args.workers, initializer=init, initargs=(args.tokenizer,)) as pool:
+        with ProcessPoolExecutor(args.workers, initializer=init, initargs=(args.tokenizer, SEQ)) as pool:
             rendered = list(pool.map(render_file, jobs))
 
-    docs, banks = load_documents([root for _, root in jobs], args.workers)
+    docs, banks = load_documents([job[1] for job in jobs], args.workers)
     if not docs:
         raise SystemExit("--data holds no documents")
     tokens, supervised = sum(d.length for d in docs), sum(d.supervised for d in docs)
-    untrained = sum(d.supervised == 0 for d in docs)  # a span MaxText's check rejected, or answers cut at 65,536
+    untrained = sum(d.supervised == 0 for d in docs)  # a span MaxText's check rejected, or answers cut at the row end
     print(f"{len(docs):,} documents, {tokens:,} tokens, {supervised:,} trained; {untrained:,} untrained", flush=True)
     if not supervised:
-        raise SystemExit("--data trains no token: every assistant turn was masked or cut at 65,536 tokens")
+        raise SystemExit(f"--data trains no token: every assistant turn was masked or cut at {SEQ:,} tokens")
     steps = args.output / "steps"
     steps.mkdir(parents=True, exist_ok=True)
     layouts = []
@@ -667,10 +739,14 @@ def main(argv=None):
         "supervised_per_epoch": supervised,
         "untrained_per_epoch": untrained,
         "truncated_per_epoch": sum(r["truncated"] for r in rendered),
+        "over_length": args.over_length,
+        "dropped_per_epoch": sum(r["dropped"] for r in rendered),
+        "bad_rows": args.bad_rows,
+        "skipped_per_epoch": sum(r["skipped"] for r in rendered),
         "seed": args.seed,
         "tokenizer_sha256": TOKENIZER_SHA256,
         "sha256sums_sha256": sha256(args.output / "SHA256SUMS"),
-        "inputs": [{k: r[k] for k in ("file", "rows", "nonpadding", "supervised", "truncated")} for r in rendered],
+        "inputs": per_file(rendered),
     }
     temporary = args.output / "MANIFEST.json.tmp"
     temporary.write_text(json.dumps(manifest, indent=1) + "\n")
