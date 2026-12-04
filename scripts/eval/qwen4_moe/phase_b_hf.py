@@ -14,6 +14,9 @@ import time
 import traceback
 
 import torch
+import transformers
+from transformers import AutoTokenizer, Qwen4MoeForConditionalGeneration
+from transformers.utils import import_utils as iu
 
 OUT = os.environ.get("RESULTS_DIR", "/results")
 NEAR_TIE = 0.1  # nats: a top-1 disagreement where HF's own top-2 margin is below this counts as a near-tie
@@ -27,22 +30,29 @@ def stats(xs):
     xs = [x for x in xs if x is not None]
     if not xs:
         return None
-    return {"n": len(xs), "mean": statistics.fmean(xs), "max": max(xs),
-            "p99": sorted(xs)[min(len(xs) - 1, int(0.99 * len(xs)))]}
+    return {
+        "n": len(xs),
+        "mean": statistics.fmean(xs),
+        "max": max(xs),
+        "p99": sorted(xs)[min(len(xs) - 1, int(0.99 * len(xs)))],
+    }
+
+
+def read_json(path):
+    with open(path) as f:
+        return json.load(f)
 
 
 def main(runs):
-    import transformers
-    from transformers import AutoTokenizer, Qwen4MoeForConditionalGeneration
-
-    summ = json.load(open(os.path.join(runs[0][1], "phase_a_summary.json")))
+    summ = read_json(os.path.join(runs[0][1], "phase_a_summary.json"))
     path = summ["snapshot_path"]
-    base = {"transformers": transformers.__version__, "transformers_file": transformers.__file__,
-            "torch": torch.__version__}
+    base = {
+        "transformers": transformers.__version__,
+        "transformers_file": transformers.__file__,
+        "torch": torch.__version__,
+    }
     res = dict(base)
     try:
-        from transformers.utils import import_utils as iu
-
         res["fla_available"] = bool(getattr(iu, "is_flash_linear_attention_available", lambda: None)())
         res["causal_conv1d_available"] = bool(getattr(iu, "is_causal_conv1d_available", lambda: None)())
     except Exception:  # noqa: BLE001
@@ -54,8 +64,9 @@ def main(runs):
     for dname in os.environ.get("HF_DTYPES", "bfloat16").split(","):
         t = time.time()
         try:
-            model = Qwen4MoeForConditionalGeneration.from_pretrained(path, dtype=getattr(torch, dname),
-                                                                     device_map="cuda", attn_implementation="sdpa")
+            model = Qwen4MoeForConditionalGeneration.from_pretrained(
+                path, dtype=getattr(torch, dname), device_map="cuda", attn_implementation="sdpa"
+            )
         except Exception:  # noqa: BLE001
             log("load failed", dname, traceback.format_exc()[-1500:])
             continue
@@ -68,8 +79,8 @@ def main(runs):
         for label, d in runs:
             r = dict(common)
             r["label"], r["dir"] = label, d
-            r["server_flags"] = json.load(open(os.path.join(d, "phase_a_summary.json"))).get("flags")
-            score(model, tok, json.load(open(os.path.join(d, "sglang_parity.json"))), r, f"{label}_hf{dname}")
+            r["server_flags"] = read_json(os.path.join(d, "phase_a_summary.json")).get("flags")
+            score(model, tok, read_json(os.path.join(d, "sglang_parity.json")), r, f"{label}_hf{dname}")
         del model
         gc.collect()
         torch.cuda.empty_cache()
@@ -87,8 +98,9 @@ def score(model, tok, par, res, label):
                 continue
             ids, cont = rec["prompt_ids"], rec["cont_ids"]
             # Same chat-template ids from this transformers version's tokenizer?
-            ids526 = tok.apply_chat_template(rec["messages"], add_generation_prompt=True, tokenize=True,
-                                             return_dict=True, **rec["kwargs"])["input_ids"]
+            ids526 = tok.apply_chat_template(
+                rec["messages"], add_generation_prompt=True, tokenize=True, return_dict=True, **rec["kwargs"]
+            )["input_ids"]
             ids526 = list(ids526[0]) if ids526 and isinstance(ids526[0], list) else list(ids526)
             out["template_ids_equal_tf526"] = ids526 == ids
             out["n_prompt"], out["n_cont"] = len(ids), len(cont)
@@ -118,8 +130,9 @@ def score(model, tok, par, res, label):
                 hf_lp = row[full[pos]].item()
                 tf_d.append(abs(hf_lp - rec["tf_lp"][k]))
                 h5v, h5i = row.topk(5)
-                out["positions"].append([pos, hf_lp, [[a, b] for a, b in zip(h5v.tolist(), h5i.tolist())],
-                                         rec["tf_lp"][k]])
+                out["positions"].append(
+                    [pos, hf_lp, [[a, b] for a, b in zip(h5v.tolist(), h5i.tolist())], rec["tf_lp"][k]]
+                )
                 top = rec["tf_top5"][k] if k < len(rec["tf_top5"]) else []
                 if top:
                     hv, hi = row.topk(5)
@@ -132,8 +145,14 @@ def score(model, tok, par, res, label):
                     else:
                         margin = hv[0] - row[s_top1].item()
                         (ties if margin < NEAR_TIE else real_dis).append(
-                            {"pos": pos, "hf_top1": hi[0], "sgl_top1": s_top1, "hf_margin": round(margin, 4),
-                             "in_cont": pos >= len(ids)})
+                            {
+                                "pos": pos,
+                                "hf_top1": hi[0],
+                                "sgl_top1": s_top1,
+                                "hf_margin": round(margin, 4),
+                                "in_cont": pos >= len(ids),
+                            }
+                        )
                     for slp, sid in top:
                         top5_d.append(abs(row[sid].item() - slp))
                     overlap.append(len(set(hi) & {y[1] for y in top}))
@@ -153,18 +172,28 @@ def score(model, tok, par, res, label):
                     g_agree += 1
                 else:
                     g_dis.append({"j": j, "hf": a, "sgl": cid, "hf_margin": round(row[a].item() - row[cid].item(), 4)})
-            out.update(tf=stats(tf_d), decode=stats(dec_d), top5=stats(top5_d),
-                       top1_agree=f"{top1_agree}/{top1_n}", top1_near_ties=ties[:20], top1_real_disagree=real_dis[:20],
-                       n_near_ties=len(ties), n_real_disagree=len(real_dis),
-                       top5_overlap_mean=statistics.fmean(overlap) if overlap else None,
-                       greedy_cont_agree=f"{g_agree}/{g_n}", greedy_cont_disagree=g_dis[:10])
+            out.update(
+                tf=stats(tf_d),
+                decode=stats(dec_d),
+                top5=stats(top5_d),
+                top1_agree=f"{top1_agree}/{top1_n}",
+                top1_near_ties=ties[:20],
+                top1_real_disagree=real_dis[:20],
+                n_near_ties=len(ties),
+                n_real_disagree=len(real_dis),
+                top5_overlap_mean=statistics.fmean(overlap) if overlap else None,
+                greedy_cont_agree=f"{g_agree}/{g_n}",
+                greedy_cont_disagree=g_dis[:10],
+            )
             all_tf += tf_d
             all_dec += dec_d
             all_top5 += top5_d
             del lp
             torch.cuda.empty_cache()
-            log(f"{label} {rec['name']}: n={len(full)} tf={out['tf']} dec={out['decode']} top1={out['top1_agree']} "
-                f"ties={len(ties)} real={len(real_dis)} greedy={out['greedy_cont_agree']} fwd={out['hf_forward_s']}s")
+            log(
+                f"{label} {rec['name']}: n={len(full)} tf={out['tf']} dec={out['decode']} top1={out['top1_agree']} "
+                f"ties={len(ties)} real={len(real_dis)} greedy={out['greedy_cont_agree']} fwd={out['hf_forward_s']}s"
+            )
         except Exception:  # noqa: BLE001
             out["exception"] = traceback.format_exc()
             log("exception", rec["name"], out["exception"][-1500:])
@@ -172,11 +201,16 @@ def score(model, tok, par, res, label):
         per.append(out)
 
     res["per_prompt"] = per
-    res["overall"] = {"tf_prefill_path": stats(all_tf), "decode_path": stats(all_dec), "top5": stats(all_top5),
-                      "n_real_disagree": sum(p.get("n_real_disagree", 0) for p in per),
-                      "n_near_ties": sum(p.get("n_near_ties", 0) for p in per),
-                      "prompts_scored": sum(1 for p in per if "tf" in p and p["tf"])}
-    json.dump(res, open(os.path.join(OUT, f"parity_result_{label}.json"), "w"), indent=1)
+    res["overall"] = {
+        "tf_prefill_path": stats(all_tf),
+        "decode_path": stats(all_dec),
+        "top5": stats(all_top5),
+        "n_real_disagree": sum(p.get("n_real_disagree", 0) for p in per),
+        "n_near_ties": sum(p.get("n_near_ties", 0) for p in per),
+        "prompts_scored": sum(1 for p in per if "tf" in p and p["tf"]),
+    }
+    with open(os.path.join(OUT, f"parity_result_{label}.json"), "w") as f:
+        json.dump(res, f, indent=1)
     log("OVERALL", label, json.dumps(res["overall"], indent=1))
 
 

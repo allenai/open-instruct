@@ -21,6 +21,12 @@ import time
 import traceback
 import urllib.error
 import urllib.request
+from pydoc_data.topics import topics  # stdlib prose, deterministic for the image
+
+import sglang
+import torch
+from huggingface_hub import snapshot_download
+from transformers import AutoTokenizer
 
 REPO = "Qwen/Qwen4-35B-A3B"
 REV = os.environ.get("QWEN4_REV", "849378c8db0d4537b7c6731738147378729d8920")
@@ -33,9 +39,44 @@ TAIL_TOKENS = 256
 
 # README-tokenizer.md: expected ids for this message with reasoning_effort=high (native tokenizer).
 README_MSG = [{"role": "user", "content": "Write a Python function to merge two sorted linked lists. <think>"}]
-README_IDS = [248045, 8678, 198, 24342, 286, 4879, 369, 716, 310, 1496, 13, 248046, 198, 248045, 846, 198, 7734,
-              264, 12654, 709, 310, 10562, 1330, 10300, 10278, 11140, 13, 361, 26003, 29, 248046, 198, 248045,
-              74455, 198, 248068]
+README_IDS = [
+    248045,
+    8678,
+    198,
+    24342,
+    286,
+    4879,
+    369,
+    716,
+    310,
+    1496,
+    13,
+    248046,
+    198,
+    248045,
+    846,
+    198,
+    7734,
+    264,
+    12654,
+    709,
+    310,
+    10562,
+    1330,
+    10300,
+    10278,
+    11140,
+    13,
+    361,
+    26003,
+    29,
+    248046,
+    198,
+    248045,
+    74455,
+    198,
+    248068,
+]
 
 
 def log(*a):
@@ -63,18 +104,34 @@ def env_info():
     try:
         out = subprocess.run([sys.executable, "-m", "pip", "list", "--format=json"], capture_output=True, text=True)
         pk = {p["name"].lower(): p["version"] for p in json.loads(out.stdout)}
-        keep = ["sglang", "sglang-kernel", "sgl-kernel", "torch", "transformers", "tokenizers", "flashinfer-python",
-                "flashinfer-cubin", "flashinfer-jit-cache", "triton", "flash-linear-attention", "fla-core",
-                "causal-conv1d", "huggingface-hub", "tiktoken", "xgrammar", "nvidia-cuda-runtime", "nvidia-cudnn-cu13",
-                "kernels", "deep-gemm", "sgl-deep-gemm"]
+        keep = [
+            "sglang",
+            "sglang-kernel",
+            "sgl-kernel",
+            "torch",
+            "transformers",
+            "tokenizers",
+            "flashinfer-python",
+            "flashinfer-cubin",
+            "flashinfer-jit-cache",
+            "triton",
+            "flash-linear-attention",
+            "fla-core",
+            "causal-conv1d",
+            "huggingface-hub",
+            "tiktoken",
+            "xgrammar",
+            "nvidia-cuda-runtime",
+            "nvidia-cudnn-cu13",
+            "kernels",
+            "deep-gemm",
+            "sgl-deep-gemm",
+        ]
         info["packages"] = {k: pk[k] for k in keep if k in pk}
         info["all_packages_count"] = len(pk)
     except Exception as e:  # noqa: BLE001
         info["packages_error"] = repr(e)
     try:
-        import sglang
-        import torch
-
         info["sglang_version"] = getattr(sglang, "__version__", None)
         info["sglang_file"] = sglang.__file__
         d = os.path.dirname(sglang.__file__)
@@ -83,10 +140,13 @@ def env_info():
             if r.returncode == 0:
                 info["sglang_git_head"] = r.stdout.strip()
                 info["sglang_git_dir"] = d
-                r2 = subprocess.run(["git", "-C", d, "log", "-3", "--format=%H %ci %s"], capture_output=True, text=True)
+                r2 = subprocess.run(
+                    ["git", "-C", d, "log", "-3", "--format=%H %ci %s"], capture_output=True, text=True
+                )
                 info["sglang_git_log"] = r2.stdout.strip()
-                r3 = subprocess.run(["git", "-C", d, "status", "--porcelain", "--untracked-files=no"],
-                                    capture_output=True, text=True)
+                r3 = subprocess.run(
+                    ["git", "-C", d, "status", "--porcelain", "--untracked-files=no"], capture_output=True, text=True
+                )
                 info["sglang_git_dirty_files"] = r3.stdout.strip().splitlines()[:50]
                 break
             d = os.path.dirname(d)
@@ -144,17 +204,34 @@ def chat(messages, **kw):
 
 
 def build_long_texts(tok):
-    from pydoc_data.topics import topics  # stdlib prose, deterministic for the image
-
     prose = "\n\n".join(topics[k] for k in sorted(topics))
     std = sysconfig.get_paths()["stdlib"]
     code = ""
-    for m in ["argparse.py", "textwrap.py", "json/decoder.py", "json/encoder.py", "heapq.py", "bisect.py",
-              "fractions.py", "statistics.py", "functools.py", "dataclasses.py", "enum.py", "pathlib/_local.py",
-              "pathlib.py", "shlex.py", "string.py", "difflib.py", "calendar.py", "csv.py", "random.py"]:
+    for m in [
+        "argparse.py",
+        "textwrap.py",
+        "json/decoder.py",
+        "json/encoder.py",
+        "heapq.py",
+        "bisect.py",
+        "fractions.py",
+        "statistics.py",
+        "functools.py",
+        "dataclasses.py",
+        "enum.py",
+        "pathlib/_local.py",
+        "pathlib.py",
+        "shlex.py",
+        "string.py",
+        "difflib.py",
+        "calendar.py",
+        "csv.py",
+        "random.py",
+    ]:
         p = os.path.join(std, m)
         if os.path.exists(p):
-            code += f"\n# ===== file: {m} =====\n" + open(p).read()
+            with open(p) as f:
+                code += f"\n# ===== file: {m} =====\n" + f.read()
     ptoks = tok.encode(prose, add_special_tokens=False)
     ctoks = tok.encode(code, add_special_tokens=False)
     return ptoks, ctoks
@@ -189,11 +266,21 @@ def parity_prompts(tok):
     add("zh", u("请用中文简要介绍一下长城的历史。"))
     add("de", u("Erkläre kurz auf Deutsch, was Photosynthese ist."))
     add("ko", u("한국어로 서울의 유명한 관광지 세 곳을 알려 주세요."))
-    add("system_prompt", [{"role": "system", "content": "You are a terse assistant. Answer in one sentence."},
-                          {"role": "user", "content": "What does a compiler do?"}])
-    add("multi_turn", [{"role": "user", "content": "Pick a random prime number below 50."},
-                       {"role": "assistant", "content": "I pick 37.", "reasoning_content": "Primes below 50 include 37."},
-                       {"role": "user", "content": "Now double it and tell me if the result is prime."}])
+    add(
+        "system_prompt",
+        [
+            {"role": "system", "content": "You are a terse assistant. Answer in one sentence."},
+            {"role": "user", "content": "What does a compiler do?"},
+        ],
+    )
+    add(
+        "multi_turn",
+        [
+            {"role": "user", "content": "Pick a random prime number below 50."},
+            {"role": "assistant", "content": "I pick 37.", "reasoning_content": "Primes below 50 include 37."},
+            {"role": "user", "content": "Now double it and tell me if the result is prime."},
+        ],
+    )
     add("thinking_off", u("Give me a one-line definition of entropy."), reasoning_effort="off")
     add("effort_low", u("What is the capital of Australia?"), reasoning_effort="low")
     add("prose_4k", u(p4 + "\n\nSummarize, in three bullet points, the main topics covered in the text above."))
@@ -212,27 +299,51 @@ def main():
     summary["env"] = info
     save("phase_a_env.json", info)
 
-    from huggingface_hub import snapshot_download
-
     t = time.time()
     path = snapshot_download(REPO, revision=REV)
     summary["download_s"] = round(time.time() - t, 1)
     summary["snapshot_path"] = path
     log("snapshot", path, "in", summary["download_s"], "s")
 
-    from transformers import AutoTokenizer
-
     tok = AutoTokenizer.from_pretrained(path, trust_remote_code=True)
     summary["tokenizer_class"] = type(tok).__name__
 
-    help_txt = subprocess.run([sys.executable, "-m", "sglang.launch_server", "--help"], capture_output=True,
-                              text=True).stdout
-    base = ["--trust-remote-code", "--reasoning-parser", "qwen4", "--tool-call-parser", "qwen4", "--tp-size", "1",
-            "--dtype", "bfloat16", "--context-length", "262144", "--mem-fraction-static", "0.8",
-            "--max-running-requests", "256", "--chunked-prefill-size", "8192", "--disable-radix-cache",
-            "--host", "127.0.0.1", "--port", str(PORT), "--served-model-name", SERVED, "--log-level", "info"]
-    optional = [["--cuda-graph-backend-prefill", "disabled"], ["--disable-flashinfer-autotune"],
-                ["--moe-runner-backend", "triton"]]
+    help_txt = subprocess.run(
+        [sys.executable, "-m", "sglang.launch_server", "--help"], capture_output=True, text=True
+    ).stdout
+    base = [
+        "--trust-remote-code",
+        "--reasoning-parser",
+        "qwen4",
+        "--tool-call-parser",
+        "qwen4",
+        "--tp-size",
+        "1",
+        "--dtype",
+        "bfloat16",
+        "--context-length",
+        "262144",
+        "--mem-fraction-static",
+        "0.8",
+        "--max-running-requests",
+        "256",
+        "--chunked-prefill-size",
+        "8192",
+        "--disable-radix-cache",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(PORT),
+        "--served-model-name",
+        SERVED,
+        "--log-level",
+        "info",
+    ]
+    optional = [
+        ["--cuda-graph-backend-prefill", "disabled"],
+        ["--disable-flashinfer-autotune"],
+        ["--moe-runner-backend", "triton"],
+    ]
     flags = [x for x in base] + os.environ.get("SGLANG_EXTRA_FLAGS", "").split()
     dropped = []
     for opt in optional:
@@ -247,10 +358,24 @@ def main():
         log("server failed with reference-like flags; retrying with the cookbook minimum")
         stop_server(proc)
         summary["first_attempt_failed"] = True
-        flags = ["--trust-remote-code", "--reasoning-parser", "qwen4", "--tp-size", "1", "--context-length",
-                 "262144", "--disable-radix-cache", "--host", "127.0.0.1", "--port", str(PORT),
-                 "--served-model-name", SERVED, "--log-level", "info"] + os.environ.get("SGLANG_EXTRA_FLAGS",
-                                                                                         "").split()
+        flags = [
+            "--trust-remote-code",
+            "--reasoning-parser",
+            "qwen4",
+            "--tp-size",
+            "1",
+            "--context-length",
+            "262144",
+            "--disable-radix-cache",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(PORT),
+            "--served-model-name",
+            SERVED,
+            "--log-level",
+            "info",
+        ] + os.environ.get("SGLANG_EXTRA_FLAGS", "").split()
         summary["flags"] = flags
         proc, load_s = start_server(path, flags)
     if load_s is None:
@@ -271,18 +396,39 @@ def main():
     samp = {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "max_tokens": 16384}
     smoke_prompts = [
         ("math", [{"role": "user", "content": "What is 17 * 23? Answer briefly."}], {}),
-        ("code", [{"role": "user", "content": "Write a Python function that checks whether a string is a "
-                                              "palindrome, ignoring case and punctuation."}], {}),
+        (
+            "code",
+            [
+                {
+                    "role": "user",
+                    "content": "Write a Python function that checks whether a string is a "
+                    "palindrome, ignoring case and punctuation.",
+                }
+            ],
+            {},
+        ),
         ("sky", [{"role": "user", "content": "Explain in two sentences why the sky is blue."}], {}),
         ("zh", [{"role": "user", "content": "用中文简要介绍一下长城的历史。"}], {}),
-        ("effort_low", [{"role": "user", "content": "What is 17 * 23? Answer briefly."}],
-         {"chat_template_kwargs": {"reasoning_effort": "low"}}),
-        ("effort_off", [{"role": "user", "content": "What is 17 * 23? Answer briefly."}],
-         {"chat_template_kwargs": {"reasoning_effort": "off"}}),
-        ("effort_xhigh", [{"role": "user", "content": "What is 17 * 23? Answer briefly."}],
-         {"chat_template_kwargs": {"reasoning_effort": "xhigh"}}),
-        ("toplevel_effort_low", [{"role": "user", "content": "What is 17 * 23? Answer briefly."}],
-         {"reasoning_effort": "low"}),
+        (
+            "effort_low",
+            [{"role": "user", "content": "What is 17 * 23? Answer briefly."}],
+            {"chat_template_kwargs": {"reasoning_effort": "low"}},
+        ),
+        (
+            "effort_off",
+            [{"role": "user", "content": "What is 17 * 23? Answer briefly."}],
+            {"chat_template_kwargs": {"reasoning_effort": "off"}},
+        ),
+        (
+            "effort_xhigh",
+            [{"role": "user", "content": "What is 17 * 23? Answer briefly."}],
+            {"chat_template_kwargs": {"reasoning_effort": "xhigh"}},
+        ),
+        (
+            "toplevel_effort_low",
+            [{"role": "user", "content": "What is 17 * 23? Answer briefly."}],
+            {"reasoning_effort": "low"},
+        ),
     ]
     for name, msgs, extra in smoke_prompts:
         try:
@@ -291,9 +437,13 @@ def main():
             if st == 200:
                 ch = r["choices"][0]
                 m = ch["message"]
-                rec.update(finish=ch.get("finish_reason"), usage=r.get("usage"),
-                           reasoning=(m.get("reasoning_content") or ""), content=m.get("content"),
-                           tok_per_s=round(r["usage"]["completion_tokens"] / dt, 1))
+                rec.update(
+                    finish=ch.get("finish_reason"),
+                    usage=r.get("usage"),
+                    reasoning=(m.get("reasoning_content") or ""),
+                    content=m.get("content"),
+                    tok_per_s=round(r["usage"]["completion_tokens"] / dt, 1),
+                )
             else:
                 rec["error"] = str(r)[:2000]
             smoke.append(rec)
@@ -312,8 +462,14 @@ def main():
         tp["single_stream_tok_s"] = round(r["usage"]["completion_tokens"] / dt, 1) if st == 200 else str(r)[:500]
         t = time.time()
         with cf.ThreadPoolExecutor(32) as ex:
-            rs = list(ex.map(lambda i: chat(msgs, temperature=1.0, top_p=0.95, top_k=20, max_tokens=1024,
-                                            ignore_eos=True, seed=i), range(32)))
+            rs = list(
+                ex.map(
+                    lambda i: chat(
+                        msgs, temperature=1.0, top_p=0.95, top_k=20, max_tokens=1024, ignore_eos=True, seed=i
+                    ),
+                    range(32),
+                )
+            )
         dt = time.time() - t
         ntok = sum(x[1]["usage"]["completion_tokens"] for x in rs if x[0] == 200)
         tp["concurrent32_total_tok_s"] = round(ntok / dt, 1)
@@ -324,9 +480,20 @@ def main():
     log("THROUGHPUT", tp)
 
     # ---- chat template: server render vs tokenizer.apply_chat_template ----
-    tools = [{"type": "function", "function": {"name": "get_weather", "description": "Get the weather",
-                                               "parameters": {"type": "object", "properties": {
-                                                   "location": {"type": "string"}}, "required": ["location"]}}}]
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "get_weather",
+                "description": "Get the weather",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"location": {"type": "string"}},
+                    "required": ["location"],
+                },
+            },
+        }
+    ]
     cases = [
         ("readme_think_literal", README_MSG, {}, None),
         ("default", [{"role": "user", "content": "Hello!"}], {}, None),
@@ -335,12 +502,26 @@ def main():
         ("effort_xhigh", [{"role": "user", "content": "Hello!"}], {"reasoning_effort": "xhigh"}, None),
         ("effort_off", [{"role": "user", "content": "Hello!"}], {"reasoning_effort": "off"}, None),
         ("enable_thinking_false", [{"role": "user", "content": "Hello!"}], {"enable_thinking": False}, None),
-        ("multi_turn_reasoning", [{"role": "user", "content": "Pick a prime."},
-                                  {"role": "assistant", "content": "37.", "reasoning_content": "37 is prime."},
-                                  {"role": "user", "content": "Double it."}], {}, None),
-        ("multi_turn_no_preserve", [{"role": "user", "content": "Pick a prime."},
-                                    {"role": "assistant", "content": "37.", "reasoning_content": "37 is prime."},
-                                    {"role": "user", "content": "Double it."}], {"preserve_thinking": False}, None),
+        (
+            "multi_turn_reasoning",
+            [
+                {"role": "user", "content": "Pick a prime."},
+                {"role": "assistant", "content": "37.", "reasoning_content": "37 is prime."},
+                {"role": "user", "content": "Double it."},
+            ],
+            {},
+            None,
+        ),
+        (
+            "multi_turn_no_preserve",
+            [
+                {"role": "user", "content": "Pick a prime."},
+                {"role": "assistant", "content": "37.", "reasoning_content": "37 is prime."},
+                {"role": "user", "content": "Double it."},
+            ],
+            {"preserve_thinking": False},
+            None,
+        ),
         ("tools", [{"role": "user", "content": "Weather in Paris?"}], {}, tools),
         ("zh", [{"role": "user", "content": "请用中文简要介绍一下长城的历史。"}], {}, None),
     ]
@@ -360,11 +541,16 @@ def main():
                 srv = ch.get("prompt_token_ids") or r.get("prompt_token_ids")
             else:
                 rec["server_error"] = str(r)[:1000]
-            local = tok.apply_chat_template(msgs, tools=tl, add_generation_prompt=True, tokenize=True,
-                                            return_dict=True, **kw)["input_ids"]
+            local = tok.apply_chat_template(
+                msgs, tools=tl, add_generation_prompt=True, tokenize=True, return_dict=True, **kw
+            )["input_ids"]
             local = list(local[0]) if local and isinstance(local[0], list) else list(local)
-            rec.update(server_ids=srv, local_ids=local, equal=(srv == local) if srv is not None else None,
-                       local_text=tok.decode(local))
+            rec.update(
+                server_ids=srv,
+                local_ids=local,
+                equal=(srv == local) if srv is not None else None,
+                local_text=tok.decode(local),
+            )
             if name == "readme_think_literal":
                 rec["local_equals_readme"] = local == README_IDS
             if srv is not None and srv != local:
@@ -374,8 +560,10 @@ def main():
         except Exception:  # noqa: BLE001
             rec["exception"] = traceback.format_exc()
         tmpl.append(rec)
-        log(f"TEMPLATE {name}: equal={rec.get('equal')} readme={rec.get('local_equals_readme')} "
-            f"first_diff={rec.get('first_diff')} err={rec.get('server_error') or rec.get('exception', '')[:300]}")
+        log(
+            f"TEMPLATE {name}: equal={rec.get('equal')} readme={rec.get('local_equals_readme')} "
+            f"first_diff={rec.get('first_diff')} err={rec.get('server_error') or rec.get('exception', '')[:300]}"
+        )
     save("template_check.json", tmpl)
 
     # ---- parity: SGLang decode-path + teacher-forced prefill-path logprobs ----
@@ -384,13 +572,20 @@ def main():
     for p in prompts:
         rec = {"name": p["name"], "kwargs": p["kwargs"], "messages": p["messages"]}
         try:
-            ids = tok.apply_chat_template(p["messages"], add_generation_prompt=True, tokenize=True,
-                                          return_dict=True, **p["kwargs"])["input_ids"]
+            ids = tok.apply_chat_template(
+                p["messages"], add_generation_prompt=True, tokenize=True, return_dict=True, **p["kwargs"]
+            )["input_ids"]
             ids = list(ids[0]) if ids and isinstance(ids[0], list) else list(ids)
             rec["prompt_ids"] = ids
-            st, g = http("/generate", {"input_ids": ids,
-                                       "sampling_params": {"temperature": 0, "max_new_tokens": CONT_TOKENS},
-                                       "return_logprob": True, "top_logprobs_num": 5})
+            st, g = http(
+                "/generate",
+                {
+                    "input_ids": ids,
+                    "sampling_params": {"temperature": 0, "max_new_tokens": CONT_TOKENS},
+                    "return_logprob": True,
+                    "top_logprobs_num": 5,
+                },
+            )
             if st != 200:
                 rec["gen_error"] = str(g)[:2000]
                 par.append(rec)
@@ -406,8 +601,16 @@ def main():
             S = max(1, len(ids) - TAIL_TOKENS)
             rec["S"] = S
             t = time.time()
-            st, g2 = http("/generate", {"input_ids": full, "sampling_params": {"temperature": 0, "max_new_tokens": 1},
-                                        "return_logprob": True, "logprob_start_len": S, "top_logprobs_num": 5})
+            st, g2 = http(
+                "/generate",
+                {
+                    "input_ids": full,
+                    "sampling_params": {"temperature": 0, "max_new_tokens": 1},
+                    "return_logprob": True,
+                    "logprob_start_len": S,
+                    "top_logprobs_num": 5,
+                },
+            )
             rec["tf_elapsed_s"] = round(time.time() - t, 2)
             if st != 200:
                 rec["tf_error"] = str(g2)[:2000]
@@ -420,14 +623,16 @@ def main():
             tl_ids = [x[1] for x in itl]
             pos0 = None
             for cand in (S, S + 1, S - 1):
-                if full[cand:cand + len(tl_ids)] == tl_ids:
+                if full[cand : cand + len(tl_ids)] == tl_ids:
                     pos0 = cand
                     break
             rec["tf_pos0"] = pos0
             rec["tf_lp"] = [x[0] for x in itl]
             rec["tf_top5"] = [[[y[0], y[1]] for y in (t or [])] for t in itop]
-            log(f"PARITY-A {p['name']}: prompt={len(ids)} cont={len(cont)} S={S} pos0={pos0} "
-                f"n_tf={len(itl)} tf {rec['tf_elapsed_s']}s text={str(g.get('text'))[:160]!r}")
+            log(
+                f"PARITY-A {p['name']}: prompt={len(ids)} cont={len(cont)} S={S} pos0={pos0} "
+                f"n_tf={len(itl)} tf {rec['tf_elapsed_s']}s text={str(g.get('text'))[:160]!r}"
+            )
         except Exception:  # noqa: BLE001
             rec["exception"] = traceback.format_exc()
             log("PARITY-A exception", p["name"], rec["exception"][-800:])
@@ -440,8 +645,12 @@ def main():
         st, r, dt = chat(nd["messages"], temperature=1.0, top_p=0.95, top_k=20, max_tokens=8192)
         if st == 200:
             m = r["choices"][0]["message"]
-            summary["needle_30k"] = {"content": m.get("content"), "usage": r.get("usage"), "elapsed_s": round(dt, 1),
-                                     "found": "BLUE HERON 7429" in str(m.get("content"))}
+            summary["needle_30k"] = {
+                "content": m.get("content"),
+                "usage": r.get("usage"),
+                "elapsed_s": round(dt, 1),
+                "found": "BLUE HERON 7429" in str(m.get("content")),
+            }
         else:
             summary["needle_30k"] = {"status": st, "error": str(r)[:1000]}
         log("NEEDLE", summary["needle_30k"])
