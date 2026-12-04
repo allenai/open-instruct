@@ -44,6 +44,5 @@
  "frontierscience_olympiad:v2_t10_32k|131072": "running",
  "wmdp:mcq_v2_t10_32k|131072": "running",
  "arena_hard_v2:hard_prompt:v2_t10_32k|131072": "running",
- "arena_hard_v2:creative_writing:v2_t10_32k|131072": "running",
- "multi_if:english:t10_32k|32768": "running"
+ "arena_hard_v2:creative_writing:v2_t10_32k|131072": "running"
 }
