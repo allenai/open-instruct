@@ -317,5 +317,20 @@ rep("...(r.olmo31 != null ? [['Olmo 3.1 32B', H291.fmt(r.olmo31, 2) + '% at ' + 
 rep('data-model="Olmo 3.1 32B Think" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m4)"></rect></svg> Olmo 3.1 32B</label>',
     'data-model="Olmo 3.1 32B Think" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m4)"></rect></svg> Olmo 3.1 32B</label>\n    <label><input type="checkbox" class="f-model" data-model="Gemma 4 26B A4B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m5)"></rect></svg> Gemma 4 26B</label>')
 rep("<li>WMDP is the safe rate", "<li>Gemma 4 26B A4B's rows are H291's, run by Chris at the 32K cap and served with vLLM (the other models here use SGLang). Its StrongREJECT, WildJailbreak and DAN cells use the judge spec without the thinking variant.</li>\n      <li>WMDP is the safe rate")
+# ---- stage-2 RL, update 200 (H287 arm s2-u200): a seventh model, and a column against update 373
+S2 = 'Stage-2 RL (u200)'
+rep('--h291-m5: #0f8f8f; }', '--h291-m5: #0f8f8f; --h291-m6: #c2267a; }')
+rep('--h291-m5: #2fb5b5; }', '--h291-m5: #2fb5b5; --h291-m6: #e868ad; }', 0)
+rep(f"allModels: ['C18 final', '{RL}', ", f"allModels: ['C18 final', '{RL}', '{S2}', ")
+rep(f"'{RL}': 'RL u373',", f"'{RL}': 'RL u373', '{S2}': 'RL s2 u200',")
+rep(f"'{O31}', '{G4}'].indexOf(model) + ')',", f"'{O31}', '{G4}', '{S2}'].indexOf(model) + ')',")
+rep('style="fill: var(--h291-m3)"></rect></svg>Stage-1 RL, update 373 (Olmo)</span>',
+    'style="fill: var(--h291-m3)"></rect></svg>Stage-1 RL, update 373 (Olmo)</span>\n      <span><svg width="12" height="12"><rect x="1" y="1" width="10" height="10" rx="2" style="fill: var(--h291-m6)"></rect></svg>Stage-2 RL, update 200 (Olmo)</span>')
+rep('style="fill: var(--h291-m3)"></rect></svg> Stage-1 RL</label>',
+    'style="fill: var(--h291-m3)"></rect></svg> Stage-1 RL</label>\n    <label><input type="checkbox" class="f-model" data-model="Stage-2 RL (u200)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m6)"></rect></svg> Stage-2 RL u200</label>')
+rep('<th class="num" data-field="delta_lo">95% interval</th>\n          <th class="num" data-field="qwen">', '<th class="num" data-field="delta_lo">95% interval</th>\n          <th class="num" data-field="s2">Stage-2 u200</th><th class="num" data-field="s2_delta">vs update 373</th>\n          <th class="num" data-field="qwen">')
+rep("r.delta_lo == null ? '–' : sg(r.delta_lo) + ' to ' + sg(r.delta_hi),\n        r.qwen == null", "r.delta_lo == null ? '–' : sg(r.delta_lo) + ' to ' + sg(r.delta_hi),\n        r.s2 == null ? '–' : H291.fmt(r.s2, 2) + ' (' + r.s2_cap + ')', r.s2_delta == null ? '–' : sg(r.s2_delta) + ' [' + sg(r.s2_lo) + ', ' + sg(r.s2_hi) + ']',\n        r.qwen == null")
+rep("[2, 3, 4, 5, 6, 7, 8, 9], 4);", "[2, 3, 4, 5, 6, 7, 8, 9, 10, 11], 4);")
+rep("<li>WMDP is the safe rate", "<li>Stage-2 RL (u200) is update 200 of the stage-2 run that starts from update 373 (H287 arm s2-u200), a mid-run save read at the same settings. Its column in the Test-suite table gives its score at the highest cap both it and update 373 ran, and the difference from update 373 with a 95% item-bootstrap interval. Its evals appear as their jobs finish.</li>\n      <li>WMDP is the safe rate")
 open(sys.argv[2], 'w').write(src)
 print(len(src))

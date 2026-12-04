@@ -10,12 +10,13 @@ EXTRAS = sys.argv[6] if len(sys.argv) > 6 else None  # rows scored outside the l
 RNG = np.random.default_rng(0)
 B = 2000
 RL = "Stage-1 RL (u373)"
-ARMS = {("H269", "c18"): "C18 final", ("H287", "s1-end"): RL,
+S2 = "Stage-2 RL (u200)"
+ARMS = {("H269", "c18"): "C18 final", ("H287", "s1-end"): RL, ("H287", "s2-u200"): S2,
         ("H291", "peer-qwen3.6-35b-a3b"): "Qwen3.6-35B-A3B",
         ("H291", "peer-nvidia-nemotron-3.5-lightning-30b-a3b-bf16"): "Nemotron 3.5 Lightning",
         ("H291", "peer-olmo-3.1-32b-think"): "Olmo 3.1 32B Think",
         ("H291", "peer-gemma-4-26b-a4b-it"): "Gemma 4 26B A4B"}
-MODELS = ["C18 final", RL, "Qwen3.6-35B-A3B", "Nemotron 3.5 Lightning", "Olmo 3.1 32B Think", "Gemma 4 26B A4B"]
+MODELS = ["C18 final", RL, S2, "Qwen3.6-35B-A3B", "Nemotron 3.5 Lightning", "Olmo 3.1 32B Think", "Gemma 4 26B A4B"]
 CAPS = {32768: "32K", 65536: "64K", 131072: "128K"}
 
 chris = json.load(open(CHRIS))["rows"]
@@ -153,6 +154,16 @@ for spec, m in sorted(meta.items(), key=lambda kv: kv[1]["order"]):
                    c18_cap_hit=a["cap_hit"], rl_cap_hit=z["cap_hit"], items=z["items"], clear=bool(lo > 0 or hi < 0))
     else:
         row.update(cap=None, c18=None, rl=None, delta=None, delta_lo=None, delta_hi=None, paired=None, c18_cap_hit=None, rl_cap_hit=None, items=None, clear=None)
+    # stage-2 update 200 against stage-1 RL, at the highest cap both ran
+    c2 = sorted(set(b for (mm, s, b) in vecs if mm == RL and s == spec) & set(b for (mm, s, b) in vecs if mm == S2 and s == spec))
+    if c2:
+        b2 = c2[-1]
+        z1 = next(r for r in scores if r["model"] == RL and r["spec"] == spec and r["budget"] == b2)
+        z2 = next(r for r in scores if r["model"] == S2 and r["spec"] == spec and r["budget"] == b2)
+        lo2, hi2, _, _ = diff_ci(vecs[(RL, spec, b2)], vecs[(S2, spec, b2)])
+        row.update(s2=z2["score"], s2_cap=CAPS[b2], s2_cap_hit=z2["cap_hit"], s2_delta=round(z2["score"] - z1["score"], 2), s2_lo=lo2, s2_hi=hi2)
+    else:
+        row.update(s2=None, s2_cap=None, s2_cap_hit=None, s2_delta=None, s2_lo=None, s2_hi=None)
     rl.append(row)
 
 # ---- MMLU-Pro overall: item-weighted over the 14 subjects, each at its highest cap run
