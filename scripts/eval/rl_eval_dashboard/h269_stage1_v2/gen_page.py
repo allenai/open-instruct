@@ -291,5 +291,15 @@ rep("...(r.lightning != null ? [['Lightning', H291.fmt(r.lightning, 2) + '% at '
 # the lead counts only the 29 suite evals, not the overall row or the extra evals
 rep("const done = rl.filter((r) => r.delta != null && !r.aggregate);", "const done = rl.filter((r) => r.delta != null && !r.aggregate && !r.extra);")
 rep("<li>WMDP is the safe rate", "<li>Olmo 3.1 32B Think's rows are H291's, run by Chris at the 32K cap (its context is 65,536 tokens); more of its evals appear as H291 records them. GPQA Diamond (8 draws) and Multi-IF English are extras outside the 29-eval Test suite and are left out of the counts in the first paragraph. GPQA is scored from the jobs' prediction files, not from ledger rows: each question's score is the mean of its 8 draws, at the 64K cap.</li>\n      <li>WMDP is the safe rate")
+# ---- per-model checkboxes: hide a model from the charts and table that compare models
+rep(f"models: ['C18 final', '{RL}', 'Qwen3.6-35B-A3B', 'Nemotron 3.5 Lightning', '{O31}'],",
+    f"allModels: ['C18 final', '{RL}', 'Qwen3.6-35B-A3B', 'Nemotron 3.5 Lightning', '{O31}'],\n    get models() {{ return this.allModels.filter((m) => !this.state.off.has(m)); }},")
+rep("mark: 'dots', fam: false },", "mark: 'dots', fam: false, off: new Set() },")
+_boxes = ''.join(f'\n    <label><input type="checkbox" class="f-model" data-model="{m}" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m{c})"></rect></svg> {lab}</label>'
+                 for m, c, lab in [('C18 final', 0, 'C18 final'), (RL, 3, 'Stage-1 RL'), ('Qwen3.6-35B-A3B', 1, 'Qwen3.6'), ('Nemotron 3.5 Lightning', 2, 'Lightning'), (O31, 4, 'Olmo 3.1 32B')])
+rep('<input type="checkbox" id="f-fam"> Average families</label>', '<input type="checkbox" id="f-fam"> Average families</label>\n    <span style="color: var(--color-fg-muted)">Models:</span>' + _boxes)
+rep("  for (const cb of document.querySelectorAll('#f-fam'))",
+    "  for (const cb of document.querySelectorAll('.f-model')) cb.addEventListener('change', () => { if (cb.checked) H291.state.off.delete(cb.dataset.model); else H291.state.off.add(cb.dataset.model); for (const n of ['dots', 'heat', 'gain', 'omni', 'table']) dash.draw(n); });\n  for (const cb of document.querySelectorAll('#f-fam'))")
+rep("const rows = s.data.filter((r) => !st.group || r.group === st.group).slice()\n      .sort(", "const rows = s.data.filter((r) => !st.off.has(r.model) && (!st.group || r.group === st.group)).slice()\n      .sort(")
 open(sys.argv[2], 'w').write(src)
 print(len(src))
