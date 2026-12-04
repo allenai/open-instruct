@@ -584,5 +584,18 @@ src = src[:_i] + r"""  const oursChart = (el) => {
 """ + src[_j:]
 rep("The number at the right is stage-1 RL minus SFT, in points.</p>", "The number at the right (S1 − SFT) is stage-1 RL minus SFT, in points. The Omniscience index is not a percentage, so it appears only under \"Change from SFT\" and in the table.</p>")
 rep("In the first chart, the Omniscience index is left out because it is not a percentage; it has its own section.", "In the first chart, the Omniscience index is left out of the Scores view because it is not a percentage (it runs from −100 to 100); it appears under \"Change from SFT\" and in the tables.")
+
+# Row bands on the other row-based charts, as in the first chart.
+_B = ".style('fill', 'var(--color-fg-muted)').style('opacity', 0.07)"
+def rep_n(a, b, n):
+    global src
+    assert src.count(a) == n, (a, src.count(a))
+    src = src.replace(a, b)
+rep_n("        const y = headH + j * rowH + rowH / 2;\n", "        const y = headH + j * rowH + rowH / 2;\n        if (j % 2 === 0) blk.insert('rect', ':first-child').attr('x', 0).attr('y', y - rowH / 2).attr('width', W).attr('height', rowH)" + _B + ";\n", 2)
+rep_n("      const y = top + j * rowH + rowH / 2;\n      svg.append('text').attr('class', 'lab').attr('x', 8)", "      const y = top + j * rowH + rowH / 2;\n      if (j % 2 === 0) svg.insert('rect', ':first-child').attr('x', 0).attr('y', y - rowH / 2).attr('width', W).attr('height', rowH)" + _B + ";\n      svg.append('text').attr('class', 'lab').attr('x', 8)", 1)
+rep_n("      rs.forEach((r) => {\n        const y = y0 + rowH / 2;\n", "      rs.forEach((r, ri) => {\n        const y = y0 + rowH / 2;\n        if (ri % 2 === 0) svg.insert('rect', ':first-child').attr('x', 0).attr('y', y - rowH / 2).attr('width', W).attr('height', rowH)" + _B + ";\n", 1)
+rep_n("      const y = top + i * rowH + rowH / 2;\n      if (lastGroup !== null && r.group !== lastGroup) svg.append('line').attr('x1', 0)", "      const y = top + i * rowH + rowH / 2;\n      if (i % 2 === 0) svg.insert('rect', ':first-child').attr('x', 0).attr('y', y - rowH / 2).attr('width', W).attr('height', rowH)" + _B + ";\n      if (lastGroup !== null && r.group !== lastGroup) svg.append('line').attr('x1', 0)", 1)
+# Heat map: a band behind every other row's label.
+rep_n("      const y = top + i * rowH;\n      svg.append('text').attr('class', 'lab').attr('x', labW - 8)", "      const y = top + i * rowH;\n      if (i % 2 === 0) svg.insert('rect', ':first-child').attr('x', 0).attr('y', y).attr('width', labW - 2).attr('height', rowH)" + _B + ";\n      svg.append('text').attr('class', 'lab').attr('x', labW - 8)", 1)
 open(sys.argv[2], 'w').write(src)
 print(len(src))
