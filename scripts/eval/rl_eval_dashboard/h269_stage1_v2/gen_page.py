@@ -399,7 +399,7 @@ _new = """<section class="card" id="rl">
   </section>"""
 resub(r'<section class="card" id="rl">.*?</section>\s*<section class="card" id="dev">.*?</section>', _new)
 # folding sections, closed by default
-for _id in ['caphit', 'gain', 'scatter', 'table', 'pending', 'published']:
+for _id in ['scores', 'caphit', 'gain', 'scatter', 'table', 'pending', 'published']:
     _i = src.index(f'<section class="card" id="{_id}">'); _j = src.index('</section>', _i)
     _blk = src[_i:_j]
     _blk, _n = re.subn(r'^<section class="card" id="' + _id + r'">\n    <h2>(.*?)</h2>', lambda m: f'<details class="card fold" id="{_id}">\n    <summary><h2>{m.group(1)}</h2></summary>', _blk, flags=re.S)
@@ -597,5 +597,9 @@ rep_n("      rs.forEach((r) => {\n        const y = y0 + rowH / 2;\n", "      rs
 rep_n("      const y = top + i * rowH + rowH / 2;\n      if (lastGroup !== null && r.group !== lastGroup) svg.append('line').attr('x1', 0)", "      const y = top + i * rowH + rowH / 2;\n      if (i % 2 === 0) svg.insert('rect', ':first-child').attr('x', 0).attr('y', y - rowH / 2).attr('width', W).attr('height', rowH)" + _B + ";\n      if (lastGroup !== null && r.group !== lastGroup) svg.append('line').attr('x1', 0)", 1)
 # Heat map: a band behind every other row's label.
 rep_n("      const y = top + i * rowH;\n      svg.append('text').attr('class', 'lab').attr('x', labW - 8)", "      const y = top + i * rowH;\n      if (i % 2 === 0) svg.insert('rect', ':first-child').attr('x', 0).attr('y', y).attr('width', labW - 2).attr('height', rowH)" + _B + ";\n      svg.append('text').attr('class', 'lab').attr('x', labW - 8)", 1)
+# Second chart: taller rows and wider spacing between the caps' marks.
+rep("offset: { '32K': -5, '64K': 0, '128K': 5, 'mixed': 0 }", "offset: { '32K': -9, '64K': 0, '128K': 9, 'mixed': 0 }")
+rep("right = 92, rowH = H291.state.ci ? 22 : 17, headH = 20", "right = 92, rowH = H291.state.ci ? 34 : 20, headH = 22")
+rep("right = 92, rowH = 20, top = 22, H = top + H291.models.length * rowH + 24;", "right = 92, rowH = H291.state.ci ? 34 : 20, top = 22, H = top + H291.models.length * rowH + 24;")
 open(sys.argv[2], 'w').write(src)
 print(len(src))
