@@ -43,6 +43,7 @@
   .h291 details.fold > summary h2 { display: inline; margin: 0; }
   .h291 details.card.fold[open] > summary { margin-bottom: var(--cds-gap-sm); }
   .h291 details.sub-fold { margin-top: var(--cds-gap-md); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+  .h291 .controls.mrow label { flex-wrap: wrap; }
   .h291 .o-head { display: flex; gap: var(--cds-gap-lg); align-items: flex-start; }
   .h291 .o-main { flex: 1 1 auto; min-width: 0; }
   .h291 .o-models { flex: 0 0 auto; display: flex; flex-direction: column; gap: 5px; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-sm) var(--cds-pad-md); margin-bottom: var(--cds-gap-sm); }
@@ -164,6 +165,8 @@
 
   <details class="card fold" id="scores">
     <summary><h2>Score on each eval at each output cap</h2></summary>
+    <div class="o-head">
+    <div class="o-main">
     <p class="sub">One row per model. Choose "Bar cards" under Marks for one bar per model at its highest cap. In the dot view, each mark is one run of the eval at that cap, and the line through it is its 95% interval from resampling items 2,000 times. Scores are the mean over items, in percent.</p>
     <div class="legend" aria-hidden="true">
       <span><svg width="12" height="12"><path d="M6,0.5 L11.5,11 L0.5,11 Z" style="fill: var(--color-fg-muted)"></path></svg>32K</span>
@@ -172,7 +175,9 @@
       <span><svg width="12" height="12"><path d="M6,0.5 L11.5,6 L6,11.5 L0.5,6 Z" style="fill: var(--color-fg-muted)"></path></svg>MMLU-Pro overall: each subject at its highest cap</span>
       <span><svg width="22" height="12"><line x1="1" y1="6" x2="21" y2="6" style="stroke: var(--color-fg-muted); stroke-width: 2; opacity: 0.5"></line></svg>95% interval (with intervals off: range across caps)</span>
     </div>
-    <div class="controls mrow"><span>Models:</span>
+    </div>
+    <div class="o-models" role="group" aria-label="Models to show">
+      <span class="o-models-h">Models</span>
       <label><input type="checkbox" class="f-model" data-chart="dots" data-model="C18 final" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m0)"></rect></svg> SFT (C18 final)</label>
       <label><input type="checkbox" class="f-model" data-chart="dots" data-model="Stage-1 RL (u373)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m3)"></rect></svg> Stage-1 RL</label>
       <label><input type="checkbox" class="f-model" data-chart="dots" data-model="Stage-2 RL (u200)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m6)"></rect></svg> Stage-2 RL u200</label>
@@ -181,13 +186,18 @@
       <label><input type="checkbox" class="f-model" data-chart="dots" data-model="Olmo 3.1 32B Think" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m4)"></rect></svg> Olmo 3.1 32B</label>
       <label><input type="checkbox" class="f-model" data-chart="dots" data-model="Gemma 4 26B A4B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m5)"></rect></svg> Gemma 4 26B</label>
     </div>
+    </div>
     <div class="chart" id="dots-chart" data-draw="dots" data-source="scores gains"></div>
   </details>
 
   <details class="card fold" id="caphit">
     <summary><h2>Share of generations that hit the output cap</h2></summary>
+    <div class="o-head">
+    <div class="o-main">
     <p class="sub">Percent of each model's generations on that eval that ended at the cap. Darker is more. Bold cells are above 2%, which sends the eval to the next cap. Empty cells were not run.</p>
-    <div class="controls mrow"><span>Models:</span>
+    </div>
+    <div class="o-models" role="group" aria-label="Models to show">
+      <span class="o-models-h">Models</span>
       <label><input type="checkbox" class="f-model" data-chart="heat" data-model="C18 final" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m0)"></rect></svg> SFT (C18 final)</label>
       <label><input type="checkbox" class="f-model" data-chart="heat" data-model="Stage-1 RL (u373)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m3)"></rect></svg> Stage-1 RL</label>
       <label><input type="checkbox" class="f-model" data-chart="heat" data-model="Stage-2 RL (u200)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m6)"></rect></svg> Stage-2 RL u200</label>
@@ -196,11 +206,14 @@
       <label><input type="checkbox" class="f-model" data-chart="heat" data-model="Olmo 3.1 32B Think" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m4)"></rect></svg> Olmo 3.1 32B</label>
       <label><input type="checkbox" class="f-model" data-chart="heat" data-model="Gemma 4 26B A4B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m5)"></rect></svg> Gemma 4 26B</label>
     </div>
+    </div>
     <div class="chart" id="heat-chart" data-draw="heat" data-source="scores"></div>
   </details>
 
   <details class="card fold" id="gain">
     <summary><h2>Score change from 32K to the highest cap run</h2></summary>
+    <div class="o-head">
+    <div class="o-main">
     <p class="sub">Each eval that was rerun. The bar is the 95% interval from resampling items 2,000 times. Update 373 appears here once both its 32K and its higher-cap run of an eval have finished.</p>
     <div class="controls" style="margin: 0 0 var(--cds-gap-sm)">
       <label>Show
@@ -210,7 +223,9 @@
         </select>
       </label>
     </div>
-    <div class="controls mrow"><span>Models:</span>
+    </div>
+    <div class="o-models" role="group" aria-label="Models to show">
+      <span class="o-models-h">Models</span>
       <label><input type="checkbox" class="f-model" data-chart="gain" data-model="C18 final" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m0)"></rect></svg> SFT (C18 final)</label>
       <label><input type="checkbox" class="f-model" data-chart="gain" data-model="Stage-1 RL (u373)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m3)"></rect></svg> Stage-1 RL</label>
       <label><input type="checkbox" class="f-model" data-chart="gain" data-model="Stage-2 RL (u200)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m6)"></rect></svg> Stage-2 RL u200</label>
@@ -218,6 +233,7 @@
       <label><input type="checkbox" class="f-model" data-chart="gain" data-model="Nemotron 3.5 Lightning" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m2)"></rect></svg> Lightning</label>
       <label><input type="checkbox" class="f-model" data-chart="gain" data-model="Olmo 3.1 32B Think" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m4)"></rect></svg> Olmo 3.1 32B</label>
       <label><input type="checkbox" class="f-model" data-chart="gain" data-model="Gemma 4 26B A4B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m5)"></rect></svg> Gemma 4 26B</label>
+    </div>
     </div>
     <div class="chart" id="gain-chart" data-draw="gain" data-source="gains"></div>
   </details>
@@ -235,8 +251,12 @@
 
   <section class="card" id="omni" hidden>
     <h2>Omniscience index at each output cap</h2>
+    <div class="o-head">
+    <div class="o-main">
     <p class="sub">The index runs from −100 to 100: correct answers count up, wrong answers count down and abstaining counts zero. It is on its own scale, so it is kept out of the plots above.</p>
-    <div class="controls mrow"><span>Models:</span>
+    </div>
+    <div class="o-models" role="group" aria-label="Models to show">
+      <span class="o-models-h">Models</span>
       <label><input type="checkbox" class="f-model" data-chart="omni" data-model="C18 final" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m0)"></rect></svg> SFT (C18 final)</label>
       <label><input type="checkbox" class="f-model" data-chart="omni" data-model="Stage-1 RL (u373)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m3)"></rect></svg> Stage-1 RL</label>
       <label><input type="checkbox" class="f-model" data-chart="omni" data-model="Stage-2 RL (u200)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m6)"></rect></svg> Stage-2 RL u200</label>
@@ -245,13 +265,18 @@
       <label><input type="checkbox" class="f-model" data-chart="omni" data-model="Olmo 3.1 32B Think" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m4)"></rect></svg> Olmo 3.1 32B</label>
       <label><input type="checkbox" class="f-model" data-chart="omni" data-model="Gemma 4 26B A4B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m5)"></rect></svg> Gemma 4 26B</label>
     </div>
+    </div>
     <div class="chart" style="min-height: 120px" data-draw="omni" data-source="scores gains"></div>
   </section>
 
   <details class="card fold" id="table">
     <summary><h2>All runs</h2></summary>
+    <div class="o-head">
+    <div class="o-main">
     <p class="sub">Every model, eval and cap run, with the Beaker eval experiment that produced it.</p>
-    <div class="controls mrow"><span>Models:</span>
+    </div>
+    <div class="o-models" role="group" aria-label="Models to show">
+      <span class="o-models-h">Models</span>
       <label><input type="checkbox" class="f-model" data-chart="table" data-model="C18 final" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m0)"></rect></svg> SFT (C18 final)</label>
       <label><input type="checkbox" class="f-model" data-chart="table" data-model="Stage-1 RL (u373)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m3)"></rect></svg> Stage-1 RL</label>
       <label><input type="checkbox" class="f-model" data-chart="table" data-model="Stage-2 RL (u200)" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m6)"></rect></svg> Stage-2 RL u200</label>
@@ -259,6 +284,7 @@
       <label><input type="checkbox" class="f-model" data-chart="table" data-model="Nemotron 3.5 Lightning" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m2)"></rect></svg> Lightning</label>
       <label><input type="checkbox" class="f-model" data-chart="table" data-model="Olmo 3.1 32B Think" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m4)"></rect></svg> Olmo 3.1 32B</label>
       <label><input type="checkbox" class="f-model" data-chart="table" data-model="Gemma 4 26B A4B" checked> <svg width="10" height="10" aria-hidden="true"><rect width="10" height="10" rx="2" style="fill: var(--h291-m5)"></rect></svg> Gemma 4 26B</label>
+    </div>
     </div>
     <div class="tablewrap">
       <table data-source="scores" data-row-key="id">

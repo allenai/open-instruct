@@ -692,12 +692,25 @@ _labs = re.findall(r'      <label><input type="checkbox" class="o-model".*?</lab
 assert len(_labs) == 7, len(_labs)
 for _l in _labs: _head = _head.replace(_l, '')
 src = src[:_p] + '<div class="o-head">\n    <div class="o-main">\n    ' + _head.rstrip() + '\n    </div>\n    <div class="o-models" role="group" aria-label="Models to draw">\n      <span class="o-models-h">Models</span>\n' + ''.join(_labs) + '    </div>\n    </div>\n    ' + src[_c:]
-rep("  .h291 .controls.mrow {", """  .h291 .o-head { display: flex; gap: var(--cds-gap-lg); align-items: flex-start; }
+rep("  .h291 .controls.mrow {", """  .h291 .controls.mrow label { flex-wrap: wrap; }
+  .h291 .o-head { display: flex; gap: var(--cds-gap-lg); align-items: flex-start; }
   .h291 .o-main { flex: 1 1 auto; min-width: 0; }
   .h291 .o-models { flex: 0 0 auto; display: flex; flex-direction: column; gap: 5px; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-sm) var(--cds-pad-md); margin-bottom: var(--cds-gap-sm); }
   .h291 .o-models label { display: flex; gap: var(--cds-gap-xs); align-items: center; white-space: nowrap; cursor: pointer; }
   .h291 .o-models-h { font-weight: var(--cds-font-weight-medium); color: var(--color-fg); }
   @media (max-width: 640px) { .h291 .o-head { flex-direction: column; align-items: stretch; gap: var(--cds-gap-sm); } .h291 .o-models { flex-direction: row; flex-wrap: wrap; gap: 6px 14px; align-self: stretch; } .h291 .o-models-h { flex-basis: 100%; } }
   .h291 .controls.mrow {""")
+# Every other section with a model picker: the same stacked "Models" column at the top right.
+_M = '    <div class="controls mrow"><span>Models:</span>\n'
+_cnt = 0
+while _M in src:
+    _m = src.index(_M); _e = src.index('    </div>\n', _m) + len('    </div>\n')
+    _s = max(src.rfind('</summary>\n', 0, _m) + len('</summary>\n'), src.rfind('</h2>\n', 0, _m) + len('</h2>\n'))
+    assert 0 < _m - _s < 6000, (_m, _s)
+    _labs = src[_m + len(_M):_e - len('    </div>\n')]
+    assert _labs.count('<label>') == 7, _labs.count('<label>')
+    src = src[:_s] + '    <div class="o-head">\n    <div class="o-main">\n' + src[_s:_m] + '    </div>\n    <div class="o-models" role="group" aria-label="Models to show">\n      <span class="o-models-h">Models</span>\n' + _labs + '    </div>\n    </div>\n' + src[_e:]
+    _cnt += 1
+assert _cnt == 5, _cnt
 open(sys.argv[2], 'w').write(src)
 print(len(src))
