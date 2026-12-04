@@ -540,15 +540,18 @@ src = src[:_i] + r"""  const oursChart = (el) => {
     svg.append('g').attr('transform', `translate(0,${y1})`).call(d3.axisBottom(x).ticks(nt).tickFormat(tf).tickSize(0).tickPadding(6)).call((g) => g.select('.domain').remove());
     svg.append('text').attr('class', 'lab').attr('x', W - 2).attr('y', 10).attr('text-anchor', 'end').style('font-size', '10px').text('S1 − SFT');
     const plot = svg.append('g').attr('clip-path', `url(#${cid})`);
-    let lastGroup = null;
+    let lastGroup = null, band = false;
     lines.forEach((l, i) => {
       const y = top + i * rowH + rowH / 2;
       if (l.head) {
+        band = false;
         svg.append('rect').attr('x', 0).attr('y', y - rowH / 2 + 2).attr('width', W).attr('height', rowH - 4).attr('rx', 3).style('fill', 'var(--color-border-line)').style('opacity', 0.45);
         svg.append('text').attr('class', 'lab').attr('x', 8).attr('y', y).attr('dy', '0.35em').style('font-weight', 600).style('fill', 'var(--color-fg)').text(l.head);
         lastGroup = null; return;
       }
       const r = l.r, capped = r.note === 'CAPPED';
+      // A faint band on every other row ties the label, the points and the number at the right together.
+      if ((band = !band)) svg.insert('rect', ':first-child').attr('x', 0).attr('y', y - rowH / 2).attr('width', W).attr('height', rowH).style('fill', 'var(--color-fg-muted)').style('opacity', 0.07);
       // Group separators stay inside the plot, clear of the labels.
       if (lastGroup !== null && r.group !== lastGroup) svg.append('line').attr('x1', x0 - 6).attr('x2', x1 + 6).attr('y1', y - rowH / 2).attr('y2', y - rowH / 2).style('stroke', 'var(--color-border-line)');
       lastGroup = r.group;
