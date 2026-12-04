@@ -7,6 +7,8 @@
 #     (olmo-eval refuses both), the workspace's own budget unless BUDGET is set.
 #   launch_vision.sh NAME EXPORT_DIR
 # Jobs: docs24 (chart_qa doc_qa text_vqa info_qa at max_crops=24), core (ai2d countbench_qa real_world_qa),
+#       caption (dense_caption, PixMo-Cap test, GPT-4o judge), point (pixmo_points_eval_mp, sa_co_gold_point_4k_mp),
+#       count (pixmo_count, validation), ocr (olmocr_bench, cc_ocr_multi_scene_en); default JOBS = the first four.
 #       vqa2 (vqa2, limit 5000), list (mmmu muir_bench mmiu blink mmmu_pro).
 # Env: OLMO_EVAL_DIR [/root/olmo-eval-wt-mmsft] (pushed, clean: the job runs its HEAD), OLMO_CORE_SHA [7074cf40...],
 #      WORKSPACE [ai2/olmo-instruct], PRIORITY [urgent], CLUSTER [ai2/holmes], GPUS [4], TIMEOUT [24h],
@@ -26,12 +28,16 @@ export OLMO_EVAL_EXTRA_WEKA_BUCKETS=${OLMO_EVAL_EXTRA_WEKA_BUCKETS:-olmo-3p5-pos
 BUD=(); [[ -n ${BUDGET:-} ]] && BUD=(-B "$BUDGET")
 DRY=(--yes); [[ -n ${DRY_RUN:-} ]] && DRY=(--dry-run)
 for spec in "docs24|chart_qa doc_qa text_vqa info_qa|max_crops=24|" "core|ai2d countbench_qa real_world_qa||" \
-  "vqa2|vqa2||5000" "list|mmmu muir_bench mmiu blink mmmu_pro||"; do
+  "vqa2|vqa2||5000" "list|mmmu muir_bench mmiu blink mmmu_pro||" \
+  "caption|dense_caption||" "point|pixmo_points_eval_mp sa_co_gold_point_4k_mp||" "count|pixmo_count||" \
+  "ocr|olmocr_bench cc_ocr_multi_scene_en||"; do
   IFS='|' read -r tag tasks kw limit <<< "$spec"
   [[ " $JOBS " == *" $tag "* ]] || continue
   args=()
   for t in $tasks; do args+=(-t "$t"); [[ -n $limit ]] && args+=(-o "limit=$limit"); done
   prov=(); for k in $kw; do prov+=(-o "provider.kwargs.$k"); done
+  # dense_caption's GPT-4o judge needs an OpenAI key (Beaker secret, the user's own).
+  SEC=(); [[ $tag == caption ]] && SEC=(--secret-env "${OPENAI_SECRET:-jasonr_OPENAI_API_KEY}:OPENAI_API_KEY")
   log=$(mktemp)
   (cd "$OE" && PYTHONPATH=$OE/src "${OLMO_EVAL_PY:-/root/olmo-eval/.venv/bin/python}" -c "from olmo_eval.cli import main; main()" \
     beaker launch -n "$NAME-$tag" -m "$MODEL" "${args[@]}" \
@@ -42,7 +48,7 @@ for spec in "docs24|chart_qa doc_qa text_vqa info_qa|max_crops=24|" "core|ai2d c
     -c "$CLUSTER" --gpus "$GPUS" -p "$PRIORITY" --min-runtime "$MIN_RUNTIME" -T "$TIMEOUT" \
     -w "$WORKSPACE" "${BUD[@]}" -g "$GROUP" \
     --env OLMO_EVAL_PROVIDER_INIT_TIMEOUT=3600 --env OMP_NUM_THREADS=8 \
-    --no-save-requests --no-follow "${DRY[@]}") > "$log" 2>&1
+    "${SEC[@]}" --no-save-requests --no-follow "${DRY[@]}") > "$log" 2>&1
   rc=$?
   id=$(sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -oE '01[A-Z0-9]{24}' | head -1)
   echo "$tag ${id:-NONE} rc=$rc log=$log"
