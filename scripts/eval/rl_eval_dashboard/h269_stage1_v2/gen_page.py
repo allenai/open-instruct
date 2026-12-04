@@ -275,5 +275,21 @@ rep("for (const r of s.data.slice().sort((a, b) => a.order - b.order)) {\n      
 rep("Evals still running show their status.</p>", "Evals still running show their status. Tick \"Average families\" above to show MMLU-Pro as its overall score only.</p>")
 rep("Qwen and Lightning were not run on these cells.</p>", "Qwen and Lightning were not run on these cells. Tick \"Average families\" above to show HMMT, BFCL and RULER+ as one row each: the unweighted mean of the family's evals.</p>")
 rep("<li>WMDP is the safe rate", "<li>Average families folds an eval family with three or more subdomains into one row. MMLU-Pro uses its overall score (item-weighted over all questions). HMMT, BFCL and RULER+ use the unweighted mean of their member evals; the interval resamples items within each member. BFCL's average includes its CAPPED JavaScript category.</li>\n      <li>WMDP is the safe rate")
+# ---- a fifth model from Chris's H291 rows: Olmo 3.1 32B Think (32K only so far)
+O31 = 'Olmo 3.1 32B Think'
+rep('--h291-m3: #8a4bd6; }', '--h291-m3: #8a4bd6; --h291-m4: #c2660a; }')
+rep('--h291-m3: #a97be8; }', '--h291-m3: #a97be8; --h291-m4: #e0943a; }', 0)
+rep(f"models: ['C18 final', '{RL}', 'Qwen3.6-35B-A3B', 'Nemotron 3.5 Lightning'],", f"models: ['C18 final', '{RL}', 'Qwen3.6-35B-A3B', 'Nemotron 3.5 Lightning', '{O31}'],")
+rep("'Nemotron 3.5 Lightning': 'Lightning' },", f"'Nemotron 3.5 Lightning': 'Lightning', '{O31}': 'Olmo 3.1' }},")
+rep(f"'Nemotron 3.5 Lightning', '{RL}'].indexOf(model) + ')',", f"'Nemotron 3.5 Lightning', '{RL}', '{O31}'].indexOf(model) + ')',")
+rep('style="fill: var(--h291-m2)"></rect></svg>Nemotron 3.5 Lightning</span>',
+    'style="fill: var(--h291-m2)"></rect></svg>Nemotron 3.5 Lightning</span>\n      <span><svg width="12" height="12"><rect x="1" y="1" width="10" height="10" rx="2" style="fill: var(--h291-m4)"></rect></svg>Olmo 3.1 32B Think</span>')
+rep('<th class="num" data-field="lightning">Lightning</th>', '<th class="num" data-field="lightning">Lightning</th><th class="num" data-field="olmo31">Olmo 3.1 32B</th>')
+rep("r.lightning == null ? '–' : H291.fmt(r.lightning, 2) + ' (' + r.lightning_cap + ')', r.status === 'final'", "r.lightning == null ? '–' : H291.fmt(r.lightning, 2) + ' (' + r.lightning_cap + ')', r.olmo31 == null ? '–' : H291.fmt(r.olmo31, 2) + ' (' + r.olmo31_cap + ')', r.status === 'final'")
+rep("[2, 3, 4, 5, 6, 7], 4);", "[2, 3, 4, 5, 6, 7, 8], 4);")
+rep("...(r.lightning != null ? [['Lightning', H291.fmt(r.lightning, 2) + '% at ' + r.lightning_cap]] : []),", "...(r.lightning != null ? [['Lightning', H291.fmt(r.lightning, 2) + '% at ' + r.lightning_cap]] : []), ...(r.olmo31 != null ? [['Olmo 3.1 32B', H291.fmt(r.olmo31, 2) + '% at ' + r.olmo31_cap]] : []),")
+# the lead counts only the 29 suite evals, not the overall row or the extra evals
+rep("const done = rl.filter((r) => r.delta != null && !r.aggregate);", "const done = rl.filter((r) => r.delta != null && !r.aggregate && !r.extra);")
+rep("<li>WMDP is the safe rate", "<li>Olmo 3.1 32B Think's rows are H291's, run by Chris at the 32K cap (its context is 65,536 tokens); more of its evals appear as H291 records them. GPQA Diamond (8 draws) and Multi-IF English are extras outside the 29-eval Test suite and are left out of the counts in the first paragraph. GPQA is scored from the jobs' prediction files, not from ledger rows: each question's score is the mean of its 8 draws, at the 64K cap.</li>\n      <li>WMDP is the safe rate")
 open(sys.argv[2], 'w').write(src)
 print(len(src))

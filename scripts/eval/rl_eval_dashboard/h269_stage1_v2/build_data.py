@@ -1,18 +1,20 @@
 """Build the stage-1 test-suite dashboard's data files from the ledger records.
 
-Usage: python3 build_data.py <ledger checkout> <chris scores.json> <chris published.json> <status.json> <out dir>
+Usage: python3 build_data.py <ledger checkout> <chris scores.json> <chris published.json> <status.json> <out dir> [extras.json]
 """
 import gzip, json, sys, collections, datetime
 import numpy as np
 
 LEDGER, CHRIS, PUB, STATUS, OUT = sys.argv[1:6]
+EXTRAS = sys.argv[6] if len(sys.argv) > 6 else None  # rows scored outside the ledger (gpqa.py)
 RNG = np.random.default_rng(0)
 B = 2000
 RL = "Stage-1 RL (u373)"
 ARMS = {("H269", "c18"): "C18 final", ("H287", "s1-end"): RL,
         ("H291", "peer-qwen3.6-35b-a3b"): "Qwen3.6-35B-A3B",
-        ("H291", "peer-nvidia-nemotron-3.5-lightning-30b-a3b-bf16"): "Nemotron 3.5 Lightning"}
-MODELS = ["C18 final", RL, "Qwen3.6-35B-A3B", "Nemotron 3.5 Lightning"]
+        ("H291", "peer-nvidia-nemotron-3.5-lightning-30b-a3b-bf16"): "Nemotron 3.5 Lightning",
+        ("H291", "peer-olmo-3.1-32b-think"): "Olmo 3.1 32B Think"}
+MODELS = ["C18 final", RL, "Qwen3.6-35B-A3B", "Nemotron 3.5 Lightning", "Olmo 3.1 32B Think"]
 CAPS = {32768: "32K", 65536: "64K", 131072: "128K"}
 
 chris = json.load(open(CHRIS))["rows"]
@@ -67,12 +69,17 @@ for (hyp, arm, task, metric), r in latest.items():
     kind = "cap" if metric.startswith("cap_hit@") else "noans" if metric == "no_answer_rate" else "score"
     c[kind] = r
 
+if EXTRAS:
+    ex = json.load(open(EXTRAS)); meta.update(ex["meta"])
+    for c in ex["cells"]:
+        cells[(c["model"], c["spec"], c["budget"])] = {"score": {"value": c["value"], "n": c["n"], "eval": c["eval_id"], "vecdata": c["vec"]}, "cap": {"value": c["cap_hit"]}}
+
 scores, vecs = [], {}
 for (model, spec, budget), c in cells.items():
     if "score" not in c:
         continue
     m = meta[spec]; r = c["score"]
-    v = vec(r["per_example"]); vecs[(model, spec, budget)] = v
+    v = r["vecdata"] if "vecdata" in r else vec(r["per_example"]); vecs[(model, spec, budget)] = v
     lo, hi = ci(list(v.values()))
     scores.append({"id": f"{model} | {m['eval']} | {CAPS[budget]}", "model": model, **m, "budget": budget, "cap": CAPS[budget],
                    "score": round(r["value"] * 100, 2), "cap_hit": round(c["cap"]["value"] * 100, 2) if "cap" in c else None,
@@ -131,8 +138,8 @@ for spec, m in sorted(meta.items(), key=lambda kv: kv[1]["order"]):
     def best(model):
         rs = [r for r in scores if r["model"] == model and r["spec"] == spec]
         return max(rs, key=lambda r: r["budget"]) if rs else None
-    q, l = best("Qwen3.6-35B-A3B"), best("Nemotron 3.5 Lightning")
-    row = {"id": m["eval"], **m, "status": pend(spec) or ("final" if common else "not run"),
+    q, l, o = best("Qwen3.6-35B-A3B"), best("Nemotron 3.5 Lightning"), best("Olmo 3.1 32B Think")
+    row = {"id": m["eval"], **m, "status": pend(spec) or ("final" if common else "not run"), "olmo31": o and o["score"], "olmo31_cap": o and o["cap"],
            "qwen": q and q["score"], "qwen_cap": q and q["cap"], "lightning": l and l["score"], "lightning_cap": l and l["cap"]}
     if common:
         b = common[-1]
@@ -166,8 +173,8 @@ for model in MODELS:
 if RL in ovec and "C18 final" in ovec:
     lo, hi, paired, _ = diff_ci(ovec["C18 final"], ovec[RL])
     g = lambda m: next((r for r in scores if r["model"] == m and r["eval"] == OV), None)
-    a, z, q, l = g("C18 final"), g(RL), g("Qwen3.6-35B-A3B"), g("Nemotron 3.5 Lightning")
-    rl.append({"id": OV, "spec": a["spec"], "eval": OV, "group": "MMLU-Pro", "unit": "%", "order": 6.5, "status": "final", "aggregate": True,
+    a, z, q, l, o = g("C18 final"), g(RL), g("Qwen3.6-35B-A3B"), g("Nemotron 3.5 Lightning"), g("Olmo 3.1 32B Think")
+    rl.append({"id": OV, "olmo31": o and o["score"], "olmo31_cap": o and o["caps_used"], "spec": a["spec"], "eval": OV, "group": "MMLU-Pro", "unit": "%", "order": 6.5, "status": "final", "aggregate": True,
                "qwen": q and q["score"], "qwen_cap": q and q["caps_used"], "lightning": l and l["score"], "lightning_cap": l and l["caps_used"],
                "cap": "mixed", "c18": a["score"], "rl": z["score"], "delta": round(z["score"] - a["score"], 2), "delta_lo": lo, "delta_hi": hi, "paired": paired,
                "c18_cap_hit": None, "rl_cap_hit": None, "items": z["items"], "clear": bool(lo > 0 or hi < 0)})
@@ -175,8 +182,11 @@ if RL in ovec and "C18 final" in ovec:
 scores.sort(key=lambda r: (r["order"], MODELS.index(r["model"]), r["budget"] or 0))
 print("MMLU-Pro overall", [(r["model"], r["score"], r["score_lo"], r["score_hi"], r["caps_used"], r["items"]) for r in scores if r["eval"] == OV], [(r["delta"], r["delta_lo"], r["delta_hi"]) for r in rl if r["eval"] == OV])
 
+SUITE = {r["spec"] for r in chris}
 for rows_ in (scores, rl, gains):
     for r_ in rows_:
+        if not r_.get("aggregate") and r_.get("spec") not in SUITE:
+            r_["extra"] = True
         if str(r_.get("spec", "")).startswith("mmlu_pro"):
             r_["family"] = "MMLU-Pro"
 
