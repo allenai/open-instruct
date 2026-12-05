@@ -17,8 +17,8 @@
 
 Ported from NVIDIA-NeMo/Gym 002793c92278e73869fbba9e1eac18ee3d6214aa,
 resources_servers/math_with_judge/app.py and nemo_gym/verification/judge.py.
-Symbolic Math-Verify runs first; on symbolic mismatch with a non-empty boxed
-candidate, an LLM equivalence judge evaluates both (expected, candidate) and
+Symbolic Math-Verify runs first. On a mismatch or uncertain reference coverage
+with a non-empty boxed candidate, an LLM equivalence judge evaluates (expected, candidate) and
 (candidate, expected) orders and awards 1.0 iff both return [[A=B]].
 """
 
