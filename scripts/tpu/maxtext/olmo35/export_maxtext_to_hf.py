@@ -1,6 +1,6 @@
 """Export a MaxText `olmoe3` (Olmo 3.5) parameter checkpoint to HF `Olmo3MoeForCausalLM` safetensors.
 
-  export_maxtext_to_hf.py <params dir> <reference HF dir> <out dir> [--kda-decay decay-fp32|fp32|bf16-grid]
+  export_maxtext_to_hf.py <params dir> <reference HF dir> <out dir> [--kda-decay MODE] [--router-dtype bf16|fp32]
 
 <params dir> is either to_maxtext's layout (…/0/items, tree under params/params) or a Tunix SFT checkpoint's
 model_params (leaves wrapped as {"value": …}). <reference HF dir> is an OLMo-core HF export of the same
@@ -11,7 +11,7 @@ splits into q_proj | g_proj per head; wi_0 is the gate, wi_1 the up projection; 
 in scanned_blocks with the scan axis at position 1; the padded vocabulary is trimmed to the reference's.
 
 --kda-decay: an export must store the value the training forward used. Five tensors per KDA layer can be float32 in
-a MaxText forward: the decay weights A_log and dt_bias, and the q/k/v_conv1d weights. Every other tensor is bfloat16.
+a MaxText forward: the decay weights A_log and dt_bias, and the q/k/v_conv1d weights.
 
 - decay-fp32 (default, the behaviour before this option): A_log and dt_bias are float32 masters; the convolution
   weights are rounded to bfloat16. For a forward with float32 decay weights and bfloat16 convolution weights:
@@ -19,9 +19,12 @@ a MaxText forward: the decay weights A_log and dt_bias, and the q/k/v_conv1d wei
 - fp32: all five are float32 masters. For a checkpoint whose forward used them in float32: pre_train.train
   (pretraining, midtraining, the Small joint SFT), which leaves small tensors in float32, with
   kda_conv_in_compute_dtype false.
-- bf16-grid: every value is rounded to the bfloat16 grid; A_log and dt_bias are stored as float32 holding the rounded
+- bf16-grid: every KDA value is rounded to the bfloat16 grid; A_log and dt_bias are stored as float32 holding the rounded
   value, the convolution weights as bfloat16. For a Tunix SFT checkpoint trained with
   MAXTEXT_FORWARD_BF16_ALL_PARAMS=1, whose forward saw every weight rounded to bfloat16.
+
+--router-dtype: use fp32 for a forward that keeps the MoE router gate in float32, including the Small joint SFT.
+Use bf16 (the default) for a forward that rounds the gate. All remaining weights are stored as bfloat16.
 """
 
 import argparse
@@ -46,6 +49,9 @@ parser.add_argument(
     default="decay-fp32",
     help="which KDA weights keep float32 masters, by what the training forward used: decay-fp32 (default) A_log and "
     "dt_bias; fp32 those and the q/k/v_conv1d weights; bf16-grid none (all rounded to the bfloat16 grid)",
+)
+parser.add_argument(
+    "--router-dtype", choices=("bf16", "fp32"), default="bf16", help="MoE gate precision in the training forward"
 )
 args = parser.parse_args()
 src, ref, out = args.params_dir, args.reference_hf_dir, os.path.abspath(args.out_dir)
@@ -170,6 +176,9 @@ for name, value in hf.items():
         # Always a float32 container; bf16-grid stores the value the bfloat16-rounding forward used.
         if args.kda_decay == "bf16-grid":
             tensor = tensor.to(torch.bfloat16).to(torch.float32)
+    elif name.endswith(".mlp.router.gate.weight"):
+        if args.router_dtype == "bf16":
+            tensor = tensor.to(torch.bfloat16)
     elif not (name.endswith(CONVS) and args.kda_decay == "fp32"):
         tensor = tensor.to(torch.bfloat16)
     tensors[name] = tensor
@@ -182,4 +191,4 @@ for f in os.listdir(ref):
         shutil.copy(os.path.join(ref, f), os.path.join(out, f))
     elif f == "chat_templates":
         shutil.copytree(os.path.join(ref, f), os.path.join(out, f))
-print(f"wrote {len(tensors)} tensors to {out} (--kda-decay {args.kda_decay})")
+print(f"wrote {len(tensors)} tensors to {out} (--kda-decay {args.kda_decay} --router-dtype {args.router_dtype})")
