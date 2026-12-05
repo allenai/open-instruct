@@ -38,7 +38,7 @@ import requests
 from open_instruct import judge_utils, logger_utils
 from open_instruct.answer_utils import extract_final_answer
 from open_instruct.miles.infrastructure import infra_timeouts
-from open_instruct.miles.rewards import abstention, judge_registry, judging, math_with_judge, service
+from open_instruct.miles.rewards import abstention, judge_registry, judging, math_with_judge, pilot_rubrics, service
 
 logger = logger_utils.setup_logger(__name__)
 
@@ -243,7 +243,9 @@ class JudgeResponseError(RuntimeError):
         self.diagnostics = diagnostics or {}
 
 
-def _request(config: GeneralJudgeConfig, prompt: str, system_prompt: str | None = None) -> str:
+def _request(
+    config: GeneralJudgeConfig, prompt: str, system_prompt: str | None = None, regex: str | None = None
+) -> str:
     try:
         if config.check_context:
             count = count_prompt_tokens(config, prompt, system_prompt=system_prompt)
@@ -262,6 +264,7 @@ def _request(config: GeneralJudgeConfig, prompt: str, system_prompt: str | None 
                 "temperature": config.temperature,
                 "max_tokens": config.max_tokens,
                 "seed": config.seed,
+                **({"regex": regex} if regex is not None else {}),
             },
             headers={"Authorization": f"Bearer {config.api_key}", "Content-Type": "application/json"},
             timeout=config.timeout,
@@ -506,6 +509,75 @@ async def _score_math_with_judge(
     return score
 
 
+async def _score_criteria(config, metadata, name, checks, answer, binding, rubric_sha256, policy):
+    """Grade each check with the shared judge executor and retain its expected polarity."""
+    started = time.monotonic()
+    executor = _get_executor(config.max_concurrent_calls)
+    loop = asyncio.get_running_loop()
+    diagnostics = {
+        "kind": "general_judge",
+        "rubric_profile": pilot_rubrics.CRITERIA_PROFILE,
+        "rubric_sha256": rubric_sha256,
+        "binding": binding,
+        "model": config.model,
+        "checks": [],
+    }
+    metadata.setdefault("verifier_diagnostics", {})[name] = diagnostics
+    for check in checks:
+        prompt = pilot_rubrics.request_body(check["content"], answer)
+        evidence = {
+            "uid": check.get("uid"),
+            "expected": check["pass_criteria"],
+            "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+            "failed_attempts": [],
+        }
+        diagnostics["checks"].append(evidence)
+        constrained = False
+        for attempt in range(3):
+            try:
+                request_args = (prompt, pilot_rubrics.SYSTEM_PROMPT)
+                if constrained:
+                    request_args += (pilot_rubrics.VERDICT_PATTERN,)
+                request_config = replace(config, max_tokens=min(config.max_tokens, 32)) if constrained else config
+                reply = await loop.run_in_executor(executor, _request, request_config, *request_args)
+                try:
+                    evidence["verdict"] = pilot_rubrics.read_verdict(reply)
+                except ValueError as error:
+                    raise JudgeResponseError(
+                        str(error), {"raw_reply": reply[:4096], "invalid_verdict": True}
+                    ) from error
+                break
+            except RuntimeError as error:
+                evidence["failed_attempts"].append(
+                    {
+                        "attempt": attempt + 1,
+                        "constrained": constrained,
+                        "error": str(error),
+                        **getattr(error, "diagnostics", {}),
+                    }
+                )
+                if attempt == 2 or isinstance(error, JudgeContextOverflow):
+                    diagnostics.update(status="judge_error", elapsed_seconds=time.monotonic() - started)
+                    if policy == "zero" and isinstance(error, JudgeResponseError):
+                        diagnostics["fallback_reward"] = 0.0
+                        return 0.0
+                    raise
+                if (
+                    not constrained
+                    and isinstance(error, JudgeResponseError)
+                    and (
+                        error.diagnostics.get("invalid_verdict") or error.diagnostics.get("finish_reason") == "length"
+                    )
+                ):
+                    constrained = True
+                    evidence["used_constrained_decoding"] = True
+                else:
+                    await asyncio.sleep(2**attempt)
+    score = float(all(check["expected"] == check["verdict"] for check in diagnostics["checks"]))
+    diagnostics.update(status="ok", score=score, elapsed_seconds=time.monotonic() - started)
+    return score
+
+
 async def general_judge_score(
     args: Any, sample: Any, *, name: str, target: Any, prediction: str | None = None, extract_answer: bool = True
 ) -> float:
@@ -555,6 +627,19 @@ async def general_judge_score(
             policy=policy,
             prompt_opens_reasoning=prompt_opens_reasoning,
         )
+    if parser == pilot_rubrics.BOXED_KIND and prompt is None:
+        metadata.setdefault("verifier_diagnostics", {})[name] = {
+            "kind": pilot_rubrics.BOXED_KIND,
+            "status": "ok",
+            "verdict": "no_boxed_answer",
+            "judge_called": False,
+            "rubric_sha256": rubric_sha256,
+            "rubric_profile": pilot_rubrics.BOXED_PROFILE,
+        }
+        return 0.0
+    if parser == pilot_rubrics.CRITERIA_KIND:
+        answer = extract_final_answer(prediction) if extract_answer else prediction
+        return await _score_criteria(config, metadata, name, target, answer, binding, rubric_sha256, policy)
     # Explicit abstention makes no judge request, so it is deliberately excluded
     # from general_judge request/error metrics. rubric_profile links both paths.
     if parser == abstention.KIND and abstention.is_abstention(prediction):
@@ -577,7 +662,7 @@ async def general_judge_score(
         try:
             executor = _get_executor(config.max_concurrent_calls)
             content = await asyncio.get_running_loop().run_in_executor(executor, _request, config, prompt)
-            if parser == "yes-no":
+            if parser in ("yes-no", pilot_rubrics.BOXED_KIND):
                 reasoning, score = parse_web_instruct_judge_response(content)
             elif parser == abstention.KIND:
                 try:
