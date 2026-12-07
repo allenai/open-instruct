@@ -9,7 +9,8 @@
 # Jobs: docs24 (chart_qa doc_qa text_vqa info_qa at max_crops=24), core (ai2d countbench_qa real_world_qa),
 #       caption (dense_caption, PixMo-Cap test, GPT-4o judge), point (pixmo_points_eval_mp, sa_co_gold_point_4k_mp),
 #       count (pixmo_count, validation), ocr (olmocr_bench, cc_ocr_multi_scene_en); default JOBS = the first four.
-#       vqa2 (vqa2, limit 5000), list (mmmu muir_bench mmiu blink mmmu_pro).
+#       vqa2 (vqa2, limit 5000), list (mmmu muir_bench mmiu blink mmmu_pro); single-task jobs tagged by task name:
+#       pixmo_points_eval_mp, sa_co_gold_point_4k_mp, olmocr_bench, cc_ocr_multi_scene_en.
 # Env: OLMO_EVAL_DIR [/root/olmo-eval-wt-mmsft] (pushed, clean: the job runs its HEAD), OLMO_CORE_SHA [7074cf40...],
 #      WORKSPACE [ai2/olmo-instruct], PRIORITY [urgent], CLUSTER [ai2/holmes], GPUS [4], TIMEOUT [24h],
 #      MIN_RUNTIME [24h], GROUP, BUDGET, JOBS [docs24 core vqa2 list], DRY_RUN=1.
@@ -30,7 +31,9 @@ DRY=(--yes); [[ -n ${DRY_RUN:-} ]] && DRY=(--dry-run)
 for spec in "docs24|chart_qa doc_qa text_vqa info_qa|max_crops=24|" "core|ai2d countbench_qa real_world_qa||" \
   "vqa2|vqa2||5000" "list|mmmu muir_bench mmiu blink mmmu_pro||" \
   "caption|dense_caption||" "point|pixmo_points_eval_mp sa_co_gold_point_4k_mp||" "count|pixmo_count||" \
-  "ocr|olmocr_bench cc_ocr_multi_scene_en||"; do
+  "ocr|olmocr_bench cc_ocr_multi_scene_en||" \
+  "pixmo_points_eval_mp|pixmo_points_eval_mp||" "sa_co_gold_point_4k_mp|sa_co_gold_point_4k_mp||" \
+  "olmocr_bench|olmocr_bench||" "cc_ocr_multi_scene_en|cc_ocr_multi_scene_en||"; do
   IFS='|' read -r tag tasks kw limit <<< "$spec"
   [[ " $JOBS " == *" $tag "* ]] || continue
   args=()
