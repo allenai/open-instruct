@@ -11,15 +11,16 @@
 #       count (pixmo_count, validation), ocr (olmocr_bench, cc_ocr_multi_scene_en); default JOBS = the first four.
 #       vqa2 (vqa2, limit 5000), list (mmmu muir_bench mmiu blink mmmu_pro); single-task jobs tagged by task name:
 #       pixmo_points_eval_mp, sa_co_gold_point_4k_mp, olmocr_bench, cc_ocr_multi_scene_en.
-# Env: OLMO_EVAL_DIR [/root/olmo-eval-wt-mmsft] (pushed, clean: the job runs its HEAD), OLMO_CORE_SHA [7074cf40...],
+# Env: OLMO_EVAL_DIR [/root/olmo-eval-wt-mmsft]: a clean checkout of allenai/olmo-eval jasonr/olmo-core-vlm-olmo35
+#      (PR #458; pushed, clean: the job runs its HEAD), OLMO_CORE_SHA [fb5e3031: OLMo-core #942 head],
 #      WORKSPACE [ai2/olmo-instruct], PRIORITY [urgent], CLUSTER [ai2/holmes], GPUS [4], TIMEOUT [24h],
 #      MIN_RUNTIME [24h], GROUP, BUDGET, JOBS [docs24 core vqa2 list], DRY_RUN=1.
 # Prints "<tag> <experiment id>" per launched job.
 set -uo pipefail
 NAME=${1:?usage: launch_vision.sh NAME EXPORT_DIR}; MODEL=${2:?}; MODEL=${MODEL%/}
 OE=${OLMO_EVAL_DIR:-/root/olmo-eval-wt-mmsft}
-OLMO_CORE_SHA=${OLMO_CORE_SHA:-7074cf408a157b71c5c74fbc749c4a757e047367}
-WORKSPACE=${WORKSPACE:-ai2/olmo-instruct}; PRIORITY=${PRIORITY:-urgent}; CLUSTER=${CLUSTER:-ai2/holmes}
+OLMO_CORE_SHA=${OLMO_CORE_SHA:-fb5e30318a4d55bf1c87d0618bb5d11480d31f24}  # OLMo-core #942 head with #997/#998 (cached decoding for Small)
+WORKSPACE=${WORKSPACE:-ai2/olmo-instruct}; PRIORITY=${PRIORITY:-urgent}; CLUSTER=${CLUSTER:-ai2/holmes}  # holmes only: each worker holds the whole bf16 model (~146 GB) on one GPU (B300); 80 GB H100s (jupiter) OOM
 GPUS=${GPUS:-4}; TIMEOUT=${TIMEOUT:-24h}; MIN_RUNTIME=${MIN_RUNTIME:-8h}  # holmes caps min_runtime at 8h
 GROUP=${GROUP:-olmo35-mmsft-eval}
 JOBS=${JOBS:-docs24 core vqa2 list}
