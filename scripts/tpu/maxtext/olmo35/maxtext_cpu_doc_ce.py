@@ -19,16 +19,15 @@ import sys
 import time
 
 os.environ.setdefault("JAX_PLATFORMS", "cpu")
+import importlib.abc
+import importlib.machinery
+import types
+
 import jax
 import jax.numpy as jnp
 import numpy as np
 import tensorstore as ts
 from jax.sharding import Mesh
-
-import types
-
-import importlib.abc
-import importlib.machinery
 
 
 # MaxText imports tokamax's GPU/TPU kernels (Triton attention, splash attention) at module load, and released tokamax
@@ -68,11 +67,11 @@ class _TokamaxStubFinder(importlib.abc.MetaPathFinder, importlib.abc.Loader):
 
 sys.meta_path.insert(0, _TokamaxStubFinder())
 
-from maxtext.configs import pyconfig
-from maxtext.layers import quantizations
-from maxtext.models import models, olmoe3
-from maxtext.utils import maxtext_utils
-from maxtext.utils.globals import MAXTEXT_PKG_DIR
+from maxtext.configs import pyconfig  # noqa: E402  (stubs installed before import)
+from maxtext.layers import quantizations  # noqa: E402  (stubs installed before import)
+from maxtext.models import models, olmoe3  # noqa: E402  (stubs installed before import)
+from maxtext.utils import maxtext_utils  # noqa: E402  (stubs installed before import)
+from maxtext.utils.globals import MAXTEXT_PKG_DIR  # noqa: E402  (stubs installed before import)
 
 jax.config.update("jax_default_matmul_precision", "highest")
 
@@ -145,7 +144,9 @@ def fill(path, leaf):
     if keys and keys[-1] == "value":  # the NNX variable wrapper (a module can be named "value" too)
         keys = keys[:-1]
     name = "params.params." + ".".join(str(k) for k in keys)
-    arr = ts.open({"driver": "zarr", "kvstore": {"driver": "file", "path": os.path.join(items, name)}}, context=ctx).result()
+    arr = ts.open(
+        {"driver": "zarr", "kvstore": {"driver": "file", "path": os.path.join(items, name)}}, context=ctx
+    ).result()
     a = np.asarray(arr.read().result(), dtype=np.float32)
     assert a.shape == tuple(leaf.shape), (name, a.shape, leaf.shape)
     n_loaded += 1
@@ -175,10 +176,13 @@ with olmoe3.emo_eval_pools():
         pos = (np.arange(S) * seg[0]).astype(np.int32)[None]
         w = weights[i : i + 1].astype(np.float32) * seg  # label mask of each token (padding 0)
         w_at = np.concatenate([w[:, 1:], np.zeros((1, 1), np.float32)], 1)  # position t carries target t+1's weight
-        ls = float(doc_loss(params, jnp.asarray(tokens[i : i + 1]), jnp.asarray(seg), jnp.asarray(pos), jnp.asarray(w_at))[0])
+        ls = float(
+            doc_loss(params, jnp.asarray(tokens[i : i + 1]), jnp.asarray(seg), jnp.asarray(pos), jnp.asarray(w_at))[0]
+        )
         wt = float(w[0, 1:L].sum())
         res.append({"doc": i, "len": L, "loss_sum": ls, "weight": wt, "ce": ls / max(wt, 1.0)})
         print(f"MTCE doc={i} len={L} weight={wt:.0f} ce={ls / max(wt, 1.0):.6f} ({time.time() - t1:.0f}s)", flush=True)
 tot = sum(r["loss_sum"] for r in res) / sum(r["weight"] for r in res)
-json.dump({"docs": res, "ce": tot, "items": items}, open(out_path, "w"), indent=1)
+with open(out_path, "w") as f:
+    json.dump({"docs": res, "ce": tot, "items": items}, f, indent=1)
 print(f"MTCE-TOTAL ce={tot:.6f} docs={N} weight={sum(r['weight'] for r in res):.0f}", flush=True)

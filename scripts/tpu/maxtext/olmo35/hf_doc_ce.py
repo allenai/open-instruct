@@ -48,12 +48,16 @@ if args.make_docs:
         tokens[j, : len(t)] = t
         weights[j, : len(t)] = m
     lens = np.array([len(p[2]) for p in pieces], np.int32)
-    np.savez(args.b, tokens=tokens, weights=weights, lens=lens, rows=np.array([[p[0], p[1]] for p in pieces], np.int32))
-    print(f"DOCS {args.docs} -> {args.b}: S={S} lens={lens.tolist()} supervised={[int(w[1:l].sum()) for w, l in zip(weights, lens)]}")
+    np.savez(
+        args.b, tokens=tokens, weights=weights, lens=lens, rows=np.array([[p[0], p[1]] for p in pieces], np.int32)
+    )
+    print(
+        f"DOCS {args.docs} -> {args.b}: S={S} lens={lens.tolist()} supervised={[int(w[1:n].sum()) for w, n in zip(weights, lens)]}"
+    )
     sys.exit(0)
 
-import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
+import torch  # noqa: E402  (env set before import)
+from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: E402  (env set before import)
 
 hf_dir, docs_path, out_path = args.a, args.b, args.c
 dtype = getattr(torch, args.dtype)
@@ -78,6 +82,7 @@ def _check(name):
         if not _bad and torch.is_tensor(o) and not torch.isfinite(o).all():
             _bad.append(name)
             print(f"HFCE-NONFINITE first at {name}", flush=True)
+
     return hook
 
 
@@ -108,8 +113,10 @@ out = {"docs": res, "ce": tot, "hf_dir": hf_dir, "dtype": args.dtype}
 
 if args.gen:
     tok = AutoTokenizer.from_pretrained(hf_dir)
-    json.dump(out, open(out_path, "w"), indent=1)  # CE first, in case generation fails
-    gen_cfg = json.load(open(f"{hf_dir}/generation_config.json"))
+    with open(out_path, "w") as f:  # CE first, in case generation fails
+        json.dump(out, f, indent=1)
+    with open(f"{hf_dir}/generation_config.json") as f:
+        gen_cfg = json.load(f)
     eos = gen_cfg["eos_token_id"]
     prompts = [
         [{"role": "user", "content": "What is 17 * 23? Answer briefly."}],
@@ -117,16 +124,23 @@ if args.gen:
     ]
     gens, ok = [], True
     for msgs in prompts:
-        ids = tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors="pt", return_dict=True)["input_ids"]
+        ids = tok.apply_chat_template(msgs, add_generation_prompt=True, return_tensors="pt", return_dict=True)[
+            "input_ids"
+        ]
         torch.cuda.set_device(first)
         with torch.no_grad():
-            o = model.generate(ids.to(first), max_new_tokens=args.max_new_tokens, do_sample=False, eos_token_id=eos, use_cache=True)
+            o = model.generate(
+                ids.to(first), max_new_tokens=args.max_new_tokens, do_sample=False, eos_token_id=eos, use_cache=True
+            )
         new = o[0, ids.shape[1] :].tolist()
         stopped = bool(new) and new[-1] == 100265
         ok &= stopped
         text = tok.decode(new)
         gens.append({"prompt": msgs[0]["content"], "n_new": len(new), "last": new[-1] if new else None, "text": text})
-        print(f"GEN n_new={len(new)} last={new[-1] if new else None} stopped_im_end={stopped} text={text!r}", flush=True)
+        print(
+            f"GEN n_new={len(new)} last={new[-1] if new else None} stopped_im_end={stopped} text={text!r}", flush=True
+        )
     out["gen"] = gens
     print(f"GEN-STOP {'PASS' if ok else 'FAIL'}", flush=True)
-json.dump(out, open(out_path, "w"), indent=1)
+with open(out_path, "w") as f:
+    json.dump(out, f, indent=1)

@@ -31,9 +31,12 @@ ap.add_argument("model")
 ap.add_argument("prefix")
 ap.add_argument("out_dir")
 ap.add_argument("--workspace", default="ai2/olmo-instruct")  # H263's; it holds the holmes allocation
-ap.add_argument("--no-beaker-token", action="store_true",
-                help="drop the BEAKER_TOKEN secret (olmo-eval uses it only for status reporting) when <user>_BEAKER_TOKEN "
-                "is not in the workspace")
+ap.add_argument(
+    "--no-beaker-token",
+    action="store_true",
+    help="drop the BEAKER_TOKEN secret (olmo-eval uses it only for status reporting) when <user>_BEAKER_TOKEN "
+    "is not in the workspace",
+)
 ap.add_argument("--user", default="jasonr")
 ap.add_argument("--priority", default="urgent")
 ap.add_argument("--cells", default=",".join(CELLS))
@@ -41,7 +44,8 @@ a = ap.parse_args()
 os.makedirs(a.out_dir, exist_ok=True)
 group = a.prefix.split("-")[0]
 for cell in a.cells.split(","):
-    s = open(os.path.join(a.spec_dir, f"{cell}.yaml")).read()
+    with open(os.path.join(a.spec_dir, f"{cell}.yaml")) as f:
+        s = f.read()
     old_name = re.search(r"--experiment-name, ([^,\]]+),", s).group(1)
     name = f"{a.prefix}{cell}"
     assert s.count(OLD_MODEL) == 2, (cell, s.count(OLD_MODEL))
@@ -58,7 +62,9 @@ for cell in a.cells.split(","):
         s, n = re.subn(r"\n\s+- name: BEAKER_TOKEN\n\s+secret: \S+", "", s)
         assert n == 1, (cell, n)
     s = re.sub(r"(context:\n\s+priority: )\S+", lambda m: m.group(1) + a.priority, s)
-    s = re.sub(r"^description: .*$", f"description: '{name}: H263 cell {old_name} on {a.model}'", s, count=1, flags=re.M)
+    s = re.sub(
+        r"^description: .*$", f"description: '{name}: H263 cell {old_name} on {a.model}'", s, count=1, flags=re.M
+    )
     assert "abhishekr_" not in s and old_name not in s.split("description:", 1)[1].split("\n", 1)[1]
     with open(os.path.join(a.out_dir, f"{name}.yaml"), "w") as f:
         f.write(s)
