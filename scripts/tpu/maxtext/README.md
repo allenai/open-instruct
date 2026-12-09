@@ -69,9 +69,9 @@ The patches live as commits on abhishekraok/maxtext; each image directory's `max
     the start.
 
 Runs on the earlier `e259ed61-pc16bd395` used `e259ed61..0cf54796`: prefix labels instead of `{% generation %}` blocks,
-and none of the three data fixes. Resume such a run on its own image and settings: the new image packs differently, so
-its resume skip would land elsewhere in the data, and the overlay's new `STEPS` changes the LR schedule. Start the fixed
-recipe under a new `RUN_NAME`.
+and none of the three data fixes. Resume such a run on its own image and settings (`newTag: e259ed61-pc16bd395` and, for
+`instruct-sft-4x4x8`, `STEPS=3336`): the new image packs differently, so its resume skip would land elsewhere in the
+data, and the overlay's new `STEPS` changes the LR schedule. Start the fixed recipe under a new `RUN_NAME`.
 
 ## Traps
 
