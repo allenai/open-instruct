@@ -15,11 +15,13 @@ dependencies = [
     "hf-transfer>=0.1.8",
     "litellm>=1.72.0,<1.75.2", # avoid needing backoff https://github.com/BerriAI/litellm/issues/13827
     "matplotlib>=3.9.3",
+    "math-verify[antlr4_11_0]==0.9.0",
     "multiprocess<0.70.18", # avoid AttributeError in ResourceTracker.__del__
     "nltk>=3.9.1",
     "numpy>=2",
     "ai2-olmo-core",
     "nvitop>=1.4.2",
+    "openapi-schema-validator==0.6.3",
     "packaging>=24.2",
     "peft>=0.13.2",
     "pyarrow>=20.0.0",
@@ -35,6 +37,7 @@ dependencies = [
     "transformers>=5.4.0",
     "vllm>=0.19.1; platform_system != 'Darwin'",
     "wandb==0.23.1",
+    "xmltodict==0.14.2",
     "langdetect==1.0.9",
     "immutabledict==1.2.0",
     "flash-attn>=2.8.3; platform_system != 'Darwin' and platform_machine != 'aarch64'",

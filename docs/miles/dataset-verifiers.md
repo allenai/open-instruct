@@ -22,10 +22,30 @@ configuration errors or unexpected failures; a backend configured to raise still
 raises. Local validation timeouts retain their existing zero-with-diagnostics
 contract and are not service failures.
 
+## Verifier dependencies
+
+The standard MILES application image includes these task-verifier dependencies.
+The additional ReasoningGym/RDKit libraries are pinned in
+`runtime/miles/task-verifier-requirements.txt`; XML/schema dependencies are pinned
+in `runtime/miles/verifier-requirements.txt`. Image builds exercise the installed
+graders, and existing image digests must be rebuilt to acquire dependency updates.
+
+The complete-test HTTP client is shipped in
+`open_instruct.code_utils.execution_client`. It requires no private service
+package or GitHub build credential. For runtime authentication, configure only a
+Beaker secret name under `[launch.secrets]`:
+
+```toml
+[launch.secrets]
+CODE_EXECUTION_TOKEN = "your-code-execution-beaker-secret"
+```
+
+Beaker injects the token value at runtime; never put it in an image, dataset row
+or verifier configuration. See [launching](launching.md#task-grader-dependencies).
+
 ## Structured output sources
 
-Install `scripts/data/rl_readiness/requirements.txt` in the training
-image before using optional dataset verifiers. Registry factory
+Registry factory
 `open_instruct.miles.rewards.structured_outputs.StructuredOutputVerifier` accepts
 a target with `format` (`json`, `yaml`, `toml`, `xml`, `csv`), `schema`, an explicit
 `schema_policy` (`as_declared` or `nemo_strict_v1`), and optional `coerce_types`.
@@ -133,9 +153,9 @@ deadline, with `status: timeout`, `failure_policy: zero`, `error`, and
 Other worker/configuration errors remain fatal. Diagnostics consistently identify
 `calendar_v1` or `nemo_if_v1`, with `status: completed` for ordinary scores.
 
-Before training, qualify every prepared row through
-[`scripts/data/rl_readiness/qualify.py`](https://github.com/allenai/open-instruct/blob/main/scripts/data/rl_readiness/qualify.py).
-It invokes the actual registered reward on each row's positive, negative, empty,
+Before training, qualify every prepared row with the
+[RL Data Workbench](https://github.com/allenai/rl-data-workbench) readiness tools.
+They invoke this runtime's registered reward on each row's positive, negative, empty,
 and truncated controls. Target errors defer the row, and timeout fallbacks cannot
 pass qualification. Use only the resulting qualified catalog; this guarantee
 applies to those rows, not to the entire raw dataset. The generic run-data IF

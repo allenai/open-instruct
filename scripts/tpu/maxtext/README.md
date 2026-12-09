@@ -15,6 +15,9 @@ allenai/open-instruct#1933. It matches open-instruct's OLMo-core SFT:
 | `k8s/instruct-sft-4x4x8/` | Overlay: the Olmo 3 7B Instruct SFT recipe on one reserved `4x4x8` slice (128 chips) at 32,768 tokens. |
 | `k8s/olmo35-sft-4x4x8/` | Overlay: the Olmo 3.5 tiny SFT recipe (16 rows of 65,536 tokens, 11,768 steps) on one `4x4x8` slice. Start here: it is the cheapest per chip-hour. |
 | `k8s/olmo35-sft-8x8x8/` | Overlay: the same budget at 64 rows and 2,942 steps on one `8x8x8` (512 chips), for when no `4x4x8` is free. ~1.09x the chip-hours, ~3.6x sooner (projected); its data order differs, so compare it only with a same-slice control. |
+| `olmo35-small-sft/train.sh` | Olmo 3.5 Small text SFT in one command, on any TPU slice: the release recipe (C18's trainer and config) on a prepacked stream, with `--stream`, `--epochs`, `--base`, `--chips` and `--mesh`. See `docs/algorithms/tpu_sft_guide.md`. |
+| `olmo35-small-sft/prepare.py` | Chat parquet and an epoch count into the stream `train.sh` reads, with C18's own tokenization and packing (CPU only). |
+| `k8s/olmo35-small-sft-8x8x48/` | Overlay: Olmo 3.5 Small text SFT on the 3K (`8x8x48`, 3,072 chips), 96 rows of 65,536 tokens on data24 x FSDP4 x EP32: the ledger's H269 render of H262's causal r1. Its own launcher (`train_sft_perf.sh`, `perf_wrapper.py`) fetches MaxText at launch from the fork commit in `maxtext_source`, with no patch step: a MaxText change is a fork commit plus a bump of that file. |
 | `k8s/watch_jobset.sh` | Waits for a JobSet and saves every pod's log. |
 | `data/` | `build_full_dolci.py` writes Dolci-Instruct-SFT as globally shuffled parquet shards. `count_tokens.py` sizes a run. |
 | `export_hf.sh` | MaxText checkpoint to HF, with the base model's `config.json` and the training tokenizer. |
@@ -24,7 +27,7 @@ allenai/open-instruct#1933. It matches open-instruct's OLMo-core SFT:
 
 Copy an overlay, give the JobSet and ConfigMaps unique names, and set a unique `RUN_NAME` before applying it with
 `kubectl apply -k <overlay>`. The templates refuse to launch with `RUN_NAME=CHANGE_ME`, so a new run cannot
-accidentally reuse the historical reference run's checkpoint directory. The Olmo 3.5 overlays pin the restore-fix image for resumes.
+accidentally reuse the historical reference run's checkpoint directory. The Olmo 3.5 Tiny overlays pin the restore-fix image for resumes.
 Every `k8s/*/train_sft.sh` copy must stay identical; check with
 `for f in k8s/*/train_sft.sh; do diff -q k8s/olmo3-sft/train_sft.sh $f; done` after editing one.
 
@@ -59,7 +62,7 @@ The patches live as commits on abhishekraok/maxtext; each image directory's `max
 - **HF export shape table for Olmo 3** (AI-Hypercomputer/maxtext#5587). MaxText's exported `config.json` is still wrong, so `export_hf.sh` replaces it with the base model's.
 - **SFT data fixes**, the three the Olmo 3.5 images carry (cherry-picked from `51f8cc4b..9f55e7b6`):
   - *EOS in the loss.* Olmo's BOS is its EOS, and MaxText dropped every target equal to BOS, so SFT never learned to stop.
-  - *Only trained rows are loaded.* With a fractional per-device batch (the `4x4x8` overlay's 0.25), hosts packed rows
+  - *Only trained rows are loaded.* With a fractional per-device batch (`k8s/instruct-sft-4x4x8`'s 0.25), hosts packed rows
     the loss then dropped: a run trained on half of each pass and ran dry at step 2,464.
   - *Resume skips trained batches.* MaxText's data hooks bypassed Tunix's skip, so a resumed run replayed the data from
     the start.

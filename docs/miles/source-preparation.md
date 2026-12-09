@@ -58,10 +58,11 @@ and are recorded as omissions rather than moved across conversation turns.
 | `format_v1` | Existing format verifier payload; formatting only |
 | `litmus_v02_v1` | Row-carried regex, answer type and matching policy; all scalar properties/methods are representable |
 | `reasoning_gym_v1` | Saved entries for 104 pinned task families, including state-based graders; no regeneration or difficulty reset |
-| `mcqa_v1` | Displayed options and expected answer, existing final-choice parser; no science-only filtering |
+| `mcqa_v1` | Displayed options and expected answer, final-choice parser with the row's own answer regex when present; no science-only filtering |
 | `math_v1` | Explicit symbolic-math source contract; proof requests are reported as requiring judged support |
+| `nemo_math_with_judge_v1` | Symbolic-first math with symmetric LLM equivalence judge fallback (`nvidia/math-with-judge-v1`, see [math-with-judge.md](math-with-judge.md)) |
 | `deterministic_v1` | Existing numeric, exact-text/JSON, countdown and knights contracts in `target` |
-| `toolrl_v1` | Canonical ToolRL messages, tools and reference calls; original partial-credit reward and format-only answer rows |
+| `toolrl_v1` | Canonical ToolRL messages, tools and reference calls; original partial-credit reward (mapped onto 0 to 1 for training) and format-only answer rows |
 | `single_step_tool_v1` | NeMo offline next-action routes with native conversational, function-calling or SWE-pivot comparison rules |
 
 New registries use
@@ -112,15 +113,28 @@ digits or parentheses: they remain unchanged and are parsed without executing
 Python. Keep `core.reward_final_answer_only: false`, since ToolRL grades the
 reasoning/answer boundary as well as the calls.
 
-| Target | Preserved reward |
-|---|---|
-| One or more reference calls | Format credit 0 or 1, plus native multiset-name overlap and greedy argument matching from −3 to 3; total −3 to 4 |
-| No reference calls | Plain response format only, from 0 to 1; no factual correctness check |
+| Target | Published reward | Training reward (default) |
+|---|---|---|
+| One or more reference calls | Format credit 0 or 1, plus native multiset-name overlap and greedy argument matching from −3 to 3; total −3 to 4 | The published total mapped linearly onto 0 to 1 |
+| No reference calls | Plain response format only, from 0 to 1; no factual correctness check | Unchanged |
 
-The reward factory is `open_instruct.miles.rewards.toolrl.ToolRLVerifier`.
-Qualification recognizes this native scale; it does not rescale training rewards
-to fit a generic binary control. Training's configured truncated-response gate
-still returns zero. Account for the reward scale when designing mixtures.
+The reward factory is `open_instruct.miles.rewards.toolrl.ToolRLVerifier`. It
+returns the training reward on 0 to 1 by default. Without
+`grpo_std_normalization`, a prompt group's advantages scale with its reward range;
+every other MILES verifier is on 0 to 1. Structured run files default this
+normalization to off; the raw MILES parser defaults it to on. With normalization
+on, the affine rescaling leaves advantages unchanged apart from numerical
+stabilization; the floor gate still fixes the truncation incentive on the
+published scale. Diagnostics keep the published values (`partial_score`,
+`binary_score`). The mapping is one positive rescaling per row, so the ordering
+and relative spacing of responses within a group are those of the published
+reward. Set the verifier
+config `unit_scale: false` to train on the published scale. When resuming a run
+started on the published scale, set this explicitly to avoid changing reward
+scales mid-run. The truncated-response gate gives a response the verifier's lowest score for that row (0 by default, −3
+for a call row on the published scale), so a truncated response never outranks a
+completed wrong answer. Any verifier score outside 0 to 1 is logged once per
+verifier as a warning.
 
 The 2026-11-06 local first-pass check reproduced the prior 3,506 training rows
 and 80 held-out rows exactly; the converter reports 414 malformed or unsupported
@@ -138,8 +152,7 @@ not assert independent benchmark cleanliness.
 The corrected v2 release recovers one additional string-union row, reducing
 conversion omissions to 413 and increasing the qualified training pool to
 **3,501** rows. The original 80-row holdout and all previously retained rows are
-unchanged. Full-pool qualification and 15 runtime controls passed; see the
-[first-pass handoff](first-pass-data.md) for the corrected release and image.
+unchanged. Full-pool qualification and 15 runtime controls passed.
 
 ### NeMo single-step tool routes
 
@@ -157,10 +170,23 @@ and 0 for SWE-pivot; numeric tolerance is 1e-6. Zero word-count tolerance still
 ignores word order. Calls take precedence over accompanying prose; with native
 parallel-call rewarding disabled, surplus calls are not penalized when the expected
 calls match. A message target rewards any nonempty assistant prose, not semantic
-equivalence to the reference message. Preserve these upstream limitations for
-initial mixing; investigate stricter behavior separately rather than silently
-changing reward semantics. Response parsing/resource failures score zero with
-diagnostics, while malformed targets remain fatal verifier errors.
+equivalence to the reference message. Preserve these upstream comparison
+limitations for initial mixing; investigate stricter behavior separately rather
+than silently changing reward semantics. Response parsing/resource failures score
+zero with diagnostics, while malformed targets remain fatal verifier errors.
+
+Only the text after the reasoning is an action, as in NeMo Gym, which receives
+reasoning as a separate output item. A response whose reasoning never closes scores
+zero (category `unclosed_thinking`), and prose or calls written inside the reasoning
+never count. Thinking chat templates end the prompt with `<think>`, so the response
+contains only the closing tag; the reward step reads each sample's rendered prompt to
+tell the verifier whether the response starts inside reasoning. Prepared labels are
+unchanged. Direct callers of `SingleStepToolVerifier` must pass
+`prompt_opens_reasoning=True` when their rendered prompt ends with `<think>`;
+otherwise tag-less text is treated as a non-thinking reply or action. Message-list
+prompts are not inspected for an opening tag. A literal `<think>` anywhere in the
+selected action region, even inside a quoted string, is conservatively treated as
+reopened, unfinished reasoning.
 
 These routes do not implement SWE patch execution, Workplace Assistant state
 changes, browser interaction or Lean compilation. Those environment-dependent
@@ -184,15 +210,19 @@ unexpected failures still raise from the verifier. Qualification rejects timed-o
 though training can continue with zero reward for a timed-out response.
 
 Managed training uses `rollout_reward`: if an individual verifier raises or a
-judge reports a failed grade, its reward is missing rather than zero. The pinned
-MILES collector discards the entire prompt group (including healthy sibling
-responses) and draws replacements. `rollout/verification/omitted_records` in W&B
-counts these missing-reward prompt groups per collection interval, including groups
-that never enter the training batch. It counts sampling attempts, not distinct
-source IDs; legitimate wrong answers and local validation timeouts do not count.
-The native `rollout/dynamic_filter/drop_group_has_missing_reward` counter remains
-available too. Diagnostics retain the verifier name/error on the failed sample,
-with bounded failed-input captures under `<save>/verifier_failures`.
+judge reports a failed grade, the response is ungraded rather than scored zero.
+By default (`core.exclude_ungraded`) it stays in its prompt group with zero
+advantage and a zeroed loss mask and leaves the group baseline; W&B reports
+`rollout/verification/ungraded_samples` and `ungraded_fraction` per collection.
+With that exclusion disabled, the reward is missing instead and the pinned MILES
+collector discards the entire prompt group (including healthy sibling responses)
+and draws replacements; `rollout/verification/omitted_records` counts these
+missing-reward prompt groups per collection interval, including groups that never
+enter the training batch. Both count sampling attempts, not distinct source IDs;
+legitimate wrong answers and local validation timeouts do not count. The native
+`rollout/dynamic_filter/drop_group_has_missing_reward` counter remains available
+too. Diagnostics retain the verifier name/error on the failed sample, with bounded
+failed-input captures under `<save>/verifier_failures`.
 
 Offline qualification and evaluation remain strict; registry construction and
 routing/configuration errors also remain fatal. **Open decision:** how many or
@@ -304,6 +334,11 @@ bundle together: `catalog.json`, `qualification.json`, and each source's
 JSONL contains rendered input text, verifier targets, and source metadata; the
 verifier registry selects trusted reward implementations and their configuration.
 
+Qualification itself (reviewed controls, whole-pool loader validation, quarantine
+review and GPU coverage) is owned by the
+[RL Data Workbench](https://github.com/allenai/rl-data-workbench), which calls this
+repository's adapters, loader and registered rewards from a pinned checkout.
+
 Qualification receipts bind each source to the SHA-256 hashes of its prompt data
 and reward configuration. Catalog resolution verifies both those bindings and the
 files themselves. Updating a catalog's file hashes cannot reuse an old receipt:
@@ -312,6 +347,11 @@ requalification. Moving an unchanged bundle preserves qualification because the
 bindings use content hashes rather than absolute paths. These checks apply to
 machine-readable qualification receipts; trusted catalogs with manual qualification
 annotations remain a separate, manually reviewed path.
+
+```bash
+python -m open_instruct.miles.datasets.source_catalog qualified-bundle/catalog.json \
+  --source my-source=1.0 --output data.toml
+```
 
 The catalog command emits source paths and mixture weights for the training
 config. It does not embed the receipt into that config. At run preparation, MILES
@@ -322,67 +362,10 @@ the run manifest establishes what data was used, while the qualification receipt
 records which controls passed for those source artifacts. Direct-path training
 configs do not automatically enforce catalog qualification.
 
-Provide reviewed controls keyed to actual prepared sample IDs. Each stratum needs
-at least one case set containing `gold` (expected 1), `wrong` and `near_miss`
-(expected 0 for binary graders; an explicit score below 1 for native partial-credit graders). A near miss should exercise the likely shortcut: a wrong number containing
-the gold digits, a calendar constraint violation, a malformed schema field, or a
-wrong MCQA option. The command additionally checks empty and truncated responses. Timeout,
-`judge_error` and `service_error` diagnostics fail qualification even when a
-negative control otherwise receives the expected zero.
-Do not manufacture a positive witness by assuming the model's response is right.
-
-```json
-{"source":"my-source","sample_id":"original-stable-id","cases":[{"kind":"gold","response":"2","expected":1},{"kind":"wrong","response":"3","expected":0},{"kind":"near_miss","response":"12","expected":0}]}
-```
-
-```bash
-python -m scripts.data.rl_readiness.qualify_bundle new-bundle/catalog.json \
-  --controls reviewed-controls.jsonl --tokenizer /path/to/checkpoint \
-  --max-prompt-length 8192 --output qualified-bundle
-python -m open_instruct.miles.datasets.source_catalog qualified-bundle/catalog.json \
-  --source my-source=1.0 --output data.toml
-```
-
-Qualification validates the complete pool through `run_data.prepare_data` and
-scores controls through `registered_reward`. It rejects conflicting targets for
-the same prompt. Different code suites, citation-marker sets and equivalent math labels may share
-a prompt only when every row has a reviewed common gold response that passes its
-original target through the runtime bridge. A shared witness establishes joint
-satisfiability, not identical rewards for every response; compatible duplicate
-code/citation targets can still contribute label noise. ReasoningGym export UUIDs are
-provenance only; all scoring fields remain part of duplicate-target comparison. Missing strata, failed controls, unresolved judge services, or
-loader failures leave the source unqualified. Passing control rows never replace
-the full source. Quarantine genuinely malformed source rows without repairing their
-prompts or targets. Pass `--quarantine reviewed-quarantine.jsonl`, with one record
-`{"source":"my-source","id":"original-stable-id","reason":"Invalid original schema"}`
-per reviewed omission. The identities must match **every** omitted row exactly;
-unsupported valid rows cannot silently disappear. The qualifier preserves the
-hashed dispositions and quarantine report, and records the retained population.
-This qualifies the explicitly retained variant, not the original malformed rows.
-The report includes source/controls
-hashes, loader manifest hash, context limit, judge registry fingerprint and all
-missing strata. It does not claim that a GPU optimizer update was exercised.
-
-For a lightweight first IF pass, explicitly select
-`--instruction-family-coverage` and give each control a zero-based
-`constraint_index`. The qualifier projects that real row's selected constraint
-for the control, and requires coverage of every checker family found in the
-complete population. Training retains the original complete constraint bundles.
-The receipt calls this **family coverage**, not a solved witness for every
-combination of constraints. The default remains per-stratum coverage; projected
-controls without the flag are rejected. The flag applies to the invocation, so
-qualify IF and non-IF source catalogs separately before assembling a mixed catalog.
-
-Large prepared files are streamed during qualification, training preparation,
-serialization and resume hashing. Code-test payloads remain complete without
-requiring several whole-file copies in memory. Identity and prompt-hash indexes
-still scale with the number of rows.
-
-Use the readiness Docker overlay on an application image built from this stack,
-so training receives the pinned optional verifier versions. Its build checks the
-qualification and source-preparation entry points. After CPU checks, use the
-existing local toy-model coverage workflow for a GPU mechanics exercise. Controls
-validate reward behavior; training continues to use the complete qualified pool.
+Large prepared files are streamed during training preparation, serialization and
+resume hashing. Code-test payloads remain complete without requiring several
+whole-file copies in memory. Identity and prompt-hash indexes still scale with the
+number of rows.
 
 ## Complete-test code sources
 
@@ -390,8 +373,10 @@ validate reward behavior; training continues to use the complete qualified pool.
 `test_cases` assertion. `livecodebench_v1` reads
 `verifier_metadata.unit_tests` (`inputs`, `outputs`, optional `fn_name`). It retains
 all aligned pairs and distinguishes stdio from module/Solution function calls.
-The readiness requirements pin the maintained execution client to commit
-`4cab7e85e8748db501163e6cbbc5ab7c041692af`.
+The maintained execution client is shipped in
+`open_instruct.code_utils.execution_client`; no private service package is needed.
+It was ported from client revision `103ca279b35e8e81d118947f82b72c22676c6540`.
+The executor implementation is not part of this client.
 
 Each source plan must supply trusted service configuration, outside raw rows:
 
@@ -404,16 +389,23 @@ Each source plan must supply trusted service configuration, outside raw rows:
 }
 ```
 
-Inject `CODE_EXECUTION_TOKEN` at runtime from the authorized Beaker secret;
-credentials never belong in plans, rows or qualification reports. Reward is one
+Configure only the Beaker secret **name** in the launch configuration:
+
+```toml
+[launch.secrets]
+CODE_EXECUTION_TOKEN = "your-code-execution-beaker-secret"
+```
+
+Beaker injects `CODE_EXECUTION_TOKEN` at runtime. Its value never belongs in
+plans, rows, qualification reports, `launch.env` or the image. Reward is one
 only when **every** test passes. All tests execute, including after a failure;
 suites above 2,000 tests are partitioned without truncation. Each partition uses
 the configured total client deadline, and each test uses a fresh interpreter.
 Syntax/runtime errors and execution timeouts are zero; infrastructure, incomplete
 result and service-source mismatches raise. A returned partition must explicitly
 report `ok` or `completed`; any other or missing status becomes a top-level
-service failure. Training omits the ungraded group, while offline scoring and
-qualification fail. Reports retain partition diagnostics and request identifiers,
+service failure. Training excludes the ungraded response (or omits its group
+when exclusion is disabled), while offline scoring and qualification fail. Reports retain partition diagnostics and request identifiers,
 and complete-code records participate in `rollout/code_verifier/*` metrics.
 
 The service owner's 2026-11-06 scaling panel supersedes the original eight-request
@@ -465,8 +457,8 @@ construction and optimality tasks need their own checks. This would intentionall
 diverge from upstream grading and requires a separate review of reward changes.
 For now, preserve the upstream tests and comparisons; this concern does not
 introduce new filtering, repairs or a qualification blocker. Such false negatives
-are ordinary zero rewards, not missing grades, so they do not increment
-`rollout/verification/omitted_records`.
+are ordinary zero rewards, not missing grades, so they do not count as ungraded
+responses or omitted records.
 
 ## Native language constraints
 
@@ -523,9 +515,8 @@ selected reward semantics.
 
 ## Coverage and remaining work
 
-The [first-pass data handoff](first-pass-data.md) records the released source
-variants, counts, qualification scope, artifact location and an example mixture.
-Use that snapshot for initial mixing experiments. Source support does not imply
+Released source variants, their counts, qualification scope and artifact
+locations are recorded in the RL Data Workbench. Source support does not imply
 that every route in a heterogeneous upstream blend has its required judge or
 execution environment.
 
@@ -538,3 +529,112 @@ Keep these follow-ups separate from the released maintained-verifier pools:
 | Alternative valid code constructions, arithmetic grammar and language detection | Preserve the documented upstream behavior for the first pass; investigate deliberate changes separately. |
 | Runtime verifier outages | Omitted-group W&B metric is implemented; the systemic-failure stopping threshold remains an explicit open decision. |
 | Semantic data quality | Qualification covers loader/reward integration and reviewed controls, not every source reference's scientific or mathematical correctness. Investigate observed training failures without retroactively selecting rows by policy success. |
+
+## Tool formats and pre-rendered template provenance
+
+Offline rendering remains supported. Render with the selected starting checkpoint's
+own tokenizer and chat template; do not replace its template to satisfy a dataset
+format label. Olmo 3.5 tool plans use `tool_format = "olmo_xml_v1"`. Structured
+function answers additionally select `tool_call_format = "olmo_xml_v1"`; the
+legacy `olmo3_pythonic_v1` answer contract remains available for older checkpoints.
+Changing these options requires rebuilding targets and rendered inputs, not only
+editing a label in an existing artifact.
+
+Source preparation records the SHA256 of the effective template string in
+`metadata.rendering_template_sha256`. The prepared-data loader checks a supplied
+hash against the starting checkpoint's effective template before accepting the
+row. Legacy prepared inputs without this field remain readable and warn once per
+source on fresh preparation and resume; they do not gain a claim of verified
+rendering provenance. Task-mode and adopted-manifest inputs rendered during the
+run do not emit that legacy warning. Resume parses each prepared row once:
+training rows get IF-target and template checks, evaluation rows get template
+checks only, without retokenizing or rewriting either partition. Source
+preparation uses the shared checkpoint tokenizer loader, preserving the serialized tokenization backend.
+
+### Re-rendering prepared prompts for a new start checkpoint
+
+When the start checkpoint changes, its chat template can differ from the one the
+prepared prompts were rendered with, even when the rendered text would not change.
+Data preparation then stops with "Prepared rendering template hash differs from the
+checkpoint chat template; re-render inputs". Re-render the prompts with the new
+checkpoint's tokenizer before launching:
+
+```bash
+python -m scripts.miles.rerender_prompts INPUT.jsonl.gz NEW_CHECKPOINT OUTPUT.jsonl.gz
+```
+
+The tool renders `metadata.messages` with the checkpoint's chat template and
+recomputes the template hash and saved prompt token fields. MILES rebuilds its
+run-specific token cache for the new export. Tool rows also use
+their saved function declarations and must be compatible with the new template's
+tool-call protocol. ToolRL's `think_prefix_in_prompt` is recomputed in the label
+and verifier target. An older structured tool export without saved declarations
+needs to be exported again before it can be re-rendered.
+
+The command writes a new file atomically using a hard link. It stops on an
+unsupported row or if the output or report already exists. The report records
+file hashes, template hashes, and how many prompts changed. Point
+`data.prompt_data` at the output in a new run root. Qualification receipts bound
+to the old file hash do not carry over. For a new Workbench release with
+updated qualification evidence, render and export from the canonical collection.
+
+Prepared files and checkpoints are usually on WEKA, so run the tool as a small CPU
+Beaker job. Use an image built from open-instruct at or after this tool was added
+(the launcher's MILES image works: the repository is at `/opt/core-rl`). Mount every
+bucket the checkpoint's files link into (SFT exports on `olmo-3p5-post-checkpoints`
+can be symlinks into `olmo-3p5-checkpoints`):
+
+```yaml
+version: v2
+budget: ai2/oe-other
+tasks:
+  - name: rerender-prompts
+    image: {beaker: IMMUTABLE_IMAGE_ID}
+    command: [bash, -c]
+    arguments:
+      - >-
+        cd /opt/core-rl && python -m scripts.miles.rerender_prompts
+        /weka/olmo-3p5-post-checkpoints/robertb/miles/h196-dolci-control-20261113/inputs/dolci.jsonl.gz
+        /weka/olmo-3p5-post-checkpoints/PATH/TO/NEW_CHECKPOINT
+        /weka/olmo-3p5-post-checkpoints/YOUR_USERNAME/miles/inputs/dolci-NEW.jsonl.gz
+    datasets:
+      - {mountPath: /weka/olmo-3p5-post-checkpoints, source: {weka: olmo-3p5-post-checkpoints}}
+      - {mountPath: /weka/olmo-3p5-checkpoints, source: {weka: olmo-3p5-checkpoints}}
+    resources: {gpuCount: 0, cpuCount: 8, memory: 64GiB}
+    context: {priority: high, preemptible: true}
+    constraints: {cluster: [ai2/holmes, ai2/jupiter]}
+    timeout: 2h
+    result: {path: /output}
+```
+
+Submit it with `beaker experiment create rerender.yaml --workspace ai2/olmo-instruct`.
+Re-rendering the 84,577 H196 Dolci rows for the H258 SFT export took one such job
+(Beaker 01M7WAR5PQHAE30C4DXWYP10XH, with the prototype of this script): every input was
+byte-identical and only the template hash changed.
+
+New XML next-action references must satisfy their declared argument schemas and
+retain full comparator reward after serialization and parsing. Incompatible
+references are reported through the existing omitted-row dispositions. This
+includes contradictory reference types and values that the native XML grammar
+cannot represent unambiguously. No tool is executed during this check. Structured
+XML answers retain the selected function, payload key and JSON-schema reward;
+malformed, duplicate and wrong-function calls still fail.
+
+XML function answers also resolve property schemas behind root `$ref` and
+composition keywords, retaining nested resource scopes. Decoding applies all
+matching `patternProperties` schemas and uses typed `additionalProperties` only
+when neither an explicit property nor a pattern matches. Instance numeric overflow
+or recursion limits during decoding use the same zero-reward diagnostics as final
+schema validation; invalid target configurations remain fatal.
+
+XML parameter schemas guide decoding, including references and composition. A
+parseable value that has the declared JSON type but violates a constraint such as
+`minimum`, `enum` or a nested `required` field remains available to the task's
+comparator, preserving ToolRL partial credit. Empty-schema parameters keep the
+native string spelling. Structured-output grading still validates the entire
+final instance against its full schema; invalid source references still fail
+preparation admission independently of response parsing.
+
+## Abstention-aware factoid QA
+
+Use `nemo_abstention_v1` for Nemotron-RL-QA-Abstention-v1. It preserves system/user inputs and factual references and requires the named `nvidia/qa-abstention-v1` rubric. See [abstention QA](abstention.md) for reward semantics, service configuration and qualification limits.

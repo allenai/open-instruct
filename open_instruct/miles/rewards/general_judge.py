@@ -30,7 +30,7 @@ import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import requests
@@ -38,7 +38,7 @@ import requests
 from open_instruct import judge_utils, logger_utils
 from open_instruct.answer_utils import extract_final_answer
 from open_instruct.miles.infrastructure import infra_timeouts
-from open_instruct.miles.rewards import judge_registry, judging, service
+from open_instruct.miles.rewards import abstention, judge_registry, judging, math_with_judge, service
 
 logger = logger_utils.setup_logger(__name__)
 
@@ -170,8 +170,15 @@ def parse_web_instruct_judge_response(content: str) -> tuple[str, float]:
     return cleaned, float(decisions == {"yes"})
 
 
-def build_judge_prompt(name: str, *, query: str, prediction: str, target: Any) -> tuple[str, str]:
-    """Build an oracle-validated general-quality judge prompt."""
+def build_judge_prompt(
+    name: str, *, query: str, prediction: str, target: Any, extract_answer: bool = True
+) -> tuple[str, str]:
+    """Build an oracle-validated general-quality judge prompt.
+
+    ``extract_answer`` preserves the historical direct-call/flag-off contract.
+    Shared grading views must pass False: a quality judge should see the chosen
+    text intact, rather than implicitly accepting an answer-wrapper convention.
+    """
     try:
         template, expected_sha256 = _PROMPTS[name]
     except KeyError as error:
@@ -179,7 +186,8 @@ def build_judge_prompt(name: str, *, query: str, prediction: str, target: Any) -
     actual_sha256 = hashlib.sha256(template.encode()).hexdigest()
     if actual_sha256 != expected_sha256:
         raise RuntimeError(f"general judge prompt drift for {name}: {actual_sha256} != {expected_sha256}")
-    return template.format(input=query, output=extract_final_answer(prediction), label=target), actual_sha256
+    output = extract_final_answer(prediction) if extract_answer else prediction
+    return template.format(input=query, output=output, label=target), actual_sha256
 
 
 def _get_session() -> Any:
@@ -194,13 +202,25 @@ def _get_executor(max_workers: int) -> ThreadPoolExecutor:
     return executor
 
 
-def count_prompt_tokens(config: GeneralJudgeConfig, prompt: str) -> int:
+def _chat_messages(prompt: str, system_prompt: str | None = None) -> list[dict[str, str]]:
+    messages = []
+    if system_prompt:
+        messages.append({"role": "system", "content": system_prompt})
+    messages.append({"role": "user", "content": prompt})
+    return messages
+
+
+def count_prompt_tokens(config: GeneralJudgeConfig, prompt: str, system_prompt: str | None = None) -> int:
     """Count the complete chat request with the serving tokenizer/template."""
     response = infra_timeouts.request(
         _get_session(),
         "post",
         config.api_url.removesuffix("/v1/chat/completions") + "/tokenize",
-        json={"model": config.model, "messages": [{"role": "user", "content": prompt}], "add_generation_prompt": True},
+        json={
+            "model": config.model,
+            "messages": _chat_messages(prompt, system_prompt=system_prompt),
+            "add_generation_prompt": True,
+        },
         headers={"Authorization": f"Bearer {config.api_key}"},
         timeout=config.timeout,
     )
@@ -223,10 +243,10 @@ class JudgeResponseError(RuntimeError):
         self.diagnostics = diagnostics or {}
 
 
-def _request(config: GeneralJudgeConfig, prompt: str) -> str:
+def _request(config: GeneralJudgeConfig, prompt: str, system_prompt: str | None = None) -> str:
     try:
         if config.check_context:
-            count = count_prompt_tokens(config, prompt)
+            count = count_prompt_tokens(config, prompt, system_prompt=system_prompt)
             if count + config.max_tokens > config.max_context_length:
                 raise JudgeContextOverflow(
                     f"judge context overflow: {count} prompt + {config.max_tokens} output > "
@@ -238,7 +258,7 @@ def _request(config: GeneralJudgeConfig, prompt: str) -> str:
             config.api_url,
             json={
                 "model": config.model,
-                "messages": [{"role": "user", "content": prompt}],
+                "messages": _chat_messages(prompt, system_prompt=system_prompt),
                 "temperature": config.temperature,
                 "max_tokens": config.max_tokens,
                 "seed": config.seed,
@@ -279,8 +299,215 @@ def _request(config: GeneralJudgeConfig, prompt: str) -> str:
         raise RuntimeError(f"general judge request failed for {config.api_url}: {error}") from error
 
 
+async def _score_math_with_judge(
+    *,
+    config: GeneralJudgeConfig,
+    metadata: dict[str, Any],
+    name: str,
+    query: str,
+    prediction: str,
+    target: Any,
+    binding: Any,
+    rubric_sha256: str | None,
+    policy: str,
+    prompt_opens_reasoning: bool = False,
+) -> float:
+    """Symbolic Math-Verify first; symmetric (expected, pred) and (pred, expected) judge fallback."""
+    question, expected_answer = math_with_judge.resolve_target(target, query)
+    answer_candidate = math_with_judge.extract_last_boxed_answer(
+        prediction, prompt_opens_reasoning=prompt_opens_reasoning
+    )
+    if answer_candidate is None or not answer_candidate.strip():
+        metadata.setdefault("verifier_diagnostics", {})[name] = {
+            "kind": math_with_judge.KIND,
+            "status": "ok",
+            "verdict": "no_boxed_answer",
+            "library_reward": 0.0,
+            "score": 0.0,
+            "judge_called": False,
+            "judge_calls": 0,
+            "judge_attempts": 0,
+            "extracted_answer": None,
+            "symbolic_timeouts": 0,
+            "symbolic_status": None,
+            "binding": binding,
+            "rubric_sha256": rubric_sha256,
+            "rubric_profile": math_with_judge.PROFILE,
+        }
+        return 0.0
+
+    # Grade the same extracted boxed answer in both symbolic and judge stages so
+    # unboxed prose elsewhere in the response cannot override the boxed answer.
+    boxed_candidate = f"\\boxed{{{answer_candidate}}}"
+    library_reward, symbolic_diagnostics = await math_with_judge.symbolic_score(boxed_candidate, expected_answer)
+    symbolic_timeouts = int(symbolic_diagnostics.get("symbolic_timeouts", 0))
+    symbolic_status = symbolic_diagnostics.get("status")
+    if library_reward > 0.5:
+        metadata.setdefault("verifier_diagnostics", {})[name] = {
+            "kind": math_with_judge.KIND,
+            "status": "ok",
+            "verdict": "symbolic_match",
+            "library_reward": float(library_reward),
+            "score": float(library_reward),
+            "judge_called": False,
+            "judge_calls": 0,
+            "judge_attempts": 0,
+            "extracted_answer": answer_candidate,
+            "symbolic_timeouts": symbolic_timeouts,
+            "symbolic_status": symbolic_status,
+            "binding": binding,
+            "rubric_sha256": rubric_sha256,
+            "rubric_profile": math_with_judge.PROFILE,
+        }
+        return float(library_reward)
+
+    started = time.monotonic()
+
+    async def _judge_order(
+        order_label: str,
+        first_answer: str,
+        second_answer: str,
+        *,
+        prior_attempts: int = 0,
+        prior_failed: list[dict[str, Any]] | None = None,
+        forward_verdict: str | None = None,
+        forward_raw_reply: str | None = None,
+    ) -> tuple[str | None, bool, str | None, list[dict[str, Any]], str, int]:
+        system_msg, user_prompt, digest = math_with_judge.build_prompt(question, first_answer, second_answer)
+        prompt_hash = hashlib.sha256((system_msg + "\n" + user_prompt).encode()).hexdigest()
+        failed_attempts: list[dict[str, Any]] = []
+        last_error: RuntimeError | None = None
+        for attempt in range(3):
+            total_attempts = prior_attempts + attempt + 1
+            content = None
+            attempt_config = config if attempt == 0 else replace(config, seed=config.seed + attempt)
+            try:
+                executor = _get_executor(config.max_concurrent_calls)
+                content = await asyncio.get_running_loop().run_in_executor(
+                    executor, _request, attempt_config, user_prompt, system_msg
+                )
+                try:
+                    verdict_label, is_equal = math_with_judge.parse_verdict(content)
+                except ValueError as error:
+                    raise JudgeResponseError(str(error)) from error
+                return verdict_label, is_equal, content, failed_attempts, prompt_hash, total_attempts
+            except RuntimeError as error:
+                last_error = error
+                evidence = {
+                    "order": order_label,
+                    "attempt": attempt + 1,
+                    "error": str(error),
+                    **getattr(error, "diagnostics", {}),
+                }
+                if isinstance(content, str):
+                    evidence["raw_reply"] = content[:65536]
+                failed_attempts.append(evidence)
+                diagnostics_record: dict[str, Any] = {
+                    "kind": "general_judge",
+                    "rubric_profile": math_with_judge.PROFILE,
+                    "binding": binding,
+                    "rubric_sha256": digest,
+                    "rendered_prompt_sha256": prompt_hash,
+                    "model": config.model,
+                    "seed": config.seed,
+                    "temperature": config.temperature,
+                    "elapsed_seconds": time.monotonic() - started,
+                    "verdict": "failed",
+                    "failed_order": order_label,
+                    "library_reward": float(library_reward),
+                    "extracted_answer": answer_candidate,
+                    "symbolic_timeouts": symbolic_timeouts,
+                    "symbolic_status": symbolic_status,
+                    "judge_called": True,
+                    "judge_calls": 1 if order_label == "forward" else 2,
+                    "judge_attempts": total_attempts,
+                    "failure_policy": policy,
+                    "attempts": [*(prior_failed or ()), *failed_attempts],
+                }
+                if order_label == "reverse":
+                    diagnostics_record["forward_verdict"] = forward_verdict
+                    diagnostics_record["forward_raw_reply"] = forward_raw_reply if binding is not None else None
+                metadata.setdefault("verifier_diagnostics", {})[name] = diagnostics_record
+                if attempt == 2 or isinstance(error, JudgeContextOverflow):
+                    diagnostics = metadata["verifier_diagnostics"][name]
+                    if policy == "zero" and isinstance(error, JudgeResponseError):
+                        diagnostics.update(status="judge_error", fallback_reward=0.0)
+                        logger.warning(
+                            "Math judge failed; assigning zero reward and continuing: %s", json.dumps(diagnostics)
+                        )
+                        return None, False, content, failed_attempts, prompt_hash, total_attempts
+                    logger.error("Math judge failed: %s", json.dumps(diagnostics))
+                    raise
+                await asyncio.sleep(2**attempt)
+        assert last_error is not None
+        raise last_error
+
+    fwd_label, fwd_equal, fwd_reply, fwd_failed, fwd_hash, total_attempts = await _judge_order(
+        "forward", expected_answer, answer_candidate
+    )
+    if fwd_label is None:
+        return 0.0
+
+    rev_label: str | None = None
+    rev_equal = False
+    rev_reply: str | None = None
+    rev_failed: list[dict[str, Any]] = []
+    if not fwd_equal:
+        score = 0.0
+        verdict = "judge_not_equal_forward"
+        judge_calls = 1
+    else:
+        rev_label, rev_equal, rev_reply, rev_failed, _, total_attempts = await _judge_order(
+            "reverse",
+            answer_candidate,
+            expected_answer,
+            prior_attempts=total_attempts,
+            prior_failed=fwd_failed,
+            forward_verdict=fwd_label,
+            forward_raw_reply=fwd_reply,
+        )
+        if rev_label is None:
+            return 0.0
+        score = 1.0 if rev_equal else 0.0
+        verdict = "judge_equal" if rev_equal else "judge_not_equal_reverse"
+        judge_calls = 2
+
+    metadata.setdefault("verifier_diagnostics", {})[name] = {
+        "kind": "general_judge",
+        "status": "ok",
+        "rubric_profile": math_with_judge.PROFILE,
+        "verdict": verdict,
+        "score": score,
+        "library_reward": float(library_reward),
+        "extracted_answer": answer_candidate,
+        "symbolic_timeouts": symbolic_timeouts,
+        "symbolic_status": symbolic_status,
+        "judge_called": True,
+        "judge_calls": judge_calls,
+        "judge_attempts": total_attempts,
+        "forward_verdict": fwd_label,
+        "reverse_verdict": rev_label,
+        "forward_raw_reply": fwd_reply if binding is not None else None,
+        "reverse_raw_reply": rev_reply if binding is not None else None,
+        "binding": binding,
+        "rubric_sha256": rubric_sha256,
+        "prompt_sha256": rubric_sha256,
+        "rendered_prompt_sha256": fwd_hash,
+        "elapsed_seconds": time.monotonic() - started,
+        "max_context_length": config.max_context_length,
+        "context_checked": config.check_context,
+        "max_concurrent_calls": config.max_concurrent_calls,
+        "max_tokens": config.max_tokens,
+        "model": config.model,
+        "failed_attempts": fwd_failed + rev_failed,
+        "seed": config.seed,
+        "temperature": config.temperature,
+    }
+    return score
+
+
 async def general_judge_score(
-    args: Any, sample: Any, *, name: str, target: Any, prediction: str | None = None
+    args: Any, sample: Any, *, name: str, target: Any, prediction: str | None = None, extract_answer: bool = True
 ) -> float:
     """Score one response with the configured OpenAI-compatible general judge."""
     metadata = getattr(sample, "metadata", None)
@@ -291,18 +518,57 @@ async def general_judge_score(
         raise ValueError("general-quality samples require metadata.judge_query")
     # Keep the original sample for training/records while grading the selected answer.
     prediction = str(sample.response) if prediction is None else prediction
-    resolved = judge_registry.resolve_request(args, name, query, prediction, target)
+    prompt_options = {} if extract_answer else {"extract_answer": False}
+    resolved = judge_registry.resolve_request(args, name, query, prediction, target, **prompt_options)
     binding = None
     rubric_sha256 = None
     if resolved:
         config, prompt, prompt_sha256, parser, binding, rubric_sha256 = resolved
     else:
-        prompt, prompt_sha256 = build_judge_prompt(name, query=query, prediction=prediction, target=target)
+        prompt, prompt_sha256 = build_judge_prompt(
+            name, query=query, prediction=prediction, target=target, **prompt_options
+        )
         config = general_judge_config(args)
         parser = "yes-no" if name == "general-web_instruct_general_verifier" else "score-1-to-10"
     policy = getattr(args, "llm_judge_failure_policy", None) or os.environ.get("OI_MILES_JUDGE_FAILURE_POLICY", "zero")
     if policy not in {"zero", "raise"}:
         raise ValueError("OI_MILES_JUDGE_FAILURE_POLICY must be 'zero' or 'raise'")
+    if parser == math_with_judge.KIND:
+        prompt_text = getattr(sample, "prompt", None)
+        raw_prompt_opens = isinstance(prompt_text, str) and prompt_text.rstrip().endswith("<think>")
+        if not extract_answer and not math_with_judge.strip_thinking_traces(
+            str(sample.response), prompt_opens_reasoning=raw_prompt_opens
+        ):
+            # Reject malformed/unclosed reasoning in the raw completion even when the
+            # shared final-answer splitter already sliced after a nested </think>.
+            prediction = ""
+        prompt_opens_reasoning = extract_answer and raw_prompt_opens
+        return await _score_math_with_judge(
+            config=config,
+            metadata=metadata,
+            name=name,
+            query=query,
+            prediction=prediction,
+            target=target,
+            binding=binding,
+            rubric_sha256=rubric_sha256,
+            policy=policy,
+            prompt_opens_reasoning=prompt_opens_reasoning,
+        )
+    # Explicit abstention makes no judge request, so it is deliberately excluded
+    # from general_judge request/error metrics. rubric_profile links both paths.
+    if parser == abstention.KIND and abstention.is_abstention(prediction):
+        metadata.setdefault("verifier_diagnostics", {})[name] = {
+            "kind": abstention.KIND,
+            "status": "ok",
+            "verdict": "abstain",
+            "score": 0.5,
+            "judge_called": False,
+            "binding": binding,
+            "rubric_sha256": rubric_sha256,
+            "rubric_profile": abstention.PROFILE,
+        }
+        return 0.5
     started = time.monotonic()
     last_error: RuntimeError | None = None
     failed_attempts = []
@@ -313,6 +579,11 @@ async def general_judge_score(
             content = await asyncio.get_running_loop().run_in_executor(executor, _request, config, prompt)
             if parser == "yes-no":
                 reasoning, score = parse_web_instruct_judge_response(content)
+            elif parser == abstention.KIND:
+                try:
+                    reasoning, score = abstention.grade(content)
+                except ValueError as error:
+                    raise JudgeResponseError(str(error)) from error
             else:
                 reasoning, score = parse_judge_response(content)
             break
@@ -332,6 +603,7 @@ async def general_judge_score(
                 "elapsed_seconds": time.monotonic() - started,
                 "verdict": "failed",
                 "kind": "general_judge",
+                **({"rubric_profile": abstention.PROFILE, "judge_called": True} if parser == abstention.KIND else {}),
                 "failure_policy": policy,
                 "attempts": list(failed_attempts),
             }
@@ -370,4 +642,8 @@ async def general_judge_score(
         "seed": config.seed,
         "temperature": config.temperature,
     }
+    if parser == abstention.KIND:
+        metadata["verifier_diagnostics"][name].update(
+            rubric_profile=abstention.PROFILE, verdict=reasoning, judge_called=True, score=score
+        )
     return score

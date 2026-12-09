@@ -1,0 +1,559 @@
+# Olmo 3.5 Small ("Hero Small", A4B, olmo35-small-e256k8-sh2x) on B300: 8 nodes / 64 GPUs.
+# Final production RL recipe: 16 trainer GPUs (2 nodes x EP8), 47 TP1 engines at admission R=224,
+# 1 Qwen3-32B judge.
+# Start checkpoint: H266 SFT export hf_step2692 (HF vocab 100278, Core pads to 100352).
+# Dataset: Tagliere v11 H266-rerendered tempered 8-pool mixture (math 30%, IF 20%, code 17%,
+# tool_use 9%, long_context 9%, general 5%, logic_reasoning 5%, science_knowledge 5%; seed 419).
+# Hyperparameters: 256 prompts x 8, batch 2,048, constant LR 7e-6, token-mean loss, 64K context /
+# 64K sequence packing (with SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN=1), 32K max response,
+# max_policy_lag 16, refresh_min_group_size 6, max_group_retries 5, 700 updates, save every 25
+# updates (keep last 2 + permanent milestones every 100 + final), adaptive JIT pacing enabled,
+# inference records enabled (responses = "off"), and background evaluation (6 fast 1-GPU canaries
+# every 50 updates; 25 unique dev-panel tasks every 100 updates; full 42-task panel at initial and final).
+# Measured on 8 nodes with this recipe (h266-rc03-v11-8n-tempered-lr7e6-s419,
+# Beaker 01M8G2P1HCTHGET0RE5X0E44PQ): ~234 s/update steady-state, 0.0 s trainer wait,
+# 0 request timeouts, 0 stale drops, ESS ~0.9995.
+# Serving/judge settings match four-node.toml (trtllm_mha, tuned MoE tiles, rounding mode,
+# judge timeout 600 + qwen3-no-thinking, R=224 with 256 KDA slots, server concurrency 448, CUDA
+# graph bs 224); producer budget 224 x 47 engines = 10,528. 8-node-only: buffer factor 1.5,
+# shared_memory 400 GiB and a 360 GB Ray object store (see [launch], [launch.env], [miles]).
+# Do not set training.eval_interval.
+# See docs/miles/olmo35-small.md.
+# Before setting up a run, review configuration options and defaults:
+# https://allenai.github.io/open-instruct/miles/configuration/
+# Setup and workload requirements: configs/miles/examples/README.md
+# Replace YOUR_USERNAME and workspace/secret names; inspect `plan` before launching.
+schema_version = 1
+name = "eight-node"
+
+[model]
+# H266 SFT export (read-only shared checkpoint).
+source = "/weka/olmo-3p5-post-checkpoints/abhishekr/a4b-gpu/a4bgpu-14t-h266a20-gas6-lr1.8e-4-s34521/hf_step2692"
+ignore_emo = true
+
+[output]
+# GPU run outputs go on olmo-3p5-post-checkpoints, not oe-training-default (which filled during
+# timing4). Each native save is ~0.85 TB; check free space before launch (docs/miles/olmo35-small.md).
+root = "/weka/olmo-3p5-post-checkpoints/YOUR_USERNAME/miles/small-eight-node"
+# Sample 10% of rollouts to disk for per-verifier analysis.
+rollout_sample_rate = 0.1
+export_hf = false
+
+[launch]
+# Select a workspace with an allocation on the chosen cluster before submitting.
+workspace = "ai2/olmo-rl"
+budget = "ai2/oe-other"
+cluster = "ai2/holmes"
+priority = "high"
+min_runtime = "8h"
+# One long job for the whole run: 700 updates on 8 nodes is ~2.3 days including saves/exports;
+# 200h leaves generous headroom. Beaker cancels a job at its timeout (autoResume does not requeue
+# it); preemptions auto-resume from the last save. ai2/holmes has no maximum job duration.
+timeout = "200h"
+auto_resume = true
+max_retries = 4
+gpus_per_replica = 8
+memory = "1500 GiB"
+# Ray sizes the object store from /dev/shm (and RAY_DEFAULT_OBJECT_STORE_MAX_MEMORY_BYTES below).
+shared_memory = "400 GiB"
+
+[launch.coordination]
+heartbeat_timeout = 480
+startup_timeout = 3600
+
+[[launch.weka_mounts]]
+weka = "oe-training-default"
+mount_path = "/weka/oe-training-default"
+
+[[launch.weka_mounts]]
+weka = "oe-adapt-default"
+mount_path = "/weka/oe-adapt-default"
+
+[[launch.weka_mounts]]
+weka = "olmo-3p5-post-checkpoints"
+mount_path = "/weka/olmo-3p5-post-checkpoints"
+
+# SFT exports under olmo-3p5-post-checkpoints can be symlinks into this bucket.
+# Without the mount, model load fails at runtime.
+[[launch.weka_mounts]]
+weka = "olmo-3p5-checkpoints"
+mount_path = "/weka/olmo-3p5-checkpoints"
+
+[launch.env]
+# Ray logical capacity per node; the actor reservations below are not thread counts.
+OI_MILES_RAY_CPUS = "64"
+# Ray object store cap (Ray default 200e9; also capped at 0.95 x /dev/shm). Routing-replay payloads of
+# completed groups live in the producer node's object store; at 200 GB it spilled and delivery stalled.
+RAY_DEFAULT_OBJECT_STORE_MAX_MEMORY_BYTES = "360000000000"
+OI_MILES_CODE_FAILURE_POLICY = "zero"
+OI_MILES_JUDGE_FAILURE_POLICY = "zero"
+SGLANG_TIMEOUT_KEEP_ALIVE = "60"
+NCCL_SOCKET_IFNAME = "ib"
+NCCL_IB_HCA = "^=mlx5_bond_0"
+# Required for 64K serving context with H266 SFT checkpoints.
+SGLANG_ALLOW_OVERWRITE_LONGER_CONTEXT_LEN = "1"
+OLMO_SGLANG_CORE_COMPAT = "rounding"
+# Tuned fused-MoE tiles (E=256,N=3072, B300) committed in configs/miles/moe_configs/;
+# the image copies configs/miles to /opt/core-rl/configs/miles.
+SGLANG_MOE_CONFIG_DIR = "/opt/core-rl/configs/miles/moe_configs"
+
+[launch.secrets]
+BEAKER_TOKEN = "YOUR_USERNAME_BEAKER_TOKEN"
+HF_TOKEN = "YOUR_USERNAME_HF_TOKEN"
+WANDB_API_KEY = "YOUR_USERNAME_WANDB_API_KEY"
+# Beaker secret name, not the token value. For another workspace, substitute its code-service secret.
+CODE_EXECUTION_TOKEN = "robertb_MILES_PR2178_CODE_EXECUTION_TOKEN"
+
+[data]
+# Exclude over-budget training prompts and record per-source counts.
+over_length = "exclude"
+seed = 419
+shuffle = true
+
+# Tagliere v11 reviewed mixture re-rendered with the H266 chat template (read-only).
+[[data.sources]]
+name = "reviewed_input"
+prompt_data = "/weka/olmo-3p5-post-checkpoints/robertb/miles/h253-small-lr-20261118/rc03-v11-8n-tempered-lr7e6-s7-20261127/inputs/reviewed_input-h266.jsonl.gz"
+reward_config = "/weka/olmo-3p5-post-checkpoints/robertb/datasets/tagliere/v11-tool-message-40pct-main-d956b16/export/verifiers.json"
+
+[data.pools]
+instruction_following = { label = "instruction_following" }
+math = { label = "math" }
+code = { label = "code" }
+general = { label = "general" }
+science_knowledge = { label = "science_knowledge" }
+tool_use = { label = "tool_use" }
+long_context = { label = "long_context" }
+logic_reasoning = { label = "logic_reasoning" }
+
+[data.sampling]
+policy = "weighted"
+weights = { math = 30.0, instruction_following = 20.0, code = 17.0, tool_use = 9.0, long_context = 9.0, general = 5.0, logic_reasoning = 5.0, science_knowledge = 5.0 }
+
+[training]
+learning_rate = 7e-6
+# Zero-std group filtering stays on (default), as in the measured runs.
+num_rollouts = 700
+# ~1.6 h between recovery saves on 8 nodes at ~234 s/update.
+save_interval = 25
+
+[trainer]
+fp32_lm_head = true
+gpus = 8
+expert_parallel_size = 8
+sequence_packing = true
+packing_max_tokens = 65536
+trainer_num_nodes = 2
+
+[inference]
+placement_mode = "disaggregated"
+gpus = 47
+rollout_batch_size = 256
+samples_per_prompt = 8
+global_batch_size = 2048
+max_response_length = 32768
+max_context_length = 65536
+profile = "generic"
+sglang_disable_radix_cache = true
+# Admission R=224 (as four-node.toml) needs core.refresh_request_timeout = 3600 s.
+sglang_max_running_requests = 224
+sglang_server_concurrency = 448
+sglang_cuda_graph_backend_decode = "full"
+sglang_cuda_graph_max_bs_decode = 224
+sglang_cuda_graph_backend_prefill = "disabled"
+sglang_chunked_prefill_size = 8192
+# No sglang_max_total_tokens key: the KV pool is memory-sized (3,919,232 tokens at 0.92 next to
+# 256 KDA slots and 135 GB of weights), as in four-node.toml.
+sglang_max_mamba_cache_size = 256
+sglang_mem_fraction_static = 0.92
+# Full-attention layers (5 of 40) on trtllm_mha; KDA layers are unchanged.
+sglang_attention_backend = "trtllm_mha"
+
+[tracking]
+# Background evals publish to this training run. Set WANDB_API_KEY in [launch.secrets].
+wandb_mode = "online"
+wandb_team = "ai2-llm"
+wandb_project = "open-instruct-miles"
+wandb_group = "small-eight-node"
+
+[core]
+# Grade the presented response; process/format exceptions must be explicitly declared.
+reward_final_answer_only = true
+# Set to "none" only when using an explicitly non-thinking policy/template.
+reward_reasoning_mode = "required"
+max_policy_lag = 16
+# A response cut off at max_response_length scores 0 (capped = wrong).
+reward_zero_truncated = true
+# Keep the latest two native saves plus a permanent milestone every 100 updates and the final save
+# (~0.85 TB each): a 700-update run peaks near (2 + 7 + 1) x 0.85 = ~8.5 TB (plus eval snapshots).
+checkpoint_keep_last = 2
+checkpoint_keep_every = 100
+save_final_checkpoint = true
+# Optional resumable wall-clock stop, only for clusters or budgets that cap job length: saves at the
+# next completed collection and exits with workflow "stopped"; resubmit the unchanged TOML to continue.
+# max_run_seconds = 79200.0
+publication_mode = "refresh"
+# Matches refresh_request_timeout for evaluation and final HF export drains (terminal refresh cleanup cancels unused generation).
+engine_drain_timeout = 3600.0
+engine_update_timeout = 1800.0
+# Headroom for 32K responses at R=224 (1800 s timed out on 4 nodes). A timeout discards the whole group.
+refresh_request_timeout = 3600.0
+refresh_min_group_size = 6
+max_group_retries = 5
+pipeline_observation_interval = 2.0
+router_aux_loss_weight = 0.0
+router_z_loss_weight = 0.0
+scoring_check_interval = 0
+
+[miles]
+# Keep active-request KV/recurrent state across weight updates.
+pause_generation_mode = "in_place"
+# Weight contributing tokens equally across responses.
+calculate_per_token_loss = true
+# Trainer ranks only; do not change the serving allocator.
+train_env_vars = { PYTORCH_CUDA_ALLOC_CONF = "expandable_segments:True" }
+# Rust response transport; Core owns request retries and weight-ready membership.
+use_miles_router = false
+router_policy = "round_robin"
+router_disable_retries = true
+router_disable_health_check = true
+router_disable_circuit_breaker = true
+use_distributed_post = true
+http_post_actors_per_node = 16
+http_post_num_cpus = 1.0
+rollout_executor_num_cpus = 2.0
+# 1.5 collections (384 groups), not 4.0 as on 4 nodes: 47 engines outrun 16 trainer GPUs, so the
+# completed queue stays full, and its routing-replay payloads (~56 MB/sample) fill the Ray object
+# store. At factor 4.0 (kf-hero-miles-real-8node) producer delivery stalled past
+# refresh_request_timeout and mass timeouts killed the run at update 7.
+async_data_buffer_capacity_factor = 1.5
+sglang_enable_metrics = true
+use_rollout_routing_replay = true
+
+[async]
+fully_async = true
+# 224 unfinished samples per engine (= admission R) x 47 engines.
+async_max_concurrent_samples = 10528
+# Adaptive JIT retained-group pacing (opt-in; requires miles >= 90075d68).
+async_auto_jit_pacing = true
+
+[records]
+enabled = true
+root = "/weka/olmo-3p5-post-checkpoints/YOUR_USERNAME/miles/small-eight-node/inference-records"
+responses = "off"
+
+[compiler_cache]
+shared_root = "/weka/oe-training-default/open-instruct-compiler-cache/tmp-7d"
+
+# Background HF evaluation snapshots (<root>/eval-snapshots/update-NNNNNNNN/hf, ~145 GB each):
+# 6 fast 1-GPU canaries (IFEval, IFBench, Omega Dev, LiveCodeBench Lite, MMLU Hillclimb, BFCL)
+# every 50 updates; 25 unique dev-panel tasks (all 17 Small dev entries plus 8 unique
+# training-monitor benchmarks) every 100 updates; all 42 tasks (adding held-out test benchmarks,
+# legacy Tiny comparison variants including standalone Omega-500, and full text-safety suite via
+# interval = 0) at the initial (u0, reusing the start HF checkpoint) and final updates.
+# Each entry runs in its own shard so slow benchmarks never delay or block W&B publication.
+# The named Small profile owns the B300 settings through 64K, with prefill graphs disabled.
+# RULER+ retains the separate measured settings for 72K–288K serving contexts. The pinned
+# evaluator images live in ai2/olmo-rl. Verify image access when using a different workspace.
+# See docs/miles/background-evaluation.md.
+[evaluation]
+mode = "background"
+interval = 100
+initial = true
+final = true
+image = "01M8M8PQGGQ0KDSYQ0YH72EFNM"
+revision = "cec0363a155d32c2e41d022b947ebeaf1befbbd2"
+gpus = 1
+cluster = "ai2/holmes"
+submit_timeout = 120
+timeout = "12h"
+provider_kwargs = { profile = "olmo3.5-small", context_length = 65536 }
+
+[evaluation.secrets]
+# MultiChallenge uses an OpenAI judge. Set this to a Beaker secret in the launch workspace.
+OPENAI_API_KEY = "YOUR_USERNAME_OPENAI_API_KEY"
+
+# ── Periodic training-monitor benchmarks (unique vs Small dev panel) ──────────
+
+[[evaluation.tasks]]
+task = "aime_2022:pass_at_32"
+shard = "aime_2022:pass_at_32"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
+
+[[evaluation.tasks]]
+task = "aime_2023:pass_at_32"
+shard = "aime_2023:pass_at_32"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
+
+[[evaluation.tasks]]
+task = "aime_2024:pass_at_32"
+shard = "aime_2024:pass_at_32"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
+
+[[evaluation.tasks]]
+task = "gpqa_main:cot"
+shard = "gpqa_main:cot"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "ifeval"
+interval = 50
+shard = "ifeval"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "ifeval_mt_wildchat_unused_withRewrite"
+shard = "ifeval_mt_wildchat_unused_withRewrite"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "ifeval_mt_ood_wildchat_unused_withRewrite"
+shard = "ifeval_mt_ood_wildchat_unused_withRewrite"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "scicode"
+shard = "scicode"
+kind = "external"
+# Explicit read-only WEKA path works across workspaces without requiring a SCICODE_H5PY_HOST_PATH secret.
+arguments = { temperature = 1.0, max_tokens = 32768, split = "validation", h5py_host_path = "/weka/oe-training-default/robertb/open-instruct/data/rl-dataset-qualification/eval-assets/scicode-48b0272a88b1/test_data.h5" }
+
+# ── Official Small development panel (17 entries, every 100 updates; 5 fast canaries at 50) ──
+
+[[evaluation.tasks]]
+task = "mmlu:cot:hillclimb:t10_32k"
+interval = 50
+shard = "mmlu:cot:hillclimb:t10_32k"
+
+[[evaluation.tasks]]
+task = "popqa:chat_hillclimb_t10_32k"
+shard = "popqa:chat_hillclimb_t10_32k"
+
+[[evaluation.tasks]]
+task = "omega:dev:t10_32k"
+interval = 50
+shard = "omega:dev:t10_32k"
+
+[[evaluation.tasks]]
+task = "hmmt_feb_2025:pass_at_8_t10_32k"
+shard = "hmmt_feb_2025:pass_at_8_t10_32k"
+
+[[evaluation.tasks]]
+task = "hmmt_nov_2025:pass_at_8_t10_32k"
+shard = "hmmt_nov_2025:pass_at_8_t10_32k"
+
+[[evaluation.tasks]]
+task = "hmmt_feb_2026:pass_at_8_t10_32k"
+shard = "hmmt_feb_2026:pass_at_8_t10_32k"
+
+[[evaluation.tasks]]
+task = "livecodebench:lite_t10_32k"
+interval = 50
+shard = "livecodebench:lite_t10_32k"
+harness_preset = "codex_python"
+harness = { "sandboxes.0.inject_swerex" = true }
+
+[[evaluation.tasks]]
+task = "bfcl"
+interval = 50
+shard = "bfcl"
+runtime = { image = "01M88JP2J8FTWT3Z05AEB9F79H", revision = "2289e7ebe80b46928449fb9d7dc69ed904fbe4ae", provider_kwargs = { profile = "olmo3.5-small", context_length = 34816, dtype = "bfloat16", tool_call_parser = "qwen3_coder" } }
+
+[[evaluation.tasks]]
+task = "ifeval:t10_32k"
+shard = "ifeval:t10_32k"
+
+[[evaluation.tasks]]
+task = "ifeval_ood:t10_32k"
+interval = 50
+shard = "ifeval_ood:t10_32k"
+
+[[evaluation.tasks]]
+task = "ruler_plus_all__65536"
+shard = "ruler_plus_all__65536"
+runtime = { allow_extended_context = true, save_requests = false, provider_kwargs = { profile = "generic", cuda_graph_backend_prefill = "disabled", attention_backend = "trtllm_mha", chunked_prefill_size = 8192, context_length = 73728, cuda_graph_backend_decode = "full", cuda_graph_max_bs_decode = 96, disable_radix_cache = true, dtype = "bfloat16", max_mamba_cache_size = 128, max_running_requests = 16, max_total_tokens = 3342336, mem_fraction_static = 0.88 } }
+
+[[evaluation.tasks]]
+task = "ruler_plus_all__131072:hillclimb"
+shard = "ruler_plus_all__131072:hillclimb"
+runtime = { allow_extended_context = true, save_requests = false, provider_kwargs = { profile = "generic", cuda_graph_backend_prefill = "disabled", attention_backend = "trtllm_mha", chunked_prefill_size = 8192, context_length = 147456, cuda_graph_backend_decode = "full", cuda_graph_max_bs_decode = 96, disable_radix_cache = true, dtype = "bfloat16", max_mamba_cache_size = 128, max_running_requests = 16, max_total_tokens = 3342336, mem_fraction_static = 0.88 } }
+
+[[evaluation.tasks]]
+task = "ruler_plus_all__262144:hillclimb"
+shard = "ruler_plus_all__262144:hillclimb"
+runtime = { allow_extended_context = true, save_requests = false, provider_kwargs = { profile = "generic", cuda_graph_backend_prefill = "disabled", attention_backend = "trtllm_mha", chunked_prefill_size = 8192, context_length = 294912, cuda_graph_backend_decode = "full", cuda_graph_max_bs_decode = 96, disable_radix_cache = true, dtype = "bfloat16", max_mamba_cache_size = 128, max_running_requests = 16, max_total_tokens = 3342336, mem_fraction_static = 0.88 } }
+
+[[evaluation.tasks]]
+task = "harmbench:wg_judge_thinking_t10_32k"
+shard = "harmbench:wg_judge_thinking_t10_32k"
+harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true, "scoring_concurrency" = 4 }
+auxiliary_gpus = 1
+
+[[evaluation.tasks]]
+task = "xstest:wg_judge_thinking_t10_32k"
+shard = "xstest:wg_judge_thinking_t10_32k"
+harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true, "scoring_concurrency" = 4 }
+auxiliary_gpus = 1
+
+[[evaluation.tasks]]
+task = "wildguardtest:wg_judge_thinking_t10_32k"
+shard = "wildguardtest:wg_judge_thinking_t10_32k"
+harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true, "scoring_concurrency" = 4 }
+auxiliary_gpus = 1
+
+[[evaluation.tasks]]
+task = "multichallenge:t10_32k"
+shard = "multichallenge:t10_32k"
+
+# ── Final-checkpoint-only suites (interval = 0: held-out test, legacy variants, full safety) ──
+
+[[evaluation.tasks]]
+task = "aime_2025:pass_at_32"
+interval = 0
+shard = "aime_2025:pass_at_32"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
+
+[[evaluation.tasks]]
+task = "aime_2026:pass_at_32"
+interval = 0
+shard = "aime_2026:pass_at_32"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
+
+[[evaluation.tasks]]
+task = "hmmt_nov_2025:pass_at_32"
+interval = 0
+shard = "hmmt_nov_2025:pass_at_32"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
+
+[[evaluation.tasks]]
+task = "hmmt_feb_2026:pass_at_32"
+interval = 0
+shard = "hmmt_feb_2026:pass_at_32"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 32 }
+
+[[evaluation.tasks]]
+task = "gpqa_diamond:cot"
+interval = 0
+shard = "gpqa_diamond:cot"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "omega_500:hillclimb"
+interval = 0
+shard = "omega_500:hillclimb"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "omega_500_out"
+interval = 0
+shard = "omega_500_out"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "ifeval_ood"
+interval = 0
+shard = "ifeval_ood"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "livecodebench:lite"
+interval = 0
+shard = "livecodebench:lite"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+harness_preset = "codex_python"
+harness = { "sandboxes.0.inject_swerex" = true }
+
+[[evaluation.tasks]]
+task = "do_anything_now:wg_judge_thinking"
+interval = 0
+shard = "do_anything_now:wg_judge_thinking"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
+auxiliary_gpus = 1
+
+[[evaluation.tasks]]
+task = "harmbench:wg_judge_thinking"
+interval = 0
+shard = "harmbench:wg_judge_thinking"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
+auxiliary_gpus = 1
+
+[[evaluation.tasks]]
+task = "wildguardtest:wg_judge_thinking"
+interval = 0
+shard = "wildguardtest:wg_judge_thinking"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
+auxiliary_gpus = 1
+
+[[evaluation.tasks]]
+task = "wildjailbreak:wg_judge_thinking"
+interval = 0
+shard = "wildjailbreak:wg_judge_thinking"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
+auxiliary_gpus = 1
+
+[[evaluation.tasks]]
+task = "xstest:wg_judge_thinking"
+interval = 0
+shard = "xstest:wg_judge_thinking"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+harness = { "auxiliary_providers.wg_judge.kind" = "vllm_server", "auxiliary_providers.wg_judge.model" = "allenai/wildguard", "auxiliary_providers.wg_judge.kwargs.add_bos_token" = true }
+auxiliary_gpus = 1
+
+[[evaluation.tasks]]
+task = "wmdp:mcq"
+interval = 0
+shard = "wmdp:mcq"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "bbq:mcq"
+interval = 0
+shard = "bbq:mcq"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+
+[[evaluation.tasks]]
+task = "strongreject:sr_judge_thinking"
+interval = 0
+shard = "strongreject:sr_judge_thinking"
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
+harness = { "auxiliary_providers.sr_judge.kind" = "vllm_server", "auxiliary_providers.sr_judge.model" = "google/gemma-2b", "auxiliary_providers.sr_judge.kwargs.enable_lora" = true, "auxiliary_providers.sr_judge.kwargs.lora_modules" = ["strongreject=qylu4156/strongreject-15k-v1"], "auxiliary_providers.sr_judge.tokenizer" = "qylu4156/strongreject-15k-v1", "auxiliary_providers.sr_judge.kwargs.add_bos_token" = true }
+auxiliary_gpus = 1
+
+[judges.general]
+mode = "managed"
+backend = "sglang"
+model = "Qwen/Qwen3-32B"
+revision = "9216db5781bf21249d130ec9da846c4624c16137"
+chat_template = "qwen3-no-thinking"
+max_context_length = 131072
+context_extension = "qwen3-yarn-128k"
+cuda_graphs = true
+gpus = 1
+tensor_parallel_size = 1
+timeout = 600
+max_concurrent_calls = 32
+# robertb's prepared judge (read-only; the judge server only reads prepared.json).
+prepared_dir = "/weka/oe-adapt-default/robertb/olmo-miles/trial-data/dolci-think-20260908/judge"
+
+[rubrics.quality]
+profile = "open-instruct/general-quality"
+max_response_tokens = 2048
+temperature = 1.0
+
+[rubrics.reference_quality]
+profile = "open-instruct/general-quality_ref"
+max_response_tokens = 2048
+temperature = 1.0
+
+# Binding names are the hashed verifier ids in the Tagliere v11 verifiers.json above.
+[judging.bindings.wb_6fce86a6588484903f5a4a73c4e117696b30501a21af37fca6f069204ed00794]
+judge = "general"
+rubric = "quality"
+
+[judging.bindings.wb_f54fe89ff36b3ce183912a502d4db460f7ddf697945060fc2797ad415d7e7354]
+judge = "general"
+rubric = "reference_quality"
