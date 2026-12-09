@@ -1067,27 +1067,32 @@ def test_stage_end_priority_dispatch_reclaims_skipped_busy_and_scopes_to_exact_u
     assert len(final_update4) == 1 and final_update4[0]["status"] == "submitted"
 
 
-def test_stage_end_deduplicates_tasks_already_submitted_periodically_at_same_update(run, monkeypatch):
+@pytest.mark.parametrize("final", [False, True], ids=["stage_end", "early_final"])
+def test_priority_eval_deduplicates_periodic_tasks_when_beaker_specs_exist(run, monkeypatch, tmp_path, final):
     document = run.to_dict()
-    document["evaluation"]["final"] = False
-    # Both tasks share harness settings; task_a runs periodically at update 2, task_b only at stage end.
+    document["evaluation"]["final"] = final
     document["evaluation"]["tasks"] = [{"task": "task_a", "interval": 2}, {"task": "task_b", "interval": 0}]
     run = RunSpec.from_dict(document)
-    submitted_tasks = []
+    checkpoint = tmp_path / "snapshot-2"
+    checkpoint.mkdir()
+    (checkpoint / ".complete").touch()
+    transport = Mock(return_value=subprocess.CompletedProcess([], 0, '{"id": "experiment"}'))
+    monkeypatch.setattr(evaluation.subprocess, "run", transport)
 
-    def fake_submit(receipt, path):
-        submitted_tasks.append([t["task"] for t in receipt["tasks"]])
-        receipt.update(status="submitted", experiment_id=f"exp-{receipt['update']}-{receipt['group_id']}")
-        evaluation.state.atomic_json(path, receipt)
-
-    monkeypatch.setattr(evaluation, "submit", fake_submit)
     manager = coordinator(run)
-    manager.dispatch(2, "snapshot-2")
-    assert manager.drain(timeout=5.0) is True
-    # Subsequent stage-end dispatch at update 2 must submit only task_b without re-running task_a.
-    manager.dispatch_batch([(2, "snapshot-2")], stage_end=True, stage_end_update=2)
-    assert manager.drain(timeout=5.0) is True
-    assert submitted_tasks == [["task_a"], ["task_b"]]
+    manager.dispatch(2, checkpoint)
+    assert manager.drain(timeout=5.0)
+    eval_dir = Path(run.output["root"]) / "evaluation"
+    assert len(list(eval_dir.glob("*.beaker.json"))) == 1
+
+    manager.dispatch_batch([(2, checkpoint)], final=final, stage_end=not final, stage_end_update=None if final else 2)
+    assert manager.drain(timeout=5.0)
+    assert transport.call_count == 2
+    receipts = [
+        json.loads(path.read_text()) for path in eval_dir.glob("*.json") if not path.name.endswith(".beaker.json")
+    ]
+    assert sorted([task["task"] for task in receipt["tasks"]] for receipt in receipts) == [["task_a"], ["task_b"]]
+    assert all(receipt["status"] == "submitted" for receipt in receipts)
 
 
 def test_evaluation_submit_retries_transient_workspace_409_and_rejects_real_conflict(monkeypatch):
