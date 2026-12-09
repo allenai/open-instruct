@@ -84,9 +84,14 @@ with open(os.path.join(ref, "config.json")) as f:
     cfg = json.load(f)
 V, L = cfg["vocab_size"], cfg["num_hidden_layers"]
 NH, HD = cfg["num_attention_heads"], cfg["head_dim"]
+if "layer_0" not in p["decoder"]["layers_0"]:  # unscanned: refuse a checkpoint deeper than the reference
+    depth = sum(key.startswith("layers_") for key in p["decoder"])
+    assert depth == L, f"checkpoint has {depth} decoder layers, the reference config {L}"
 
 
 def layer_params(i):
+    """Layer i's parameters: layers_<i> when unscanned; when scanned, layers_0 holds the first CYCLE layers and
+    scanned_blocks the later cycles, with the scan axis at position 1."""
     decoder = p["decoder"]
     if "layer_0" not in decoder["layers_0"]:
         return decoder[f"layers_{i}"]

@@ -568,6 +568,20 @@ def test_export_uses_sharded_reference_metadata_without_old_weights(monkeypatch,
     assert len(floating) == num_layers * (5 if mode == "fp32" else 2)
 
 
+def test_export_refuses_unscanned_checkpoint_deeper_than_reference(monkeypatch, tmp_path):
+    layers = {f"layers_{i}": {"attn_in_norm": {"scale": np.ones(2, dtype=np.float32)}} for i in range(3)}
+    checkpoint_stubs(monkeypatch, {"params": {"params": {"decoder": layers}}})
+    ref = tmp_path / "ref"
+    ref.mkdir()
+    safetensors_torch.save_file({"model.norm.weight": torch.zeros(2)}, str(ref / "model.safetensors"))
+    (ref / "config.json").write_text(
+        json.dumps({"vocab_size": 1, "num_hidden_layers": 2, "num_attention_heads": 1, "head_dim": 2})
+    )
+    monkeypatch.setattr(sys, "argv", ["export", "source", str(ref), str(tmp_path / "out")])
+    with pytest.raises(AssertionError, match="checkpoint has 3 decoder layers, the reference config 2"):
+        runpy.run_path(str(SCRIPTS / "olmo35/export_maxtext_to_hf.py"), run_name="__main__")
+
+
 def test_export_refuses_existing_output(monkeypatch, tmp_path):
     checkpoint_stubs(monkeypatch, {})
     (tmp_path / "existing.safetensors").write_bytes(b"old model")

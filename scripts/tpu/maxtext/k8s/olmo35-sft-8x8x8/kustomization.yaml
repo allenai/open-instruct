@@ -30,7 +30,7 @@ configMapGenerator:
   # Set a unique name before launching; do not resume or overwrite the reference run.
   - RUN_NAME=CHANGE_ME
   - OUTPUT_DIR=gs://ai2-olmo-dev/post-training/runs
-  # OLMo-core step5961 converted with o35/convert_olmocore_to_maxtext.py (fp32 masters, padded 100352 vocab).
+  # OLMo-core step5961 converted with olmo35/convert_olmocore_to_maxtext.py (fp32 masters, padded 100352 vocab).
   - LOAD_PARAMETERS_PATH=gs://ai2-olmo-dev/post-training/checkpoints/olmo35-small-4t-emo-step5961/0/items
   # allenai/dolma2-tokenizer-olmo35 @8b971706 with its bundled template, saved by olmo35/tok_oi35.py.
   - TOKENIZER_PATH=/mnt/post-training/tokenizers/olmo35-8b971706-h045
