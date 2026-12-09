@@ -145,9 +145,9 @@ if a rule needs every step's value, stream that pod with `kubectl logs -f` from 
 - Tunix always saves the final step. An Olmo 3.5 checkpoint with optimizer state is ~137 GB. Agents delete nothing on
   GCS; ask the run's owner.
 - After a preemption, JobSet restarts the run from the last checkpoint, on the same overlay. A resume replays the data
-  pipeline to the restored step at ~1.4 s per skipped batch, which is hours late in a run. Resume Olmo 3.5 Tiny only on
-  the restore-fix image (step 1), or a derivative that includes that fix, such as the pooled image below. Dense Olmo 3 7B
-  resumes on its own image, `e259ed61-pdd67f71d`.
+  pipeline to the restored step at ~1.4 s per skipped batch (measured on Olmo 3.5 Tiny), which is hours late in a run.
+  Resume Olmo 3.5 Tiny only on the restore-fix image (step 1), or a derivative that includes that fix, such as the
+  pooled image below. Dense Olmo 3 7B resumes on its own image, `e259ed61-pdd67f71d`; its skip cost is not measured.
 
 `scripts/tpu/maxtext/image-olmo35-fs/` adds an optional spawned worker pool for the SFT chat-template map. The
 published image is:

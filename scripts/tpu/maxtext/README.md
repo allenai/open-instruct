@@ -27,7 +27,8 @@ allenai/open-instruct#1933. It matches open-instruct's OLMo-core SFT:
 
 Copy an overlay, give the JobSet and ConfigMaps unique names, and set a unique `RUN_NAME` before applying it with
 `kubectl apply -k <overlay>`. The templates refuse to launch with `RUN_NAME=CHANGE_ME`, so a new run cannot
-accidentally reuse the historical reference run's checkpoint directory. The Olmo 3.5 Tiny overlays pin the restore-fix image for resumes.
+accidentally reuse the historical reference run's checkpoint directory. The Olmo 3.5 Tiny overlays pin the
+restore-fix image for resumes.
 Every `k8s/*/train_sft.sh` copy must stay identical; check with
 `for f in k8s/*/train_sft.sh; do diff -q k8s/olmo3-sft/train_sft.sh $f; done` after editing one.
 
@@ -68,7 +69,9 @@ The patches live as commits on abhishekraok/maxtext; each image directory's `max
     the start.
 
 Runs on the earlier `e259ed61-pc16bd395` used `e259ed61..0cf54796`: prefix labels instead of `{% generation %}` blocks,
-and none of the three data fixes.
+and none of the three data fixes. Resume such a run on its own image and settings: the new image packs differently, so
+its resume skip would land elsewhere in the data, and the overlay's new `STEPS` changes the LR schedule. Start the fixed
+recipe under a new `RUN_NAME`.
 
 ## Traps
 

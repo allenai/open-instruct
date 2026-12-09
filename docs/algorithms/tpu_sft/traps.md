@@ -18,7 +18,7 @@ Each trap trained silently on wrong data or a wrong model before it was found. T
 - **MoE buffer.** Fully dropless runs out of HBM at 64K. `ragged_buffer_factor=2.5` drops nothing as long as
   `REQUIRED_RBF` stays below it.
 - **Restore OOM.** r2's image replicates the expert Adam moments on restore and runs out of HBM. Use the
-  restore-fix image.
+  restore-fix image for Olmo 3.5 Tiny; dense Olmo 3 7B has no expert moments and does not need it.
 - **Data order depends on slice shape.** Batches are packed per data host, so a different host count gives a
   different, still valid, data order. Keep every arm of a comparison, and its control, on the same slice shape.
 - **Context parallelism with load balancing gives a wrong forward.** With `ici_context_parallelism` > 1 and MaxText's
