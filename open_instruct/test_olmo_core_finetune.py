@@ -1,5 +1,6 @@
 """Unit tests for cache-validation and checkpoint-detection helpers."""
 
+import dataclasses
 import gzip
 import importlib
 import importlib.util
@@ -214,7 +215,9 @@ class MissingCacheCommandTest(unittest.TestCase):
             mock.patch.object(olmo_core_finetune, "_olmo_core_supports_metadata_boundaries", return_value=True),
             mock.patch.object(olmo_core_utils, "setup_tokenizer_and_cache"),
             mock.patch.object(dataset_transformation, "load_dataset_configs"),
-            mock.patch.object(dataset_transformation, "compute_config_hash", return_value="1edd51f3e3") as cache_hash,
+            mock.patch.object(
+                dataset_transformation, "compute_config_hash", return_value="1edd51f3e3"
+            ) as compute_hash,
             mock.patch.object(olmo_core_finetune, "_tokenize_to_numpy_dir") as tokenize,
         ):
             argv = [
@@ -244,10 +247,9 @@ class MissingCacheCommandTest(unittest.TestCase):
                 olmo_core_finetune._numpy_cache_dir(cache_dir, "1edd51f3e3", 123, 1024, row_aligned),
             )
             self.assertTrue(tokenize.call_args.args[1].dataset.cache_dataset_only)
-            original_tokenizer_config = cache_hash.call_args_list[0].args[1]
-            self.assertEqual(
-                tokenize.call_args.args[2].tokenizer_revision, original_tokenizer_config.tokenizer_revision
-            )
+            # Every hashed tokenizer field must survive the replay, not only the revision.
+            original, replayed = (call.args[1] for call in compute_hash.call_args_list)
+            self.assertEqual(dataclasses.asdict(replayed), dataclasses.asdict(original))
 
 
 _EXTRA_EOS = 2
