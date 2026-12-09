@@ -20,6 +20,8 @@ from open_instruct.miles.rewards import verifiers
         ("The change is -1.25E+3.", "-1250", 1.0),
         ("Thus .5e-2", "0.005", 1.0),
         ("The answer is 1.e3.", "1000", 1.0),
+        ("It takes 12eggs", "12", 1.0),  # a word starting with e is not an exponent
+        # Out-of-range exponents must score 0 whichever way Decimal treats them.
         ("The answer is 1e999999999.", "1", 0.0),
         ("The answer is 1e-999999999.", "0", 0.0),
         ("The answer is 1e999999999999999999999999.", "1", 0.0),

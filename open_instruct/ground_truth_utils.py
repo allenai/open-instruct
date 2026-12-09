@@ -221,7 +221,8 @@ class GSM8KVerifier(VerifierFunction):
     """
     Verifier for GSM8K tasks that extracts the last number from the prediction
     and compares it to the ground truth as an exact number, so ``96.00`` matches
-    ``96``. Labels that are not numbers fall back to case-insensitive string equality.
+    ``96``. A scientific-notation token such as ``1e3`` or ``-1.25E+3`` is read as one
+    number. Labels that are not numbers fall back to case-insensitive string equality.
     """
 
     def __init__(self, verifier_config: VerifierConfig | None = None) -> None:
