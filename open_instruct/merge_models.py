@@ -102,11 +102,12 @@ def merge_models(
         merged_tensors = _merge_tensors(model_tensors, model_weights, dtype)
         save_file(merged_tensors, str(output_dir / safetensor_file))
 
-    # HF custom checkpoints keep their auto_map implementations and sibling imports
-    # beside config.json. Carry the modules from the same checkpoint as the config.
+    # Copy all top-level Python files from the first checkpoint, the one config.json comes from,
+    # so auto_map modules and their sibling imports stay available.
     for module in model_paths[0].glob("*.py"):
         if module.is_file():
             shutil.copy(module, output_dir / module.name)
+            logger.info(f"Copied {module.name}")
 
     # Copy config files from first model
     config_files = ["config.json", "generation_config.json", "model.safetensors.index.json"]

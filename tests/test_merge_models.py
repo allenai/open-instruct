@@ -122,7 +122,8 @@ class TestMergeModels(unittest.TestCase):
             )
             (first / "custom_defaults.py").write_text('MODEL_TYPE = "custom"\n')
             (other / "custom_defaults.py").write_text('MODEL_TYPE = "other"\n')
-            output = tmp / "merged"
+            # trust_remote_code caches modules under the directory's basename, so give it a unique one.
+            output = tmp / "merged_local_auto_config"
             merge_models([first, other], output)
             config = AutoConfig.from_pretrained(output, trust_remote_code=True, local_files_only=True)
             self.assertEqual(config.model_type, "custom")
