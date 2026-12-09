@@ -211,6 +211,22 @@ def test_section_translation_and_consistent_direct_overrides(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("tracking", "expected_group"),
+    [
+        ({"wandb_mode": "offline"}, "researcher-trial"),
+        ({"wandb_mode": "online", "wandb_run_name": "named-trial"}, "named-trial"),
+        ({"wandb_mode": "offline", "wandb_group": "comparison"}, "comparison"),
+        ({"wandb_mode": "offline", "comparison_id": "paired-trials"}, "paired-trials"),
+    ],
+)
+def test_tracking_supplies_a_group_for_native_random_suffix(tmp_path, tracking, expected_group):
+    config = spec(tmp_path, tracking=tracking).compile()
+    assert config.miles["use_wandb"] is True
+    assert config.miles["wandb_group"] == expected_group
+    assert "--wandb-group" in config.arguments()
+
+
+@pytest.mark.parametrize(
     "sections",
     [
         {"optimizer": {"learning_rate": 1e-6}, "miles": {"lr": 2e-6}},
@@ -312,6 +328,8 @@ def test_environment_cli_overrides_preserve_name_and_ownership_validation(tmp_pa
         ({"schema_version": 2}, "schema_version"),
         ({"model": {"source": "model", "format": "megatron"}}, "Megatron"),
         ({"model": {"source": "model", "format": "olmo_core"}}, "hf_template"),
+        ({"model": {"source": "model", "ignore_emo": "true"}}, "boolean"),
+        ({"model": {"source": "model", "ignore_emo": 1}}, "boolean"),
         ({"conversion_validation": {"min_logit_cosine": 0.99}}, "parity"),
         ({"conversion": {"output": "megatron"}}, "conversion"),
         ({"trainer": {"trainer_backend": "optimized"}}, "Megatron"),
@@ -353,12 +371,23 @@ def test_native_source_template_and_final_export_are_explicit(tmp_path):
     assert "save_hf" not in run.compile().miles
 
 
+def test_model_ignore_emo_is_opt_in_and_omitted_by_default(tmp_path):
+    default_run = spec(tmp_path)
+    assert "ignore_emo" not in default_run.model
+    explicit_false = spec(tmp_path, model={"source": "model", "ignore_emo": False})
+    assert "ignore_emo" not in explicit_false.model
+    opt_in_run = spec(tmp_path, model={"source": "model", "ignore_emo": True})
+    assert opt_in_run.model["ignore_emo"] is True
+
+
 def test_disabled_checkpoint_cadence_and_empty_heldout(tmp_path):
     run = spec(tmp_path, training={"save_checkpoints": False}, data={"tasks": [{"task": "gsm8k", "train_count": 8}]})
     config = run.compile({"eval_prompt_data": []})
     assert "save_interval" not in config.miles
     assert "eval_interval" not in config.miles
     assert "save" in config.miles  # Root remains available to cursor/diagnostics.
+    assert config.core.save_checkpoints is False
+    assert spec(tmp_path).compile().core.save_checkpoints is True
 
 
 def test_model_context_and_multiple_optimizer_steps_need_consistent_contracts(tmp_path):
@@ -385,8 +414,15 @@ def test_explicit_prepared_input_and_tracking_disable(tmp_path):
 
 def test_all_researcher_examples_compile_to_native_arguments():
     root = Path(__file__).parents[1] / "configs" / "miles"
-    paths = sorted((root / "examples").glob("*.toml"))
-    assert {path.stem for path in paths} == {"dev", "node", "three-node"}
+    paths = sorted((root / "examples").rglob("*.toml"))
+    assert {str(path.relative_to(root / "examples")) for path in paths} == {
+        "tiny/dev.toml",
+        "tiny/node.toml",
+        "tiny/three-node.toml",
+        "small/two-node-mech.toml",
+        "small/four-node.toml",
+        "small/eight-node.toml",
+    }
     for path in paths:
         run = RunSpec.load(path)
         config = run.compile()
@@ -403,7 +439,8 @@ def test_all_researcher_examples_compile_to_native_arguments():
             assert config.miles["use_tis"] is True
             assert config.miles["use_rollout_logprobs"] is False
             assert config.core.publication_mode == "refresh"
-            assert config.core.max_policy_lag == 12
+            expected_lag = 16 if path.parent.name == "small" and path.stem in ("four-node", "eight-node") else 12
+            assert config.core.max_policy_lag == expected_lag
         else:
             assert config.core.publication_mode == "barrier"
             assert config.core.filter_zero_std_groups is False
@@ -512,3 +549,18 @@ def test_wall_clock_stop_is_final_without_checkpoint_saving(tmp_path, save):
     run = spec(tmp_path, core={"max_run_seconds": 60}, training={"save_checkpoints": save})
     assert run.compile().core.max_run_final is not save
     assert any("cannot be resumed" in warning for warning in run.plan()["launch_warnings"]) is not save
+
+
+@pytest.mark.parametrize("response,context", [(256, 512), (32768, 34816), (65536, 67584)])
+def test_shared_eval_sampling_defaults_and_explicit_overrides(tmp_path, response, context):
+    run = spec(tmp_path, inference={"max_response_length": response, "max_context_length": context})
+    defaults = run.compile().miles
+    assert defaults["eval_temperature"] == 1.0
+    assert defaults["eval_top_p"] == 0.95
+    assert defaults["eval_max_response_len"] == min(defaults["rollout_max_response_len"], 32768)
+    document = run.to_dict()
+    document.setdefault("miles", {}).update(eval_temperature=0.0, eval_top_p=1.0, eval_max_response_len=128)
+    overridden = RunSpec.from_dict(document).compile().miles
+    assert overridden["eval_temperature"] == 0.0
+    assert overridden["eval_top_p"] == 1.0
+    assert overridden["eval_max_response_len"] == 128

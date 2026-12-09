@@ -52,12 +52,14 @@ def spec(tmp_path):
     return Spec(tmp_path / "run", source)
 
 
-def test_template_directory_never_writes_through_source_links(spec, tmp_path, monkeypatch):
+@pytest.mark.parametrize("model_auto_map", [{}, {"AutoTokenizer": ["obsolete_tokenizer.Tokenizer", None]}])
+def test_template_directory_never_writes_through_source_links(spec, tmp_path, monkeypatch, model_auto_map):
     template = tmp_path / "template"
     template.mkdir()
     (template / "tokenizer_config.json").write_text('{"chat_template":"replacement"}')
     spec.model["hf_template"] = str(template)
     source = Path(spec.model["source"])
+    (source / "config.json").write_text(json.dumps({"model_type": "toy", "auto_map": model_auto_map}))
     before = {str(path.relative_to(source)): path.read_bytes() for path in source.rglob("*") if path.is_file()}
 
     class Tokenizer:
@@ -65,7 +67,7 @@ def test_template_directory_never_writes_through_source_links(spec, tmp_path, mo
 
         def save_pretrained(self, staging):
             (staging / "tokenizer.json").write_text("replacement vocab")
-            (staging / "tokenizer_config.json").write_text("replacement config")
+            (staging / "tokenizer_config.json").write_text('{"tokenizer_class":"GPT2Tokenizer"}')
             (staging / "chat_template.jinja").write_text("replacement template")
             (staging / "chat_templates").mkdir()
             (staging / "chat_templates/tool.jinja").write_text("replacement tool template")
@@ -109,6 +111,164 @@ def test_incomplete_model_is_not_adopted(spec):
         workflow.prepare_model(spec)
 
 
+def test_prepare_model_rejects_missing_local_auto_map_module(spec):
+    source = Path(spec.model["source"])
+    (source / "config.json").write_text(
+        json.dumps(
+            {
+                "model_type": "olmo3moe",
+                "auto_map": {
+                    "AutoConfig": "configuration_olmo3moe.Olmo3MoeConfig",
+                    "AutoModelForCausalLM": "modeling_olmo3moe.Olmo3MoeForCausalLM",
+                },
+            }
+        )
+    )
+    (source / "configuration_olmo3moe.py").write_text("# config\n")
+    with pytest.raises(InputError, match=r"modeling_olmo3moe\.py"):
+        workflow.prepare_model(spec)
+
+
+def test_prepare_model_accepts_present_or_remote_auto_map_modules(spec):
+    source = Path(spec.model["source"])
+    (source / "config.json").write_text(
+        json.dumps(
+            {
+                "model_type": "olmo3moe",
+                "auto_map": {
+                    "AutoConfig": "allenai/example--configuration_olmo3moe.Olmo3MoeConfig",
+                    "AutoModelForCausalLM": "modeling_olmo3moe.Olmo3MoeForCausalLM",
+                },
+            }
+        )
+    )
+    (source / "modeling_olmo3moe.py").write_text("# modeling\n")
+    target = Path(workflow.prepare_model(spec))
+    assert (target / "modeling_olmo3moe.py").is_file()
+
+
+def test_prepare_model_checks_transitive_auto_map_imports_without_executing_code(spec):
+    source = Path(spec.model["source"])
+    (source / "config.json").write_text(
+        json.dumps({"auto_map": {"AutoModelForCausalLM": "modeling_olmo3moe.Olmo3MoeForCausalLM"}})
+    )
+    (source / "modeling_olmo3moe.py").write_text("from .moe_numerics import names\n")
+    (source / "moe_numerics.py").write_text("from .configuration_olmo3moe import config\n")
+    with pytest.raises(InputError, match=r"configuration_olmo3moe\.py"):
+        workflow.prepare_model(spec)
+    assert not Path(spec.conversion["hf_output"]).exists()
+
+    (source / "configuration_olmo3moe.py").write_text(
+        "raise RuntimeError('preparation must not import checkpoint code')\n"
+    )
+    target = Path(workflow.prepare_model(spec))
+    assert (target / "configuration_olmo3moe.py").is_file()
+    assert workflow.prepare_model(spec) == str(target)
+
+
+def test_emo_checkpoint_requires_explicit_ignore_emo(spec):
+    source = Path(spec.model["source"])
+    (source / "config.json").write_text(
+        json.dumps(
+            {
+                "model_type": "olmo3moe",
+                "n_routed_experts": 256,
+                "emo_min_document_expert_pool": 8,
+                "emo_max_document_expert_pool": 256,
+                "emo_eval_document_expert_pool": 256,
+                "emo_eos_token_id": 100257,
+            }
+        )
+    )
+    with pytest.raises(InputError, match=r"model\.ignore_emo"):
+        workflow.prepare_model(spec)
+
+
+def test_ignore_emo_clears_prepared_config_without_mutating_source(spec, caplog):
+    source = Path(spec.model["source"])
+    original = {
+        "model_type": "olmo3moe",
+        "n_routed_experts": 256,
+        "emo_min_document_expert_pool": 8,
+        "emo_max_document_expert_pool": 256,
+        "emo_eval_document_expert_pool": 256,
+        "emo_eos_token_id": 100257,
+    }
+    (source / "config.json").write_text(json.dumps(original))
+    spec.model["ignore_emo"] = True
+
+    with caplog.at_level("WARNING"):
+        target = Path(workflow.prepare_model(spec))
+
+    assert json.loads((source / "config.json").read_text()) == original
+    prepared = json.loads((target / "config.json").read_text())
+    assert prepared["model_type"] == "olmo3moe"
+    assert prepared["n_routed_experts"] == 256
+    for field in workflow.EMO_FIELDS:
+        assert prepared[field] is None
+    marker = json.loads((target / "workflow-model.json").read_text())
+    assert marker["identity"]["ignore_emo"] is True
+    assert "Cleared EMo metadata" in caplog.text
+    # Repeat preparation reuses the prepared directory cleanly.
+    assert workflow.prepare_model(spec) == str(target)
+    # Toggling ignore_emo on an existing prepared root fails identity validation.
+    spec.model["ignore_emo"] = False
+    with pytest.raises(InputError, match="identity changed"):
+        workflow.prepare_model(spec)
+
+
+@pytest.mark.parametrize(
+    "config_data",
+    [
+        {
+            "model_type": "olmo3moe",
+            "n_routed_experts": 256,
+            "emo_min_document_expert_pool": 8,
+            "emo_max_document_expert_pool": 256,
+            "emo_eval_document_expert_pool": 64,
+            "emo_eos_token_id": 100257,
+        },
+        {
+            "model_type": "olmo3moe",
+            "n_routed_experts": 4,
+            "emo_min_document_expert_pool": 2,
+            "emo_max_document_expert_pool": 4,
+        },
+        {
+            "model_type": "olmo3moe",
+            "emo_min_document_expert_pool": 8,
+            "emo_max_document_expert_pool": 32,
+            "emo_eval_document_expert_pool": 32,
+        },
+    ],
+)
+def test_ignore_emo_rejects_reduced_or_omitted_eval_expert_pool(spec, config_data):
+    source = Path(spec.model["source"])
+    (source / "config.json").write_text(json.dumps(config_data))
+    spec.model["ignore_emo"] = True
+    with pytest.raises(InputError, match="emo_eval_document_expert_pool"):
+        workflow.prepare_model(spec)
+
+
+def test_ignore_emo_on_non_emo_checkpoint_is_noop_and_resume_compatible(spec):
+    source = Path(spec.model["source"])
+    raw = '{"model_type":"toy"}'
+    (source / "config.json").write_text(raw)
+    # Simulate an existing pre-change run created without model.ignore_emo.
+    with pytest.raises(RuntimeError, match="interrupted"), workflow.run_directory(spec):
+        target = Path(workflow.prepare_model(spec))
+        raise RuntimeError("interrupted")
+    assert (target / "config.json").read_text() == raw
+    assert "ignore_emo" not in json.loads((target / "workflow-model.json").read_text())["identity"]
+
+    # Resuming the same non-EMo run with ignore_emo=True succeeds and reuses prepared/hf.
+    spec.model["ignore_emo"] = True
+    with workflow.run_directory(spec) as (_, state):
+        assert state["status"] == "preparing"
+        assert workflow.prepare_model(spec) == str(target)
+    assert (target / "config.json").read_text() == raw
+
+
 def test_run_directory_exclusive_and_failure_recorded(spec):
     with pytest.raises(RuntimeError, match="deliberate"), workflow.run_directory(spec):
         with (
@@ -132,8 +292,8 @@ def test_changed_run_spec_cannot_resume(spec):
         pytest.fail("changed spec accepted")
 
 
-@pytest.mark.parametrize("deadline", (False, True))
-def test_execute_failure_then_resume_uses_checkpoint_and_same_preparation(spec, monkeypatch, deadline):
+@pytest.mark.parametrize("completion", ("updates", "deadline", "exhausted", "empty_exhausted", "epochs"))
+def test_execute_failure_then_resume_uses_checkpoint_and_same_preparation(spec, monkeypatch, completion):
     root = Path(spec.output["root"])
     preparation_calls = []
     training_calls = []
@@ -157,7 +317,13 @@ def test_execute_failure_then_resume_uses_checkpoint_and_same_preparation(spec, 
             checkpoint.mkdir()
             (checkpoint / "core-latest.json").write_text("{}")
             raise RuntimeError("interrupted after durable save")
-        return {"completed_rollout_ids": [0], "stopped_for_time": True} if deadline else {"updates": 2}
+        return {
+            "updates": {"updates": 2},
+            "epochs": {"completed_rollout_ids": [0, 1], "num_rollout": 2},
+            "deadline": {"completed_rollout_ids": [0], "stopped_for_time": True},
+            "exhausted": {"completed_rollout_ids": [0], "pools_exhausted": True},
+            "empty_exhausted": {"completed_rollout_ids": [], "start_rollout_id": 1, "pools_exhausted": True},
+        }[completion]
 
     monkeypatch.setattr(run_data, "prepare_data", prepare_data)
     monkeypatch.setattr(workflow, "train_config", train)
@@ -203,6 +369,34 @@ def test_resumable_time_stop_leaves_the_run_open(spec, monkeypatch):
     assert training_calls[1]["load"] == str(root / "checkpoints")
     with pytest.raises(InputError, match="already completed"):
         workflow.execute(spec)
+
+
+def test_attempts_on_one_output_root_share_a_wandb_run_id(spec, monkeypatch):
+    root = Path(spec.output["root"])
+    compile_spec = spec.compile
+    spec.compile = lambda prepared=None: _with_wandb(compile_spec(prepared))
+    run_ids = []
+
+    def prepare_data(data, hf_checkpoint, output, **kwargs):
+        output.mkdir(exist_ok=True)
+        (output / "train.jsonl").write_text(json.dumps({"metadata": {"verifiers": []}}) + "\n")
+        (output / "verifiers.json").write_text("{}")
+        return {"prompt_data": str(output / "train.jsonl"), "reward_config": str(output / "verifiers.json")}
+
+    def train(config, *, export_hf):
+        run_ids.append(config.miles["wandb_run_id"])
+        return {"completed_rollout_ids": [0], "stopped_for_time": True, "time_stop_resumable": len(run_ids) == 1}
+
+    monkeypatch.setattr(run_data, "prepare_data", prepare_data)
+    monkeypatch.setattr(workflow, "train_config", train)
+    workflow.execute(spec)
+    workflow.execute(spec)
+    assert run_ids[0] == run_ids[1] == (root / "wandb_run_id").read_text().strip()
+
+
+def _with_wandb(config):
+    config.miles.update(use_wandb=True, wandb_project="p")
+    return config
 
 
 @pytest.mark.parametrize("verifier", ["general-quality", "custom-quality"])

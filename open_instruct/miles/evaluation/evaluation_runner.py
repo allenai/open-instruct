@@ -119,7 +119,10 @@ def command(receipt, output):
             args.extend(["-o", f"{key}={value if isinstance(value, str) else json.dumps(value)}"])
         for key, value in task["scoring"].items():
             args.extend(["-o", f"{key}={value if isinstance(value, str) else json.dumps(value)}"])
-    return [*args, "--output-dir", str(output), "--save-predictions", "--save-requests"]
+    save_requests_flag = (
+        "--save-requests" if receipt["evaluation"].get("save_requests", True) else "--no-save-requests"
+    )
+    return [*args, "--output-dir", str(output), "--save-predictions", save_requests_flag]
 
 
 def scicode_server_options(provider_kwargs):
@@ -293,6 +296,29 @@ def scores(output):
                         if key in values:
                             raise ValueError(f"Duplicate metric {key}")
                         values[key] = score
+        # Grouped benchmark members (e.g. MMLU or BFCL) emit leaf tasks and
+        # a named summary score. Publish both so the receipt can verify the
+        # exact requested member and dashboards can chart its aggregate.
+        if payload["tasks"] and all(
+            not task.get("error_summary") and not task.get("instances_failed") and task.get("instances_saved") != 0
+            for task in payload["tasks"]
+        ):
+            leaf_names = {task["task"] for task in payload["tasks"]}
+            for name, result in (payload.get("summary") or {}).items():
+                if not isinstance(result, dict):
+                    continue
+                score = result.get("score")
+                metric = result.get("metric")
+                if (
+                    name not in leaf_names
+                    and isinstance(metric, str)
+                    and type(score) in (int, float)
+                    and math.isfinite(score)
+                ):
+                    key = f"eval/{name}/{metric.replace(':', '/', 1)}"
+                    if key in values:
+                        raise ValueError(f"Duplicate metric {key}")
+                    values[key] = score
     if not values:
         raise ValueError("No successful numeric evaluation scores")
     return values
@@ -391,7 +417,16 @@ def resume_identity(receipt):
         **{key: receipt[key] for key in ("checkpoint", "update", "group_id", "tasks")},
         "evaluator": {
             key: config.get(key)
-            for key in ("revision", "image", "gpus", "provider_kwargs", "external_server_args", "worker")
+            for key in (
+                "revision",
+                "image",
+                "gpus",
+                "provider_kwargs",
+                "external_server_args",
+                "allow_extended_context",
+                "save_requests",
+                "worker",
+            )
         },
     }
 
@@ -526,7 +561,14 @@ def run_tasks(receipt, output):
             # attempts intact and rerun only this unfinished task in a fresh path.
             attempt = directory / "attempts" / uuid.uuid4().hex
             attempt.mkdir(parents=True)
-            args = command({**receipt, "tasks": [task]}, attempt)
+            command_task = task
+            if task.get("kind") == "external" and task["task"] == "scicode":
+                # Preserve the frozen task identity used for completion/resume.
+                command_task = {
+                    **task,
+                    "arguments": {**task["arguments"], "h5py_host_path": resolve_scicode_reference(task)},
+                }
+            args = command({**receipt, "tasks": [command_task]}, attempt)
             write_json(attempt / "command.json", args)
             log_path = attempt / "olmo-eval.log"
             try:
@@ -551,6 +593,20 @@ def run_tasks(receipt, output):
     write_json(output / "task-failures.json", [{"task": task, "error": str(error)} for task, error in failures])
     if failures:
         raise failures[0][1]
+
+
+def resolve_scicode_reference(task):
+    """Resolve the secret inside the evaluator, before starting inference."""
+    arguments = task["arguments"]
+    path = arguments.get("h5py_host_path")
+    if path is None:
+        path = os.environ.get("SCICODE_H5PY_HOST_PATH", "").strip()
+    if not path or not Path(path).is_absolute() or not Path(path).is_file():
+        raise ValueError(
+            "SciCode reference data is unavailable. Check the evaluator's SCICODE_H5PY_HOST_PATH Beaker secret "
+            "and filesystem mount, or set arguments.h5py_host_path to an existing test_data.h5 file."
+        )
+    return path
 
 
 def run_evaluation(receipt):
@@ -581,8 +637,8 @@ def run_evaluation_locked(receipt, output):
         ):
             raise RuntimeError("Code evaluation requires a sandbox-enabled evaluator image with Podman")
         for task in pending:
-            if task.get("kind") == "external" and not Path(task["arguments"]["h5py_host_path"]).is_file():
-                raise ValueError("SciCode reference data is missing: arguments.h5py_host_path")
+            if task.get("kind") == "external" and task["task"] == "scicode":
+                resolve_scicode_reference(task)
         revision = subprocess.check_output(
             ["git", "-C", "/opt/olmo-eval", "rev-parse", "HEAD"], text=True, timeout=10
         ).strip()

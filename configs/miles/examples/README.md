@@ -1,10 +1,36 @@
-# Three MILES starting points
+# MILES starting points by model family
+
+These templates provide reviewable starting points for MILES training and policy
+evaluation. Choose a model-family directory, then adapt its paths and topology
+before launching. The `small` family holds measured OLMo 3.5 Small
+(A4B) B300 layouts; see [OLMo 3.5 Small on MILES](../../../docs/miles/olmo35-small.md).
 
 | Config | Purpose |
 |---|---|
-| [dev.toml](dev.toml) | One GPU, colocated trainer/inference; short GSM8K mechanics check |
-| [node.toml](node.toml) | One eight-GPU node: 2 trainer GPUs (EP2) and 6 inference engines; no judge |
-| [three-node.toml](three-node.toml) | Three-node learning: 8 trainer GPUs (EP8, one full node), 15 inference engines and 1 judge; 24 GPUs allocated, plus background evaluation |
+| [tiny/dev.toml](tiny/dev.toml) | One GPU, colocated trainer/inference; short GSM8K mechanics check |
+| [tiny/node.toml](tiny/node.toml) | One eight-GPU node: 2 trainer GPUs (EP2) and 6 inference engines; no judge |
+| [tiny/three-node.toml](tiny/three-node.toml) | Three-node learning: 8 trainer GPUs (EP8, one full node), 15 inference engines and 1 judge; 24 GPUs allocated, plus background evaluation |
+| [small/two-node-mech.toml](small/two-node-mech.toml) | OLMo 3.5 Small mechanics check: 8 trainer GPUs (EP8), 7 engines, 1 judge; 4 updates |
+| [small/four-node.toml](small/four-node.toml) | **Testing only.** Olmo 3.5 Small 64K test: 16 trainer GPUs (2 × EP8), 15 engines (R=224), 1 judge; full background eval schedule |
+| [small/eight-node.toml](small/eight-node.toml) | Olmo 3.5 Small production RL recipe on 8 nodes: 16 trainer GPUs (2 × EP8), 47 engines (R=224, buffer factor 1.5), 1 judge; H266 SFT, Tagliere v11 8-pool mix, 64K context/packing, LR 7e-6, adaptive JIT pacing, background eval (~234 s/update steady-state) |
+
+Use `tiny/dev.toml` for a single-GPU Tiny mechanics check and
+`small/two-node-mech.toml` for Small mechanics. Small has no single-GPU training
+recipe; the two-node layout is its smallest tested configuration.
+
+`small/two-node-mech.toml` keeps the Tiny learning baseline from
+[PR #2271](https://github.com/allenai/open-instruct/pull/2271) (256 prompts × 8
+responses, batch 2,048, constant LR 6e-6 with no warmup, and token-mean loss).
+`small/eight-node.toml` carries the Small production recipe: H266 SFT checkpoint,
+Tagliere v11 tempered 8-pool mixture, 256 × 8 (batch 2,048), constant LR 7e-6,
+token-mean loss, 64K context/packing, adaptive JIT pacing, 700 updates with
+25-update recovery saves, and the full background evaluation panel.
+`small/four-node.toml` retains the same model, data, context limits, and
+background eval schedule for testing. Its two trainer nodes and 15 rollout engines give it much less rollout
+capacity per trainer GPU. The config comments describe a shorter-context
+option for one trainer node and three inference nodes.
+The historical Small timings used batch 1,024, LR 1e-6 and response-mean loss;
+see the [Small audit](../../../docs/miles/olmo35-small.md#recipe-alignment).
 
 The [generated recipe tables](../../../docs/miles/configuration.md#example-recipes)
 show current GPU allocations, batch sizes and publication settings directly from
@@ -12,9 +38,13 @@ these TOMLs. Run `plan` on your copy to inspect the resolved settings and unused
 
 **The demo configs are the baseline for configuration options unless otherwise
 stated.** Start a validation run from the applicable demo and record intentional
-differences. In particular, keep per-response loss weighting
-(`miles.calculate_per_token_loss=false`) and zero reward for truncated responses
-(`core.reward_zero_truncated=true`). A throughput experiment must not silently
+differences. In particular, keep token-mean loss weighting
+(`miles.calculate_per_token_loss=true`) and zero reward for truncated responses
+(`core.reward_zero_truncated=true`) and presented-response grading
+(`core.reward_final_answer_only=true`). The examples declare
+`core.reward_reasoning_mode="required"`; use `"none"` explicitly for a non-thinking
+policy/template. Process and boundary-format rewards require declared exceptions;
+see [grading contracts](../../../docs/miles/grading.md). A throughput experiment must not silently
 change either learning-policy setting. The one-node and three-node demos share
 training hyperparameters, including batch size and policy lag; their datasets,
 judges, evaluation panels and topology-specific performance budgets differ.
@@ -36,7 +66,7 @@ Copy a starter before editing it:
 
 ```bash
 mkdir -p runs
-cp configs/miles/examples/dev.toml runs/my-run.toml
+cp configs/miles/examples/tiny/dev.toml runs/my-run.toml
 # Replace model/output paths and YOUR_USERNAME; select an appropriate tiny model.
 python -m open_instruct.miles plan runs/my-run.toml
 python -m open_instruct.miles validate runs/my-run.toml
@@ -71,6 +101,16 @@ lock, or rebuild before submitting.
 
 ## Inputs and expected outputs
 
+All three examples explicitly set `data.over_length = "exclude"`, so preparation
+skips training prompts above the run's effective prompt limit and records
+original/excluded/retained counts per source in its manifest and logs. Source
+weights remain unchanged; an emptied configured source or previously populated
+pool fails preparation, as does an empty overall training input. Reporting-only
+source groups (`source_dataset`, or `source_name` when absent) may disappear at a
+smaller budget. Held-out prompts still fail on excess length. The library default
+remains `"fail"`; remove this example override or set it to `"fail"` to reject
+over-limit training prompts too.
+
 `dev` retains its compatible tiny-checkpoint placeholder and short GSM8K workload.
 It exercises preparation,
 generation, training, shared-engine evaluation, native checkpoint saving and final
@@ -95,17 +135,22 @@ the template does not provision a code service.
 See [datasets and verifiers](../../../docs/miles/data-and-evaluation.md) and
 [managed judges](../../../docs/miles/managed-judges.md).
 
-The former two-GPU `small` example is retired; use `dev` for the mechanics check
-and `node` for disaggregated learning. A single-GPU run with the full policy needs
-its combined trainer/inference memory footprint checked before replacing the
-`dev` checkpoint; single-GPU inference alone does not establish that fit.
+The former topology tier named `small` is retired. For Tiny, use `tiny/dev.toml`
+for mechanics and `tiny/node.toml` for disaggregated learning. These are distinct
+from the Olmo 3.5 Small model recipes above. Single-GPU inference alone does not
+establish that a policy's combined trainer/inference memory footprint fits.
 
 `three-node` uses a three-node, 24-GPU footprint. The nodes contain 8 training
 GPUs, 8 inference GPUs, and 7 inference + 1 judge GPU, respectively; no GPUs
 are unused.
-Its training input is the full published `allenai/Dolci-Think-RL-7B` mixture,
+Its starting input is the full published `allenai/Dolci-Think-RL-7B` mixture,
 including general-quality tasks, prepared according to the
-[source and preparation contract](../../../docs/miles/data-and-evaluation.md#three-node-training-mixture). It requires
+[source and preparation contract](../../../docs/miles/data-and-evaluation.md#three-node-training-mixture).
+The example's explicit `over_length = "exclude"` keeps the subset that fits the
+run's prompt budget. This single-file input has no configured source fractions,
+so exclusions can change source-group proportions. Review the preparation manifest
+and logs for the retained population; set `over_length = "fail"` when every input
+row must fit. It requires
 a prepared Qwen3-32B judge with named verifier bindings. It also requires an
 accessible `launch.secrets.BEAKER_TOKEN` for background evaluation.
 Evaluator jobs allocate GPUs beyond the training plan;
@@ -131,9 +176,9 @@ checkpoint and export outputs.
 
 ## Capacity and qualification settings
 
-The three-node throughput candidate uses 128 prompts × 8 samples per collection
-and one 1,024-sample optimizer batch with policy lag 12. It admits 3,840 unfinished samples, keeps up
-to 512 completed prompt groups (4,096 samples), and runs 16 HTTP actors per node
+The three-node throughput candidate uses 256 prompts × 8 samples per collection
+and one 2,048-sample optimizer batch at constant LR 6e-6 with policy lag 12. It admits
+3,840 unfinished samples and keeps up to 1,024 completed prompt groups (8,192 samples), and runs 16 HTTP actors per node
 with one Ray CPU each. The rollout executor reserves two Ray CPUs and each node
 advertises 64 logical Ray CPUs through `launch.env.OI_MILES_RAY_CPUS` (default
 32 when omitted). The node example uses the same worker counts and reservations.
@@ -233,10 +278,11 @@ explicit limits would give 6,144 for node and 15,360 for three-node. Generic
 `async.async_max_concurrent_samples` wins. Completed siblings can remain outside
 the unfinished budget, so this is not a limit on all retained responses.
 
-Both learning examples use 128 prompts × 8 responses, batch 1,024 and lag 12.
+Both Tiny learning examples use 256 prompts × 8 responses, batch 2,048,
+constant LR 6e-6 and lag 12.
 Node buffers one completed batch; three-node buffers four. The three-node
-unfinished-sample budget represents 3.75 batches;
-adding the completed buffer gives 7.75 nominal batches. Sample backfill can retain
+unfinished-sample budget represents 1.875 batches;
+adding the completed buffer gives 5.875 nominal batches. Sample backfill can retain
 additional finished siblings, so this arithmetic is not an age guarantee. It is headroom, not
 a measured optimum or a guarantee of steady throughput. Full-recipe
 collection and judging can limit throughput even with spare engine capacity.
@@ -259,10 +305,9 @@ These templates inherit the disabled optional startup weight snapshot/reset audi
 audits (`scoring_check_interval = 0`). The first score check at startup/resume, required
 scoring passes, TIS, and publication acknowledgments remain. `dev`
 retains weight qualification. Re-enable audits when changing the publication or
-scoring implementation. Learning templates save every 25 updates; choose the
-cadence from measured save cost and acceptable recovery loss.
+scoring implementation. See the checkpoint policy below before launching a learning run.
 
-All three examples explicitly retain two native checkpoints and disable router
+The examples explicitly retain two native checkpoints and disable router
 auxiliary losses; these differ from the defaults. The learning recipes also keep
 their model-specific context, packing, cache and memory settings. Review these
 choices when changing models. `three-node` keeps its background evaluator configuration
@@ -271,3 +316,58 @@ explicit because evaluation changes independently of training topology.
 `plan` reports copied configurations with no request headroom, forced rescoring,
 weight qualification, periodic scoring audits, or other diagnostic overhead.
 Review those warnings instead of inheriting settings from an old experiment.
+
+## Candidate evaluation sampling
+
+Policy evaluation uses temperature 1.0 and top-p 0.95. Background tasks explicitly
+request 32,768 response tokens, independent of the serving context size; the math
+tasks retain 32 draws. Shared in-loop evaluation defaults to the same sampling
+and caps its inherited response budget at 32K; short smoke tests keep their
+smaller budgets. Explicit run overrides still win. Judge sampling and training
+rollout sampling are independent. This candidate protocol awaits the paired
+control evaluation results.
+
+SciCode explicitly sets temperature 1.0 and 32K responses, but the pinned
+evaluator does not expose top-p for that external task. Full nucleus-sampling
+alignment requires an evaluator update. Keep benchmark-specific protocols such
+as greedy RULER and BFCL explicit when adding them; do not override every task
+in a suite globally.
+
+## Recovery checkpoints and preserved milestones
+
+The Tiny learning templates enable native recovery saves every **10 updates**
+and the Small four-/eight-node templates save every **25 updates**; all retain
+the latest **two** saves and preserve the following milestones plus the final
+checkpoint. Automatic resume is enabled.
+The short mechanics examples keep their separate checkpoint settings.
+
+| Template | Recovery interval | Preserved interval | Reason |
+|---|---:|---:|---|
+| Tiny `node` |10 updates|50 updates|Align native milestones with the existing 50-update development panel.|
+| Tiny `three-node` |10 updates|100 updates|Retain longer learning milestones; its evaluation remains initial/final.|
+| Small `four-node`, `eight-node` |25 updates|100 updates|Bound storage and save overhead over 700-update runs (~0.85 TB per save, ~1.6 h cadence on 8 nodes); see [Small long runs](../../../docs/miles/olmo35-small.md#long-runs).|
+
+Choose the recovery interval from measured **wall-clock update time**, aiming for
+roughly **1–2 hours** between saves. Ten updates is a starting point, not a timer:
+Tiny seed17 data runs at batch 2,048 recently took about 5–7 minutes/update
+(roughly 50–70 minutes per10 updates). This is workload-specific evidence, not a
+throughput claim for every template. The Small timing measurements above used an
+older batch/objective; remeasure the current recipe rather than treating those
+numbers as its checkpoint forecast. Native saves also add I/O time, which the
+historical checkpoint-disabled Small timing runs did not include.
+
+Before launch, budget startup/compilation, generation wait, training, evaluation
+and save time separately. Ensure the **first complete recovery save** should
+finish comfortably inside the protected minimum runtime; if it will not, shorten
+the interval or revise the run budget before submission. Review output storage
+for the latest saves, preserved milestones and evaluator snapshots. For a
+checkpoint-free timing experiment, explicitly disable saving and automatic
+resume and remove `save_interval`; do not carry that override into a learning run.
+
+Verify the first real save's completion manifest, latest pointer and data-cursor
+hash. On interruption, restore the latest complete save and check the first
+post-resume optimizer counter and cursor identity. Check that ordinary saves
+actually roll off while preserved milestones and pending evaluation inputs remain.
+Automatic job restart alone does not establish model/optimizer recovery. See
+[checkpoint retention](../../../docs/miles/models-and-checkpoints.md#save-resume-and-export)
+for native retention semantics.

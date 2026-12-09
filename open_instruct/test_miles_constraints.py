@@ -18,7 +18,7 @@ from open_instruct.miles.configuration.run_spec import RunSpec
 from open_instruct.miles.errors import InputError
 
 ROOT = Path(__file__).resolve().parents[1]
-DEV = ROOT / "configs/miles/examples/dev.toml"
+DEV = ROOT / "configs/miles/examples/tiny/dev.toml"
 
 
 @pytest.mark.parametrize(
@@ -96,7 +96,7 @@ def test_structured_cli_constraints_still_stop_before_training(override, categor
     "change,category",
     [
         ({"fully_async": False}, constraints.Category.INVALID),
-        ({"rollout_num_gpus_per_engine": 2}, constraints.Category.NOT_IMPLEMENTED),
+        ({"rollout_num_gpus_per_engine": 4}, constraints.Category.NOT_IMPLEMENTED),
         ({"rollout_temperature": 0.7}, constraints.Category.NOT_VALIDATED),
     ],
 )

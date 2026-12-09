@@ -19,6 +19,7 @@ from open_instruct.miles.configuration import advisories, specs, topology
 from open_instruct.miles.configuration import config as miles_config
 from open_instruct.miles.distillation import opd_config, opd_launch
 from open_instruct.miles.errors import InputError
+from open_instruct.miles.evaluation import evaluation
 from open_instruct.miles.execution import workflow
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -35,7 +36,15 @@ def specification(image, spec, *, hostnames=None, compiled=None):
         if hostnames is not None:
             raise InputError("OPD uses a single cluster allocation; hostname overrides are unsupported")
         return opd_launch.specification(image, spec)
+    evaluation.validate_scicode_reference_path(spec.evaluation)
     config = compiled if compiled is not None else spec.compile()
+    if config.core.checkpoint_process_count:
+        # Spawned writers rebuild CUDA IPC tensors via pidfd_getfd, which Beaker containers
+        # forbid; the first save then fails with BrokenProcessPool (wbcont-01).
+        raise InputError(
+            "core.checkpoint_process_count does not work in Beaker containers (pidfd_getfd is not "
+            "permitted, so the first checkpoint save fails); unset it and use core.checkpoint_thread_count"
+        )
     layout = topology.plan(spec, config)
     host_networking = layout["replicas"] > 1 or bool(spec.judges["judging"]["bindings"])
     allocated = layout["gpus_per_replica"]

@@ -21,9 +21,11 @@ for dashboard telemetry to drain before the rollout actor shuts down.
 from __future__ import annotations
 
 import copy
+import json
 import os
 import tempfile
 import threading
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -33,8 +35,8 @@ from miles.dashboard import backend, hooks
 from miles.utils.types import Sample
 
 from open_instruct import logger_utils
-from open_instruct.miles.datasets import record_selection, recording
-from open_instruct.miles.rollout import prompt_provider, provider_source
+from open_instruct.miles.datasets import record_selection, recording, replay_evidence
+from open_instruct.miles.rollout import pool_provider, prompt_provider, provider_source
 
 logger = logger_utils.setup_logger(__name__)
 
@@ -72,6 +74,9 @@ class DashboardDrainingRolloutDataSource:
         self._collect_dashboard = bool(getattr(args, "use_miles_dashboard", False))
         self._selection = record_selection.Selection(args) if getattr(core, "selection_table", None) else None
         self._feedback_core = None
+        # Pool exposure staged per update, awaiting its optimizer commit. Prepared-batch
+        # overlap stages update N + 1 while update N trains, so two may be outstanding.
+        self._exposure_batches: dict[int, list[int]] = {}
         if self._delegate.provider.requires_feedback and (
             not self._fully_async or not getattr(core, "records_root", None) or self._selection is not None
         ):
@@ -101,14 +106,112 @@ class DashboardDrainingRolloutDataSource:
                             for key in (
                                 prompt_provider.SELECTION_ID,
                                 prompt_provider.REVIEW,
+                                replay_evidence.SELECTION_ID,
+                                replay_evidence.REPLAY,
+                                replay_evidence.KEY,
+                                "pool_selection_id",
+                                "pool_id",
+                                "sampling_pool",
+                                "sampling_stage",
                                 "mixture_source",
                                 "mixture_source_epoch",
+                                "origin_id",
+                                "source_dataset",
+                                "source_row",
+                                "release_id",
+                                "record_id",
+                                "labeling_version",
+                                "prepared_sample_id",
+                                "sample_id",
                             )
                             if key in metadata
                         }
                     )
                     record["expected_group_size"] = len(group)
             self._delegate.provider.feedback(records)
+
+    def provider_metrics(self):
+        """Read feedback-provider metrics under the same lock as selection/checkpoints."""
+        with self._cursor_lock:
+            metrics = getattr(self._delegate.provider, "metrics", None)
+            return metrics() if metrics else {}
+
+    def pool_exhausted(self):
+        with self._cursor_lock:
+            return (
+                getattr(getattr(self._delegate.args, "olmo_core", None), "prompt_provider", "") == "pools"
+                and not self._delegate.buffer
+                and not self._delegate.provider.available()
+            )
+
+    def stage_training_batch(self, rollout_id, samples):
+        if getattr(getattr(self._delegate.args, "olmo_core", None), "prompt_provider", "") != "pools":
+            return
+        with self._cursor_lock:
+            counts = {}
+            for sample in samples:
+                identity = sample.metadata["pool_selection_id"]
+                counts[identity] = counts.get(identity, 0) + 1
+            if len(counts) != self._delegate.args.rollout_batch_size or any(
+                count != self._delegate.args.n_samples_per_prompt for count in counts.values()
+            ):
+                raise ValueError("Exposure batch must contain complete prompt groups")
+            staged = self._exposure_batches
+            if staged and (len(staged) > 1 or rollout_id != max(staged) + 1):
+                # Only the batch prepared for the next update may join the one in training.
+                raise RuntimeError("Uncommitted exposure batch")
+            if any(counts.keys() & selections for selections in staged.values()):
+                raise RuntimeError("Prompt group staged for two exposure batches")
+            staged[rollout_id] = sorted(counts)
+
+    def _exposure_metrics(self):
+        metrics = self._delegate.provider.metrics()
+        if "rollout/pool_stage/index" in metrics:
+            return metrics | {
+                "rollout/pool_stage/completed_in_update": self._delegate.provider.last_commit_completed_stages
+            }
+        return metrics
+
+    def commit_training_batch(self, rollout_id):
+        with self._cursor_lock:
+            staged = self._exposure_batches
+            if rollout_id not in staged and self._delegate.provider.committed_update == rollout_id:
+                return self._exposure_metrics()
+            if rollout_id not in staged or rollout_id != min(staged):
+                # Updates commit in training order, never ahead of an earlier staged batch.
+                raise RuntimeError("Missing or mismatched exposure batch")
+            batch = (rollout_id, staged[rollout_id])
+            selections = [
+                {
+                    "selection_id": selection,
+                    **{
+                        key: value
+                        for key, value in self._delegate.provider.pending[selection]["metadata"].items()
+                        if key in pool_provider.RECEIPT_FIELDS
+                    },
+                }
+                for selection in batch[1]
+            ]
+            self._delegate.provider.commit(rollout_id, batch[1])
+            del staged[rollout_id]
+            metrics = self._exposure_metrics()
+            if not hasattr(self, "_exposure_attempt"):
+                self._exposure_attempt = uuid.uuid4().hex
+            receipt = {
+                "update": rollout_id + 1,
+                "selection_ids": batch[1],
+                "selections": selections,
+                "population_identity": self._delegate.provider.identity["manifest"],
+                "metrics": metrics,
+                "attempt": self._exposure_attempt,
+                "resume_from_update": self._delegate.args.start_rollout_id,
+            }
+            # Small, durable per-update records; no response text or token dumps.
+            root = Path(self._delegate.args.olmo_core.records_root)
+            root.mkdir(parents=True, exist_ok=True)
+            with (root / f"pool-exposure-{self._exposure_attempt}.jsonl").open("a") as stream:
+                stream.write(json.dumps(receipt, sort_keys=True) + "\n")
+            return metrics
 
     def get_samples(self, num_samples: int) -> Any:
         """Return samples from the underlying MILES data source."""
@@ -183,6 +286,17 @@ class DashboardDrainingRolloutDataSource:
             self._recovery_groups = None
             return len(groups)
 
+    def discard_groups(self, groups: Any) -> None:
+        """Release selections explicitly dropped by the asynchronous producer."""
+        with self._cursor_lock:
+            self.feedback(
+                [
+                    {"kind": "disposition", "disposition": "discarded", "group_index": group[0].group_index}
+                    for group in groups
+                ]
+            )
+            self.acknowledge_groups(groups)
+
     def acknowledge_groups(self, groups: Any) -> None:
         """Retire consumed or intentionally dropped prompts from the restart ledger."""
         if self._fully_async:
@@ -198,14 +312,27 @@ class DashboardDrainingRolloutDataSource:
                     del self._pending_groups[identity]
 
     def requeue_pending_groups(self, identities: list[int]) -> int:
-        """Reset joined, unconsumed async work to its pristine checkpoint ledger."""
+        """Requeue joined, unconsumed work and release its staged exposure atomically."""
         with self._cursor_lock:
             identities = list(dict.fromkeys(identities))
             if not self._fully_async or any(i not in self._pending_groups for i in identities):
                 raise RuntimeError("cannot requeue an untracked async prompt group")
             selected = set(identities)
             groups = [copy.deepcopy(self._pending_groups[i]) for i in identities]
+            selections = {(group[0].metadata or {}).get("pool_selection_id") for group in groups}
+            released = []
+            for update, batch in self._exposure_batches.items():
+                if selections.intersection(batch):
+                    if not selections.issuperset(batch):
+                        raise RuntimeError("cannot requeue part of a staged exposure batch")
+                    released.append(update)
             self._delegate.buffer = groups + [g for g in self._delegate.buffer if g[0].group_index not in selected]
+            # PreparedBatch.close() joins preparation before requeueing on either
+            # cancellation path. Its staged batch must be released too, so the
+            # same update can be prepared again. Consumed groups fail the ledger
+            # check above; unrelated staged updates retain their commit ordering.
+            for update in released:
+                del self._exposure_batches[update]
             return len(groups)
 
     def save(self, rollout_id: int) -> None:
@@ -222,6 +349,16 @@ class DashboardDrainingRolloutDataSource:
         if not delegate.args.rollout_global_dataset:
             return
         with self._cursor_lock:
+            if any(update <= rollout_id for update in self._exposure_batches):
+                raise RuntimeError("Cannot checkpoint an uncommitted exposure batch")
+            # A batch prepared for a later update is not saved as staged. Its prompts must
+            # still be in the restart ledger, so resume regenerates them and credit waits
+            # for the update that eventually trains them.
+            outstanding = {
+                (group[0].metadata or {}).get("pool_selection_id") for group in self._pending_groups.values()
+            }
+            if any(not outstanding.issuperset(selections) for selections in self._exposure_batches.values()):
+                raise RuntimeError("Cannot checkpoint a consumed, uncommitted exposure batch")
             state = {
                 key: getattr(delegate, key)
                 for key in ("sample_offset", "epoch_id", "sample_group_index", "sample_index", "metadata")

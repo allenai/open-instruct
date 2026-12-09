@@ -19,7 +19,7 @@ and [miles] and support only plan/validate/train. Structured validate is CPU-saf
 low-level validate invokes the installed native parser. Neither certifies GPU fit.
 
 ```bash
-python -m open_instruct.miles plan configs/miles/examples/node.toml \
+python -m open_instruct.miles plan configs/miles/examples/tiny/node.toml \
   --set training.num_rollouts=20 \
   --set 'tracking.wandb_group="my-comparison"'
 ```
@@ -77,8 +77,10 @@ Adam betas 0.9/0.95 and epsilon 1e-8, weight decay zero, gradient clip 1, PPO cl
 0.2/0.28, no GRPO standard-deviation normalization, KL/entropy coefficients zero.
 Online constant-reward group filtering defaults to true through
 `training.filter_zero_std_groups` (also `core.filter_zero_std_groups`). It uses the
-native MILES dynamic filter and replenishes accepted groups to fill the training
-batch. This is independent of GRPO standard-deviation normalization and offline
+built-in dynamic filter paired with the reward post-process (by default the
+graded-response filter of `core.exclude_ungraded`, see
+[ungraded responses](grpo.md#ungraded-responses)) and replenishes accepted groups
+to fill the training batch. This is independent of GRPO standard-deviation normalization and offline
 dataset preprocessing. Set it to false for a tiny mechanics check that cannot yet
 produce mixed rewards. See [online filtering](data-and-evaluation.md#online-group-filtering).
 Do not confuse PPO clipping with TIS clipping or reward normalization.

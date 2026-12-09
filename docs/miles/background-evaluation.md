@@ -2,20 +2,30 @@
 
 Opt in with `evaluation.mode="background"`. Training captures frozen HF weights,
 then one driver submits independent Beaker jobs in a daemon worker. Evaluation
-never borrows, drains or pauses rollout engines, and shutdown never joins the
-submitter or waits for evaluator jobs. Missing points are expected: a busy
-submitter drops milestones from the next collection, submission failures are not retried, and preemption can
-interrupt submission. Submitted evaluator jobs automatically restart after
-preemption. Snapshot export is a synchronous trainer collective;
-checkpoint/collective failures still fail training.
+never borrows, drains or pauses rollout engines, and shutdown never waits for
+evaluator jobs to run. On clean exit, the driver drains in-flight job submissions
+for up to a bounded window (`FINAL_DRAIN_TIMEOUT`, 300s) so large final panels
+finish submitting before the process exits; if an earlier submission worker is
+still active when the final milestone arrives, the final receipts queue behind it
+instead of being dropped as `skipped_busy`, and the bounded shutdown drain
+services both. Missing points are still possible under the best-effort policy: a
+busy submitter drops periodic milestones from the next collection, non-conflict
+submission failures are not retried automatically, and preemption can interrupt
+submission. Transient Beaker HTTP 409 workspace write conflicts are retried up to
+4 times (`CONFLICT_MAX_ATTEMPTS`) only after confirming via `workload.get` that
+the experiment name does not already exist; real duplicates still fail fast.
+Submitted evaluator jobs automatically restart after preemption. Snapshot export
+is a synchronous trainer collective; checkpoint/collective failures still fail
+training.
 
 Ready milestones from one collection are submitted as one batch, so they do not
 compete with each other for the submission worker. A wall-clock-stop final
 evaluation joins the last collection's batch, merging periodic and final tasks at
-the same update. The worker submits accepted receipts sequentially; it does not
-queue additional collections or wait at shutdown.
+the same update. The worker submits accepted receipts sequentially (avoiding
+Beaker workspace write contention) and does not queue additional periodic
+collections.
 
-The [three-node example](../../configs/miles/examples/three-node.toml) opts into background
+The [three-node example](../../configs/miles/examples/tiny/three-node.toml) opts into background
 evaluation with a pinned sandbox-enabled image and the 25-entry post-training
 development/text-safety panel. It sets `interval=0`, `initial=true` and `final=true`
 to evaluate the full panel before and after training only, including when the run
@@ -26,7 +36,7 @@ the global value: a task can opt into periodic evaluation under a global zero, o
 set zero to opt out under a positive global interval. The global `initial` and
 `final` flags still apply to every task. With both flags false and all intervals
 zero, no background evaluations or evaluation snapshots are scheduled.
-The [node example](../../configs/miles/examples/node.toml) runs a smaller GSM8K,
+The [node example](../../configs/miles/examples/tiny/node.toml) runs a smaller GSM8K,
 GSM8K-Platinum and IFBench panel initially, every 50 updates, and finally.
 Dev retains shared-engine evaluation, which remains the low-level default. The three-node template is
 provisional; check evaluator compatibility for the full model. Remove explicit
@@ -51,16 +61,17 @@ provider_kwargs = { profile = "olmo3.5-12.5b", context_length = 34816 }
 
 [[evaluation.tasks]]
 task = "gsm8k"
-generation = { temperature = 0.0, max_tokens = 2048, num_samples = 1, stop_sequences = [] }
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1, stop_sequences = [] }
 scoring = { limit = 128, num_fewshot = 0 }
 
 [[evaluation.tasks]]
 task = "gsm8k:platinum"
-generation = { temperature = 0.0, max_tokens = 2048, num_samples = 1, stop_sequences = [] }
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1, stop_sequences = [] }
 scoring = { limit = 128, num_fewshot = 0 }
 
 [[evaluation.tasks]]
 task = "ifeval_ood" # IFBench; distinct from the IFEval task named "ifeval".
+generation = { temperature = 1.0, top_p = 0.95, max_tokens = 32768, num_samples = 1 }
 interval = 100
 scoring = { limit = 128 }
 
@@ -73,6 +84,21 @@ WANDB_API_KEY = "your-wandb-secret"
 OPENAI_API_KEY = "your-judge-secret"
 ```
 
+SciCode uses the `SCICODE_H5PY_HOST_PATH` Beaker secret by default. The secret
+contains the reference-file path used by the evaluator; it is provisioned in
+`ai2/olmo-instruct` and `ai2/open-instruct-dev`. The standard three-node panel
+needs no path edit. Evaluator jobs inherit `launch.weka_mounts`, which must include
+the filesystem holding the reference file.
+
+To use another workspace or asset, set
+`evaluation.secrets.SCICODE_H5PY_HOST_PATH` to your Beaker secret's name, or set
+`arguments.h5py_host_path` explicitly in the SciCode task. An explicit path takes
+precedence over the secret. The evaluator resolves the secret and verifies that
+the file exists before starting inference. Secret values are not resolved on the
+submitting workstation or written into launch receipts. Explicit placeholders
+are rejected before launch, with a planning warning explaining how to use the
+default or supply an override.
+
 Workspace and budget default to `launch.workspace` and `launch.budget`. Evaluator
 jobs inherit `launch.weka_mounts`, `WANDB_API_KEY` and `HF_TOKEN` secret references.
 `evaluation.secrets` can override these or supply task-specific credentials. The
@@ -84,9 +110,9 @@ ID; never configure a separate evaluation run.
 The limited GSM8K tasks above are small mechanics examples. The three-node template
 uses individual task variants from `math:posttrain:dev`, `general:posttrain:dev`,
 `hillclimb:dev` and `safety_thinking`, deduplicated to 25 entries. Individual names
-make the panel explicit and do not create synthetic cross-benchmark aggregate scores. It retains full task sizes
-and sampling defaults from the pinned olmo-eval revision, including AIME/HMMT
-pass@32 with 16K responses. The pinned IFBench defaults differ from newer upstream
+make the panel explicit and do not create synthetic cross-benchmark aggregate scores. It retains full task sizes and explicitly sets candidate policy sampling to
+temperature 1.0, top-p 0.95 and 32,768 response tokens, including AIME/HMMT
+with 32 draws. These budgets are independent of the served context limit. The pinned IFBench defaults differ from newer upstream
 revisions; changing the image/revision can change the benchmark protocol.
 
 Use the full panel at the initial and final checkpoints for official comparisons.
@@ -105,10 +131,19 @@ Generation overrides map to olmo-eval's flat per-task sampling overrides
 (for example `-o max_tokens=2048`, not a nested `sampling_params` table); scoring maps to
 olmo-eval task overrides (such as `limit`, scorer settings, or formatting).
 Tasks with the same generation overrides, harness preset, harness overrides and
-execution kind and auxiliary GPU count share a job. Empty generation overrides preserve each task's own
-defaults. Each unfinished task starts its own native SGLang engine; completed
+execution kind, auxiliary GPU count, shard, and runtime overrides share a job.
+Give an entry a distinct `shard` name to submit and publish it independently.
+A task's `runtime` table can override SGLang options with `provider_kwargs`
+(switching `profile` replaces top-level `provider_kwargs` so `generic` flags do not
+leak into named profiles) and select an evaluator by supplying both `image` and `revision`.
+Long-context tasks can set `allow_extended_context = true` when their qualified
+serving configuration needs a context beyond the model's default, and `save_requests = false`
+to pass `--no-save-requests` and avoid writing multi-gigabyte request logs.
+OpenAI-judged tasks such as `multichallenge*` require an `OPENAI_API_KEY` secret
+reference in `[evaluation.secrets]`.
+Empty generation overrides preserve each task's own defaults. Each unfinished task starts its own native SGLang engine; completed
 tasks remain reusable after preemption. Model loading repeats between tasks.
-The three-node panel creates five groups: 17 ordinary tasks, LiveCodeBench, SciCode,
+The three-node panel creates six groups: seven 32-draw math tasks, ten other native tasks, LiveCodeBench, SciCode,
 five WildGuard-judged tasks and StrongREJECT. Each group requests one policy GPU;
 each judge group also reserves one GPU with task `auxiliary_gpus=1`. The worker
 exposes the policy and auxiliary GPUs to olmo-eval, whose planner assigns
@@ -310,6 +345,10 @@ one evaluator erasing another group's axes. No internal W&B `step` is supplied,
 so results can arrive out of checkpoint order. The publisher sends no training
 configuration, name or group updates.
 
+Grouped benchmarks such as BFCL and MMLU retain both their component scores and
+the evaluator's named aggregate when all components succeed. These series use
+the same checkpoint axis as individual benchmarks.
+
 After a successful upload, `publication.json` records the destination and checkpoint
 update. Resume skips an upload already confirmed for that same destination and
 update; failed or deferred uploads can be retried. A crash after W&B accepts the
@@ -482,3 +521,21 @@ retain prompt/completion lengths and finish reasons. The full panel allows
 A failed task is recorded in `task-failures.json`; subsequent independent tasks
 still execute. The collection remains failed until every task validates. Retrying
 reuses successful task attempts and reruns the failures.
+
+### Shared in-loop policy evaluation
+
+Held-out evaluation in the training allocation defaults to temperature 1.0 and
+top-p 0.95, with an inherited response budget capped at 32,768 tokens. It retains
+a shorter training response budget in smoke tests. Explicit `miles.eval_temperature`,
+`miles.eval_top_p` and `miles.eval_max_response_len` (or the structured inference
+alias) override these defaults. OPD in-loop evaluation uses the same sampling
+and cap when its evaluation response length is inherited. These settings do not
+change training rollouts or reward judges.
+
+The candidate background configuration uses per-task overrides rather than
+changing the evaluator's global defaults. SciCode uses `arguments.temperature=1.0`
+and `arguments.max_tokens=32768`; the pinned external task has no top-p control.
+Keep that limitation visible until the evaluator supports it. For benchmarks
+with their own decoding contract (for example RULER or BFCL), preserve that
+contract rather than applying these settings globally. Keep pre-change scores
+labelled by their original protocol when comparing checkpoints.

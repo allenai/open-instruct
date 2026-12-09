@@ -6,7 +6,7 @@ See the [scheduling contract](launching.md#distributed-scheduling-contract)
 before submitting a multi-node run. Short execution checks do not establish
 mixture learning quality.
 
-Start from [three-node.toml](../../configs/miles/examples/three-node.toml), copying it to
+Start from [three-node.toml](../../configs/miles/examples/tiny/three-node.toml), copying it to
 `runs/` before changing policy, dataset, verifier and judge inputs. Run `plan` and
 `validate` on that personal file, inspect the rendered replica group, then submit
 through the [committed-image launcher](launching.md). The example paths are
@@ -60,6 +60,9 @@ both. Two rubrics can use one fixed service. Only bound services consume GPUs.
 The three-node example binds `general-quality` and `general-quality_ref`.
 The node example uses only math, instruction-following and code verifiers and
 allocates no judge GPU.
+
+Binding tables may cover more sources than a selected dataset subset; unused
+bindings are permitted. Referenced judge services and rubrics must still be valid.
 
 At startup, data preparation checks training and held-out verifier requirements,
 even when no judges are configured. Missing bindings fail before training with the

@@ -11,7 +11,14 @@ import re
 from pathlib import Path
 from typing import Any
 
-from open_instruct.miles.configuration import async_capacity, constraints, graph_config, throughput, validation
+from open_instruct.miles.configuration import (
+    async_capacity,
+    constraints,
+    graph_config,
+    score_centering,
+    throughput,
+    validation,
+)
 from open_instruct.miles.configuration import options as cli_options
 from open_instruct.miles.errors import InputError
 
@@ -21,6 +28,14 @@ PREFLIGHT_ATTENTION_BACKENDS = ("torch", "flash_2", "flash_3", "flash_4")
 ZERO_STD_FILTER = "miles.rollout.filter_hub.dynamic_sampling_filters.check_reward_nonzero_std"
 FINISHED_STD_FILTER = "open_instruct.miles.rewards.truncation.filter_finished_reward_variance"
 EXCLUDE_TRUNCATED = "open_instruct.miles.rewards.truncation.exclude_truncated"
+GRADED_STD_FILTER = "open_instruct.miles.rewards.exclusion.filter_graded_reward_variance"
+EXCLUDE_UNGRADED = "open_instruct.miles.rewards.exclusion.exclude_ungraded"
+# Reward post-processes that leave ungraded responses out of their group baseline,
+# paired with the group filter that ignores the same responses.
+EXCLUSION_FILTERS = {EXCLUDE_TRUNCATED: FINISHED_STD_FILTER, EXCLUDE_UNGRADED: GRADED_STD_FILTER}
+GRADED_FILTER = "open_instruct.miles.rewards.exclusion.filter_graded_responses"
+FINISHED_FILTER = "open_instruct.miles.rewards.exclusion.filter_finished_responses"
+EXCLUSION_EMPTY_FILTERS = {EXCLUDE_TRUNCATED: FINISHED_FILTER, EXCLUDE_UNGRADED: GRADED_FILTER}
 EXPERT_SCHEDULE = "miles.backends.core_utils.expert_schedule.reorder_samples"
 RECORD_RESPONSE_MODES = ("off", "all", "sample")
 
@@ -28,7 +43,13 @@ RECORD_RESPONSE_MODES = ("off", "all", "sample")
 @dataclasses.dataclass(frozen=True)
 class CoreConfig:
     reward_zero_truncated: bool = True
+    # False: historical consumer dispatch on full text. True: shared selection
+    # of the text after thinking; trusted per-verifier process exceptions apply.
+    # Selection preserves answer whitespace and does not extract answer wrappers.
     reward_final_answer_only: bool = False
+    # Only used by final-answer grading. Non-thinking runs must opt into none.
+    reward_reasoning_mode: str = "required"
+    exclude_ungraded: bool = True
     max_run_seconds: float | None = None
     max_run_final: bool = False
     filter_zero_std_groups: bool = True
@@ -44,7 +65,18 @@ class CoreConfig:
     prepared_batch_overlap: bool = True
     engine_drain_timeout: float = 180.0
     engine_update_timeout: float = 180.0
-    refresh_request_timeout: float = 1800.0
+    # Deadline for a whole refresh request: SGLang queueing, decode and refresh pauses.
+    # 32K-token responses at high engine concurrency took up to ~2,000 s (see #2297).
+    # It is also what ends a request on a stalled engine, so a hang is noticed after
+    # this long. The default router timeout (14,400 s) is above it.
+    refresh_request_timeout: float = 3600.0
+    # Experimental, refresh only. Keep a group when at least this many members
+    # succeed after transport failures or timeouts. Failed slots use one-token
+    # padding. Active partial groups require both router auxiliary weights to be zero.
+    refresh_min_group_size: int | None = None
+    # Isolated retries of one prompt group after recoverable serving failures; the next
+    # failure stops the run. Retries count only while other generation succeeds.
+    max_group_retries: int = 3
     snapshot_capacity: int = 2
     row_specialization: str = "static"
     compiler_cache: bool = True
@@ -60,6 +92,10 @@ class CoreConfig:
     checkpoint_compact_storage: bool = True
     checkpoint_dedup_save_to_lowest_rank: bool = False
     checkpoint_constant_memory_planning: bool = True
+    # The save directory also holds diagnostics and does not enable native checkpoints.
+    save_checkpoints: bool = True
+    # Driver policy for epoch-derived budgets without a periodic save cadence.
+    save_final_checkpoint: bool = False
     # Committed native checkpoints to retain after each commit: the newest
     # checkpoint_keep_last plus every checkpoint_keep_every-th completed update.
     # None keeps every checkpoint.
@@ -93,6 +129,7 @@ class CoreConfig:
     # standalone-versus-training check that guards the skipped path.
     scoring_pass_required: bool = False
     scoring_check_interval: int = 50
+    # Fail when the mean absolute standalone/training gap exceeds this tolerance.
     scoring_check_tolerance: float = 1e-3
     # Publication layout for routed experts: per-expert HF slices, or one stacked
     # tensor per layer and projection in the serving engine's fused layout.
@@ -104,14 +141,53 @@ class CoreConfig:
     # Prompt selection; ReMind uses scored outcomes from inference records.
     prompt_provider: str = "shuffle"
     prompt_mixture: str | None = None
+    prompt_priority_field: str | None = None
+    prompt_priority_source_field: str | None = None
+    prompt_priority_source_weights: dict[str, float] | None = None
     remind_review_fraction: float = 0.02
     remind_enqueue_probability: float = 0.25
+    # Optional history/replay layer over the ordinary shuffle or mixture provider.
+    prompt_replay_enabled: bool = False
+    prompt_replay_fraction: float = 0.1
+    prompt_replay_length_drop: float = 0.1
+    prompt_replay_window: int = 256
+    prompt_replay_max_successes: int = 1
+    prompt_replay_truncation: str = "any"
+    prompt_replay_answer_probe: bool = False
     # Frozen prompt-exclusion table from `records select`, pinned by SHA-256.
     selection_table: str | None = None
     selection_sha256: str | None = None
 
     def __post_init__(self):
-        validation.choice(self.prompt_provider, "core.prompt_provider", ("shuffle", "remind", "mixture"))
+        validation.choice(self.reward_reasoning_mode, "core.reward_reasoning_mode", ("required", "none"))
+        validation.boolean(self.prompt_replay_enabled, "core.prompt_replay_enabled")
+        validation.boolean(self.prompt_replay_answer_probe, "core.prompt_replay_answer_probe")
+        validation.number(self.prompt_replay_fraction, "core.prompt_replay_fraction", maximum=1)
+        validation.number(self.prompt_replay_length_drop, "core.prompt_replay_length_drop", maximum=1)
+        if self.prompt_replay_length_drop == 1:
+            raise constraints.error("core.prompt_replay_length_drop must be below 1")
+        validation.integer(self.prompt_replay_window, "core.prompt_replay_window", minimum=1)
+        validation.integer(self.prompt_replay_max_successes, "core.prompt_replay_max_successes", minimum=0)
+        validation.choice(
+            self.prompt_replay_truncation, "core.prompt_replay_truncation", ("none", "any", "half", "all")
+        )
+        validation.choice(
+            self.prompt_provider, "core.prompt_provider", ("shuffle", "remind", "mixture", "pools", "priority")
+        )
+        if self.prompt_priority_field is not None:
+            validation.text(self.prompt_priority_field, "core.prompt_priority_field")
+        if self.prompt_priority_source_field is not None:
+            validation.text(self.prompt_priority_source_field, "core.prompt_priority_source_field")
+        if self.prompt_priority_source_weights is not None:
+            weights = self.prompt_priority_source_weights
+            if not isinstance(weights, dict) or not weights:
+                raise constraints.error(
+                    "core.prompt_priority_source_weights must be a nonempty source-to-weight table"
+                )
+            for name, weight in weights.items():
+                validation.text(name, "core.prompt_priority_source_weights source")
+                validation.number(weight, "core.prompt_priority_source_weights entry", exclusive_min=True)
+            validation.number(sum(weights.values()), "core.prompt_priority_source_weights total", exclusive_min=True)
         validation.number(self.remind_review_fraction, "core.remind_review_fraction", maximum=1, exclusive_min=True)
         validation.number(self.remind_enqueue_probability, "core.remind_enqueue_probability", maximum=1)
         if self.max_run_seconds is not None:
@@ -120,6 +196,7 @@ class CoreConfig:
         validation.boolean(self.prepared_batch_overlap, "core.prepared_batch_overlap")
         validation.choice(self.publication_mode, "core.publication_mode", ("barrier", "engine_drain", "refresh"))
         validation.integer(self.snapshot_capacity, "core.snapshot_capacity", minimum=1)
+        validation.integer(self.max_group_retries, "core.max_group_retries", minimum=1)
         for name in ("engine_drain_timeout", "engine_update_timeout", "refresh_request_timeout"):
             validation.number(getattr(self, name), f"core.{name}")
             if getattr(self, name) <= 0:
@@ -176,7 +253,10 @@ class CoreConfig:
         for name in (
             "reward_zero_truncated",
             "reward_final_answer_only",
+            "exclude_ungraded",
             "filter_zero_std_groups",
+            "save_checkpoints",
+            "save_final_checkpoint",
             "compiler_cache",
             "compiler_cache_restore",
             "compiler_cache_diagnostics",
@@ -214,6 +294,11 @@ class CoreConfig:
         validation.number(self.expert_balance_search_seconds, "core.expert_balance_search_seconds")
         if self.packing_max_tokens is not None:
             validation.integer(self.packing_max_tokens, "core.packing_max_tokens", minimum=1)
+        size = self.refresh_min_group_size
+        if size is not None and (type(size) is not int or size < 2):
+            raise constraints.error(
+                f"core.refresh_min_group_size must be an integer of at least 2 or null; got {size!r}"
+            )
         if type(self.max_policy_lag) is not int or self.max_policy_lag < 0:
             raise constraints.error("core.max_policy_lag must be a nonnegative integer")
         validation.choice(self.router_aux_loss_grouping, "core.router_aux_loss_grouping", ("pack", "sequence"))
@@ -296,6 +381,7 @@ class RunConfig:
         """Resolve Core router, precision and group-filter settings for all entry points."""
         options = cli_options.normalize_options(self.miles)
         options.setdefault("calculate_per_token_loss", False)
+        score_centering.validate(options, fp32_lm_head=self.core.fp32_lm_head)
         if not options.get("use_miles_router", False):
             # Mirror the pinned MILES Core invariant during offline planning.
             # Core owns request retries and weight-ready membership. Refuse
@@ -310,12 +396,21 @@ class RunConfig:
             if options.get("sglang_enable_fp32_lm_head") is False:
                 raise constraints.error("core.fp32_lm_head conflicts with miles.sglang_enable_fp32_lm_head=false")
             options["sglang_enable_fp32_lm_head"] = True
+        post_process = options.get("custom_reward_post_process_path")
+        if (
+            post_process is None
+            and self.core.exclude_ungraded
+            # Expert-balanced packing rejects every post-process, and the exclusion
+            # hooks support single-segment rollouts only.
+            and not self.core.expert_balanced_packing
+            and not options.get("partial_rollout")
+            and not options.get("custom_convert_samples_to_train_data_path")
+        ):
+            post_process = options["custom_reward_post_process_path"] = EXCLUDE_UNGRADED
+        if post_process in EXCLUSION_FILTERS and options.get("custom_convert_samples_to_train_data_path"):
+            raise constraints.error("Reward exclusion is bypassed by custom_convert_samples_to_train_data_path")
         path = options.get("dynamic_sampling_filter_path")
-        builtin_filter = (
-            FINISHED_STD_FILTER
-            if options.get("custom_reward_post_process_path") == EXCLUDE_TRUNCATED
-            else ZERO_STD_FILTER
-        )
+        builtin_filter = EXCLUSION_FILTERS.get(post_process, ZERO_STD_FILTER)
         if self.core.filter_zero_std_groups:
             if path not in (None, ZERO_STD_FILTER, builtin_filter):
                 raise constraints.error(
@@ -327,10 +422,19 @@ class RunConfig:
                     "filter_zero_std_groups requires samples_per_prompt > 1; disable it for single samples"
                 )
             options["dynamic_sampling_filter_path"] = builtin_filter
-        elif path in (ZERO_STD_FILTER, FINISHED_STD_FILTER):
+        elif path in (ZERO_STD_FILTER, *EXCLUSION_FILTERS.values()):
             raise constraints.error(
                 "core.filter_zero_std_groups=false conflicts with the explicit zero-std filter path"
             )
+        elif post_process in EXCLUSION_EMPTY_FILTERS:
+            empty_filter = EXCLUSION_EMPTY_FILTERS[post_process]
+            if path not in (None, empty_filter):
+                raise constraints.error(
+                    "Reward exclusion requires its paired group filter to reject fully masked groups; "
+                    "remove the custom filter or select a compatible custom reward post-process. "
+                    "Disable core.exclude_ungraded to remove the automatically selected post-process."
+                )
+            options["dynamic_sampling_filter_path"] = empty_filter
         hook = options.get("rollout_sample_filter_path")
         if self.core.expert_balanced_packing:
             if hook not in (None, EXPERT_SCHEDULE):
@@ -405,33 +509,83 @@ class RunConfig:
             if self.core.packing_max_tokens < self.core.max_sequence_length:
                 raise constraints.error("packing_max_tokens must cover max_sequence_length; samples are never split")
         options = self.resolved_miles()
-        if self.core.reward_zero_truncated and options.get("custom_reward_post_process_path"):
+        if self.core.reward_zero_truncated and options.get("custom_reward_post_process_path") not in (
+            None,
+            EXCLUDE_UNGRADED,
+        ):
             raise constraints.error("Zero-truncation rewards cannot be combined with reward exclusion/postprocessing")
         validation.runtime_values(options)
         if options.get("pause_generation_mode", "retract") not in ("retract", "in_place"):
             raise constraints.error("Core weight publication supports retract or in_place pause mode")
+        if options.get("sglang_radix_cache_backend") == validation.POLICY_CACHE_BACKEND and (
+            options.get("pause_generation_mode") != "in_place" or options.get("colocate")
+        ):
+            raise constraints.error(
+                'Policy cache backend currently requires non-colocated serving and miles.pause_generation_mode="in_place"'
+            )
         # This preflight checks top-level settings. Refresh/engine_drain reject
         # sglang_config below; barrier-mode server-group overrides are resolved
         # and cache-validated by Core at actor startup.
         if options.get("pause_generation_mode") == "in_place":
             if options.get("colocate"):
                 raise constraints.error("Core in_place publication requires non-colocated serving")
-            if not options.get("sglang_disable_radix_cache"):
-                raise constraints.error("Core in_place publication requires sglang_disable_radix_cache=true")
+            if (
+                not options.get("sglang_disable_radix_cache")
+                and options.get("sglang_radix_cache_backend") != validation.POLICY_CACHE_BACKEND
+            ):
+                raise constraints.error(
+                    "Core in_place publication requires inference.radix_cache=false or "
+                    f"sglang_radix_cache_backend={validation.POLICY_CACHE_BACKEND}"
+                )
         if self.core.records_root is not None and not options.get("fully_async", False):
             # The completed buffer that records groups exists only in fully async runs.
             raise constraints.error(
                 "core.records_root (records.enabled) requires fully_async=true; synchronous runs record nothing"
             )
-        if (self.core.prompt_provider == "mixture") != (self.core.prompt_mixture is not None):
-            raise constraints.error("core.prompt_mixture is required only with prompt_provider=mixture")
-        if self.core.prompt_provider == "mixture" and not options.get("rollout_global_dataset", True):
+        if (self.core.prompt_provider in ("mixture", "pools")) != (self.core.prompt_mixture is not None):
+            raise constraints.error("core.prompt_mixture is required only with prompt_provider=mixture or pools")
+        if self.core.prompt_provider in ("mixture", "pools") and not options.get("rollout_global_dataset", True):
             raise constraints.error("Mixtures require rollout_global_dataset=true")
-        if self.core.prompt_provider == "mixture" and self.core.selection_table is not None:
+        if self.core.prompt_provider in ("mixture", "pools") and self.core.selection_table is not None:
             raise constraints.error(
                 "Mixtures cannot yet be combined with a frozen prompt-exclusion table; "
                 "remove [selection]. Exclusions must be applied within each source to preserve its allocation."
             )
+        if self.core.prompt_provider != "priority" and (
+            self.core.prompt_priority_field is not None
+            or self.core.prompt_priority_source_field is not None
+            or self.core.prompt_priority_source_weights is not None
+        ):
+            raise constraints.error("Priority settings require core.prompt_provider=priority")
+        if self.core.prompt_provider == "priority":
+            if (self.core.prompt_priority_source_field is None) != (self.core.prompt_priority_source_weights is None):
+                raise constraints.error(
+                    "Priority source weighting requires both core.prompt_priority_source_field and core.prompt_priority_source_weights"
+                )
+            if self.core.prompt_priority_field is None:
+                raise constraints.error("Priority sampling requires core.prompt_priority_field")
+            if not options.get("rollout_global_dataset", True):
+                raise constraints.error("Priority sampling requires rollout_global_dataset=true")
+            if self.core.selection_table is not None or self.core.prompt_replay_enabled:
+                raise constraints.error("Priority sampling cannot yet be combined with exclusions or prompt replay")
+        if self.core.prompt_provider == "pools":
+            if not options.get("fully_async", False) or self.core.records_root is None:
+                raise constraints.error("Named pools require fully_async=true and inference records")
+            if options.get("async_unused_samples_handler", "drop") != "drop":
+                raise constraints.error("Named pools require async_unused_samples_handler=drop")
+            if options.get("rollout_batch_size", 0) * options.get("n_samples_per_prompt", 0) != options.get(
+                "global_batch_size"
+            ):
+                raise constraints.error("Named pools require exactly one optimizer update per collection")
+            if options.get("custom_convert_samples_to_train_data_path") or options.get("load_debug_rollout_data"):
+                raise constraints.error("Named pools require unmodified generated training batches")
+        if self.core.prompt_replay_enabled:
+            if not options.get("fully_async", False) or self.core.records_root is None:
+                raise constraints.error("Prompt replay requires fully_async=true and inference records")
+            if not options.get("rollout_global_dataset", True):
+                raise constraints.error("Prompt replay requires rollout_global_dataset=true")
+            if self.core.prompt_provider == "remind" or self.core.selection_table is not None:
+                raise constraints.error("Prompt replay supports shuffle/mixture without frozen exclusions or ReMind")
         if self.core.prompt_provider == "remind":
             if not options.get("fully_async", False) or self.core.records_root is None:
                 raise constraints.error("ReMind requires fully_async=true and inference records (core.records_root)")
@@ -439,6 +593,11 @@ class RunConfig:
                 raise constraints.error("ReMind requires rollout_global_dataset=true")
             if self.core.selection_table is not None:
                 raise constraints.error("ReMind cannot yet be combined with a frozen prompt-exclusion table")
+        if not options.get("fully_async", False):
+            if options.get("async_max_retained_batches") is not None:
+                raise constraints.error("miles.async_max_retained_batches requires fully_async=true")
+            if options.get("async_auto_jit_pacing", False):
+                raise constraints.error("miles.async_auto_jit_pacing requires fully_async=true")
         prompt_limit = options.get("rollout_max_prompt_len")
         context_limit = options.get("rollout_max_context_len")
         if prompt_limit is not None and context_limit is not None and prompt_limit >= context_limit:
@@ -512,9 +671,29 @@ class RunConfig:
                 raise constraints.error(
                     f"Core RL has no implementation for miles.{name}", constraints.Category.NOT_IMPLEMENTED
                 )
-        for name in ("rollout_batch_size", "n_samples_per_prompt", "num_rollout"):
+        for name in ("rollout_batch_size", "n_samples_per_prompt", "num_rollout", "num_epoch"):
             if name in options and (type(options[name]) is not int or options[name] < 1):
                 raise constraints.error(f"miles.{name} must be a positive integer")
+        minimum = self.core.refresh_min_group_size
+        if minimum is not None:
+            if self.core.publication_mode != "refresh":
+                raise constraints.error("core.refresh_min_group_size requires core.publication_mode=refresh")
+            if minimum > options.get("n_samples_per_prompt", 1):
+                raise constraints.error("core.refresh_min_group_size cannot exceed miles.n_samples_per_prompt")
+            partial = minimum < options.get("n_samples_per_prompt", 1)
+            if partial and (self.core.router_aux_loss_weight or self.core.router_z_loss_weight):
+                raise constraints.error(
+                    "Experimental partial refresh groups require "
+                    "core.router_aux_loss_weight=0 and core.router_z_loss_weight=0"
+                )
+            post_process = options.get("custom_reward_post_process_path")
+            if partial and post_process not in (None, EXCLUDE_UNGRADED, EXCLUDE_TRUNCATED):
+                # Mirrors MILES: partial groups pass masked dummies to the post-process,
+                # which must declare honors_exclude_from_reward_baseline (ours do).
+                raise constraints.error(
+                    "core.refresh_min_group_size below miles.n_samples_per_prompt requires the built-in reward "
+                    f"post-process or {EXCLUDE_UNGRADED} / {EXCLUDE_TRUNCATED}; got {post_process}"
+                )
         collection = options.get("rollout_batch_size", 0) * options.get("n_samples_per_prompt", 1)
         if collection and collection % samples:
             raise constraints.error(
@@ -561,12 +740,13 @@ class RunConfig:
         if options.get("fully_async", False) and self.core.max_policy_lag == 0:
             raise constraints.error("Async training requires an explicit positive core.max_policy_lag")
 
-    def _validate_engine_drain(self, options, collection, samples):
+    def _validate_engine_drain(self, options, collection, samples, *, allowed_engine_sizes=(1,)):
         if not options.get("fully_async", False):
             raise constraints.error("engine_drain requires miles.fully_async=true")
-        if options.get("rollout_num_gpus_per_engine", 1) != 1:
+        if options.get("rollout_num_gpus_per_engine", 1) not in allowed_engine_sizes:
+            supported = " or ".join(f"TP{size}" for size in allowed_engine_sizes)
             raise constraints.error(
-                "engine_drain currently supports TP1 serving only", constraints.Category.NOT_IMPLEMENTED
+                f"engine_drain currently supports {supported} serving only", constraints.Category.NOT_IMPLEMENTED
             )
         if collection != samples:
             raise constraints.error(
@@ -611,10 +791,14 @@ class RunConfig:
                 "engine_drain currently supports blocking shared-engine evaluation only",
                 constraints.Category.NOT_IMPLEMENTED,
             )
-        if options.get("dynamic_sampling_filter_path") not in (None, ZERO_STD_FILTER, FINISHED_STD_FILTER):
+        if options.get("dynamic_sampling_filter_path") not in (
+            None,
+            ZERO_STD_FILTER,
+            *EXCLUSION_FILTERS.values(),
+            *EXCLUSION_EMPTY_FILTERS.values(),
+        ):
             raise constraints.error(
-                "engine_drain supports only the built-in zero-std dynamic sampling filter",
-                constraints.Category.NOT_IMPLEMENTED,
+                "engine_drain supports only the built-in reward-group filters", constraints.Category.NOT_IMPLEMENTED
             )
         for name in (
             "custom_generate_function_path",
@@ -634,14 +818,18 @@ class RunConfig:
                 )
 
     def _validate_refresh(self, options, collection, samples):
-        # The first qualification shares the independent publisher's resident
-        # TP1/single-turn restrictions, without its immutable snapshots.
+        # Refresh uses the shared TP-aware broadcast rather than the independent
+        # engine-drain delivery actors. Keep the latter's TP1 boundary intact.
         try:
-            self._validate_engine_drain(options, collection, samples)
+            self._validate_engine_drain(options, collection, samples, allowed_engine_sizes=(1, 2))
         except InputError as error:
             raise InputError(str(error).replace("engine_drain", "refresh")) from error
-        if not options.get("use_tis", False) or options.get("use_rollout_logprobs", False):
-            raise constraints.error("refresh requires miles.use_tis=true and miles.use_rollout_logprobs=false")
+        if not (options.get("use_tis", False) or score_centering.uses_importance_sampling(options)) or options.get(
+            "use_rollout_logprobs", False
+        ):
+            raise constraints.error(
+                "refresh requires miles.use_tis=true or score_centering_is=tis/mis, and miles.use_rollout_logprobs=false"
+            )
         if options.get("advantage_estimator", "grpo") != "grpo":
             raise constraints.error(
                 "refresh currently supports the token-level grpo objective only", constraints.Category.NOT_IMPLEMENTED
@@ -705,7 +893,9 @@ class RunConfig:
         collection = options.get("rollout_batch_size", 0) * options.get("n_samples_per_prompt", 1)
         return {
             "argv": argv,
-            "async_capacity": async_capacity.report(options, self.core.max_policy_lag),
+            "async_capacity": async_capacity.report(
+                options, self.core.max_policy_lag, prepared_batch_overlap=self.core.prepared_batch_overlap
+            ),
             "throughput": throughput.report(options, self.core),
             "inference_profile": self.inference_profile,
             "runtime_validated": False,
