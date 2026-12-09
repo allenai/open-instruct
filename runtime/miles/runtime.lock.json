@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "status": "Pinned miles to 179b2fae (miles-olmo-core#64: mask excluded tokens before TIS/ICEPOP importance-ratio exp/multiplication to fix 0*NaN=NaN loss poisoning and add zero-alloc failure-only non-finite forward/loss forensics with EP-safe layer bisection and opt-in raw batch dumps) atop olmo-core 05515837 (Olmo-core#967 with folded #969: FP32 KDA decay parameters through OLMoDDP training/optimizer and HF export) and miles 90075d68 (#61 KDA FP32, #62/#63 adaptive JIT pacing); CPU/Gloo-validated in the pinned MILES container (114 tests; prior pin e2d95a6e validated on 8n B300 run 01M8G2P1HCTHGET0RE5X0E44PQ and resumed run 01M8MRN97HXD4TAH5X12VF2M0G; runtime image rebuild pending for #63/#64). Prior runtime: TP2 fused expert sharding validated on two B300s with Core compatibility off (https://beaker.org/ex/01M8A4S67NCTHNHV3R0YE85ZAF). Both ranks loaded the expected weights in place during live publication and decoded successfully afterward. Previous runtime GPU-validated on Open Instruct ecddc97 with Beaker image 01M87GVQ9PZ6YZ2ZMY81S1TXSG. Tiny TP1 refresh (https://beaker.org/ex/01M87GYN9D4H6AB7CTC63WHDH9) and Tiny TP2 refresh with automatic rounding (https://beaker.org/ex/01M87GYN4DZ9GND5SFK9VD6TDB) each completed four optimizer steps and four in-place weight updates with full decode CUDA graphs.",
+  "status": "Pinned miles to 414be724 (miles-olmo-core#65 parallel per-rank sharded HF export with 2 h dedicated export Gloo group and non-fatal eval-snapshot write gaps, #66 bundle local auto_map model modules during Core HF export, and #67 record rollout/raw_reward_unfiltered before dynamic filtering in MeasuredDataBuffer) atop miles 179b2fae (#64 TIS/ICEPOP excluded-token mask fix + non-finite forensics), olmo-core 05515837 (#967/#969 FP32 KDA decay parameters), and miles 90075d68 (#61 KDA FP32, #62/#63 adaptive JIT pacing); hosted CPU CI green on miles-olmo-core#65/#66/#67, cluster 8n B300 sharded export validation pending. Prior runtime 179b2fae validated on 8n B300 runs (s420 01M8QMRPVA6X7Z5N5V6K99EJQ7 and Stage 2 01M8WTYE7YB2SK6RPCZJMN5RNE / 01M8YA6T57NB9PDN3CTFYB8QMG).",
   "base_image": {
     "beaker": "01M5ZYQZVF7DDJ1VR619KRSS42",
     "docker_id": "sha256:947e615f93cb88f8739ba270f30adc7f012af8bc0abf43e96f11cd5d3b2d6354"
@@ -12,7 +12,7 @@
     },
     "miles": {
       "repository": "https://github.com/allenai/miles-olmo-core.git",
-      "revision": "179b2faeebc4811294d386021227ac028113c802"
+      "revision": "414be724d7d606a672b7c2b50684da693010e71d"
     },
     "olmo-sglang": {
       "repository": "https://github.com/allenai/olmo-sglang.git",
