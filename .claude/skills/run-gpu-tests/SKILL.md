@@ -14,10 +14,4 @@ pull request description, preserve it, and add the following line at the end:
 GPU_TESTS=[EXPERIMENT_ID](https://beaker.org/ex/EXPERIMENT_ID)
 ```
 
-If `gh pr edit` fails with the Projects (classic) error, save the full edited description to a
-temporary file outside the checkout. Use the repository and number from the pull request URL and
-substitute your temporary file path:
-
-```sh
-gh api --method PATCH 'repos/{owner}/{repo}/pulls/<number>' -F 'body=@/path/to/edited-body.md'
-```
+Follow the PR-description guidance in [AGENTS.md](../../../AGENTS.md#workflow).
