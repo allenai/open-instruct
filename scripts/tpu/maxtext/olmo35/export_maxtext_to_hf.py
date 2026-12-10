@@ -7,8 +7,9 @@ model_params (leaves wrapped as {"value": …}). <reference HF dir> is an OLMo-c
 architecture (e.g. H045's hf_step11768): its tensor names and shapes are the target, and its config.json, modeling
 code, tokenizer and chat template are copied. The inverse of convert_olmocore_to_maxtext.py composed with
 OLMo-core's olmo3moe HF converter: kernels (in, out) -> torch Linear (out, in); the full-attention query kernel
-splits into q_proj | g_proj per head; wi_0 is the gate, wi_1 the up projection; layers 0-7 are unscanned, 8-15 sit
-in scanned_blocks with the scan axis at position 1; the padded vocabulary is trimmed to the reference's.
+splits into q_proj | g_proj per head; wi_0 is the gate, wi_1 the up projection. Scanned checkpoints store the first
+eight layers under layers_0 and later cycles in scanned_blocks with the scan axis at position 1. Unscanned
+checkpoints store one layers_<i> entry per layer. The padded vocabulary is trimmed to the reference's.
 
 --kda-decay: an export must store the value the training forward used. Five tensors per KDA layer can be float32 in
 a MaxText forward: the decay weights A_log and dt_bias, and the q/k/v_conv1d weights. Every other tensor is bfloat16.
@@ -83,14 +84,21 @@ with open(os.path.join(ref, "config.json")) as f:
     cfg = json.load(f)
 V, L = cfg["vocab_size"], cfg["num_hidden_layers"]
 NH, HD = cfg["num_attention_heads"], cfg["head_dim"]
+if "layer_0" not in p["decoder"]["layers_0"]:  # unscanned: refuse a checkpoint deeper than the reference
+    depth = sum(key.startswith("layers_") for key in p["decoder"])
+    assert depth == L, f"checkpoint has {depth} decoder layers, the reference config {L}"
 
 
-def scanned_take(i):
-    """Layer i's parameters; scanned leaves carry the scan axis at position 1."""
+def layer_params(i):
+    """Layer i's parameters: layers_<i> when unscanned; when scanned, layers_0 holds the first CYCLE layers and
+    scanned_blocks the later cycles, with the scan axis at position 1."""
+    decoder = p["decoder"]
+    if "layer_0" not in decoder["layers_0"]:
+        return decoder[f"layers_{i}"]
     if i < CYCLE:
-        return p["decoder"]["layers_0"][f"layer_{i}"]
-    r, k = divmod(i - CYCLE, CYCLE)
-    return jax.tree.map(lambda x: np.take(x, r, axis=1), p["decoder"]["scanned_blocks"][f"layer_{k}"])
+        return decoder["layers_0"][f"layer_{i}"]
+    repeat, layer = divmod(i - CYCLE, CYCLE)
+    return jax.tree.map(lambda x: np.take(x, repeat, axis=1), decoder["scanned_blocks"][f"layer_{layer}"])
 
 
 T = lambda x: np.ascontiguousarray(np.asarray(x).T)  # noqa: E731
@@ -101,7 +109,7 @@ hf = {
     "lm_head.weight": T(p["decoder"]["logits_dense"]["kernel"][:, :V]),
 }
 for i in range(L):
-    lp, b = scanned_take(i), f"model.layers.{i}."
+    lp, b = layer_params(i), f"model.layers.{i}."
     hf[b + "pre_attention_layernorm.weight"] = lp["attn_in_norm"]["scale"]
     hf[b + "post_attention_layernorm.weight"] = lp["attn_out_norm"]["scale"]
     hf[b + "pre_feedforward_layernorm.weight"] = lp["ffn_in_norm"]["scale"]
