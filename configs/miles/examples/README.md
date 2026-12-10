@@ -32,7 +32,7 @@ option for one trainer node and three inference nodes.
 The historical Small timings used batch 1,024, LR 1e-6 and response-mean loss;
 see the [Small audit](../../../docs/miles/olmo35-small.md#recipe-alignment).
 
-The [generated recipe tables](../../../docs/miles/configuration.md#example-recipes)
+The [generated recipe tables](https://allenai.github.io/open-instruct/miles/configuration/#example-recipes)
 show current GPU allocations, batch sizes and publication settings directly from
 these TOMLs. Run `plan` on your copy to inspect the resolved settings and unused GPUs.
 
