@@ -29,7 +29,8 @@ This tag is r2's image (`51f8cc4b-p907d86f3`, built from `image-olmo35/`) plus `
 fix for resuming from a checkpoint (without it, restore runs out of HBM) and batch-hash logging. Training numerics are
 unchanged: a replay produced bit-identical CE and 9,952 of 9,952 equal batch hashes. This is the default image for the
 recipe above. The optional [pooled resume image](#6-checkpoints-preemption-and-resume) includes additional patches;
-its parity checks compare against its own base image. The Olmo 3 image is built by `image/build.sh <maxtext commit>`.
+its parity checks compare against its own base image. The Olmo 3 image (`e259ed61-pdd67f71d`; its patch is listed in
+`scripts/tpu/maxtext/README.md`, What the patch fixes) is built by `image/build.sh <maxtext commit>`.
 
 To build a new image, run `build.sh` from any host with `gcloud` (a Beaker session works). Cloud Build carries the context base64-encoded inside the build
 config. Builds use Cloud Build's default service account. Set `BUILD_SERVICE_ACCOUNT` to a full
@@ -75,7 +76,7 @@ new or empty. Upload the shards to `gs://ai2-olmo-dev/post-training/data/<name>/
 arm and seed into 512 files with `experiments/h067/shard.py` in olmo-post-training-ledger.
 
 The tokenizer is a directory on the bucket. For Olmo 3.5, `olmo35/tok_oi35.py` saves H045's tokenizer and template
-(`allenai/dolma2-tokenizer-olmo35` @8b971706, `olmo35`). For Olmo 3, save
+(`allenai/dolma2-tokenizer-olmo35` @8b971706, using its bundled template). For Olmo 3, save
 `PreTrainedTokenizerFast.from_pretrained("allenai/olmo-3-tokenizer-instruct-dev")` (see [traps](traps.md#traps)).
 
 Plain-text rows (long-context replay documents) need `scripts/tpu/maxtext/image-olmo35-dr/`: a conversation of exactly
@@ -144,8 +145,9 @@ if a rule needs every step's value, stream that pod with `kubectl logs -f` from 
 - Tunix always saves the final step. An Olmo 3.5 checkpoint with optimizer state is ~137 GB. Agents delete nothing on
   GCS; ask the run's owner.
 - After a preemption, JobSet restarts the run from the last checkpoint, on the same overlay. A resume replays the data
-  pipeline to the restored step at ~1.4 s per skipped batch, which is hours late in a run. Resume only on the
-  restore-fix image (step 1), or a derivative that includes that fix, such as the pooled image below.
+  pipeline to the restored step at ~1.4 s per skipped batch (measured on Olmo 3.5 Tiny), which is hours late in a run.
+  Resume Olmo 3.5 Tiny only on the restore-fix image (step 1), or a derivative that includes that fix, such as the
+  pooled image below. Dense Olmo 3 7B resumes on its own image, `e259ed61-pdd67f71d`; its skip cost is not measured.
 
 `scripts/tpu/maxtext/image-olmo35-fs/` adds an optional spawned worker pool for the SFT chat-template map. The
 published image is:
@@ -184,7 +186,8 @@ python scripts/tpu/maxtext/olmo35/export_maxtext_to_hf.py <local dir>/model_para
   --kda-decay <bf16-grid|fp32|decay-fp32>
 ```
 
-The export must store the values the training forward used, so choose `--kda-decay` by the run:
+The exporter accepts scanned checkpoints and unscanned checkpoints such as those from the Small `8x8x48` text
+SFT overlay. Choose `--kda-decay` based on the KDA weights used in the run's forward pass:
 
 - `bf16-grid`: launched with `MAXTEXT_FORWARD_BF16_ALL_PARAMS=1` (its forward saw every weight rounded to bfloat16).
 - `fp32`: a `pre_train.train` run with `kda_conv_in_compute_dtype: false`, whose forward keeps KDA's decay and
