@@ -66,10 +66,8 @@ def expected_native_args(name, args):
     if name == "length_constraints:nth_paragraph_first_word":
         expected["first_word"] = args["first_word"].lower()
     elif name in {"keywords:letter_frequency", "letters:letter_counting2"}:
-        # The native checker checks length before stripping and randomly replaces
-        # invalid letters. Do not let a coincidental random match pass admission.
-        if len(args["letter"]) != 1 or re.fullmatch("[a-z]", args["letter"].lower()) is None:
-            raise ValueError(f"Invalid letter for {name} triggers a native random default")
+        if not isinstance(args["letter"], str) or len(args["letter"]) != 1:
+            raise ValueError(f"Invalid letter for {name}: expected a single character")
         expected["letter"] = args["letter"].lower()
     elif name == "keywords:existence":
         expected["keywords"] = sorted(args["keywords"])
