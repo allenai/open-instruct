@@ -119,7 +119,10 @@ def command(receipt, output):
             args.extend(["-o", f"{key}={value if isinstance(value, str) else json.dumps(value)}"])
         for key, value in task["scoring"].items():
             args.extend(["-o", f"{key}={value if isinstance(value, str) else json.dumps(value)}"])
-    return [*args, "--output-dir", str(output), "--save-predictions", "--save-requests"]
+    save_requests_flag = (
+        "--save-requests" if receipt["evaluation"].get("save_requests", True) else "--no-save-requests"
+    )
+    return [*args, "--output-dir", str(output), "--save-predictions", save_requests_flag]
 
 
 def scicode_server_options(provider_kwargs):
@@ -293,6 +296,29 @@ def scores(output):
                         if key in values:
                             raise ValueError(f"Duplicate metric {key}")
                         values[key] = score
+        # Grouped benchmark members (e.g. MMLU or BFCL) emit leaf tasks and
+        # a named summary score. Publish both so the receipt can verify the
+        # exact requested member and dashboards can chart its aggregate.
+        if payload["tasks"] and all(
+            not task.get("error_summary") and not task.get("instances_failed") and task.get("instances_saved") != 0
+            for task in payload["tasks"]
+        ):
+            leaf_names = {task["task"] for task in payload["tasks"]}
+            for name, result in (payload.get("summary") or {}).items():
+                if not isinstance(result, dict):
+                    continue
+                score = result.get("score")
+                metric = result.get("metric")
+                if (
+                    name not in leaf_names
+                    and isinstance(metric, str)
+                    and type(score) in (int, float)
+                    and math.isfinite(score)
+                ):
+                    key = f"eval/{name}/{metric.replace(':', '/', 1)}"
+                    if key in values:
+                        raise ValueError(f"Duplicate metric {key}")
+                    values[key] = score
     if not values:
         raise ValueError("No successful numeric evaluation scores")
     return values
@@ -391,7 +417,16 @@ def resume_identity(receipt):
         **{key: receipt[key] for key in ("checkpoint", "update", "group_id", "tasks")},
         "evaluator": {
             key: config.get(key)
-            for key in ("revision", "image", "gpus", "provider_kwargs", "external_server_args", "worker")
+            for key in (
+                "revision",
+                "image",
+                "gpus",
+                "provider_kwargs",
+                "external_server_args",
+                "allow_extended_context",
+                "save_requests",
+                "worker",
+            )
         },
     }
 

@@ -1,21 +1,35 @@
 """Export a MaxText `olmoe3` (Olmo 3.5) parameter checkpoint to HF `Olmo3MoeForCausalLM` safetensors.
 
-  export_maxtext_to_hf.py <params dir> <reference HF dir> <out dir>
+  export_maxtext_to_hf.py <params dir> <reference HF dir> <out dir> [--kda-decay decay-fp32|fp32|bf16-grid]
 
 <params dir> is either to_maxtext's layout (…/0/items, tree under params/params) or a Tunix SFT checkpoint's
 model_params (leaves wrapped as {"value": …}). <reference HF dir> is an OLMo-core HF export of the same
 architecture (e.g. H045's hf_step11768): its tensor names and shapes are the target, and its config.json, modeling
 code, tokenizer and chat template are copied. The inverse of convert_olmocore_to_maxtext.py composed with
 OLMo-core's olmo3moe HF converter: kernels (in, out) -> torch Linear (out, in); the full-attention query kernel
-splits into q_proj | g_proj per head; wi_0 is the gate, wi_1 the up projection; layers 0-7 are unscanned, 8-15 sit
-in scanned_blocks with the scan axis at position 1; the padded vocabulary is trimmed to the reference's.
+splits into q_proj | g_proj per head; wi_0 is the gate, wi_1 the up projection. Scanned checkpoints store the first
+eight layers under layers_0 and later cycles in scanned_blocks with the scan axis at position 1. Unscanned
+checkpoints store one layers_<i> entry per layer. The padded vocabulary is trimmed to the reference's.
+
+--kda-decay: an export must store the value the training forward used. Five tensors per KDA layer can be float32 in
+a MaxText forward: the decay weights A_log and dt_bias, and the q/k/v_conv1d weights. Every other tensor is bfloat16.
+
+- decay-fp32 (default, the behaviour before this option): A_log and dt_bias are float32 masters; the convolution
+  weights are rounded to bfloat16. For a forward with float32 decay weights and bfloat16 convolution weights:
+  kda_conv_in_compute_dtype true, without MAXTEXT_FORWARD_BF16_ALL_PARAMS.
+- fp32: all five are float32 masters. For a checkpoint whose forward used them in float32: pre_train.train
+  (pretraining, midtraining, the Small joint SFT), which leaves small tensors in float32, with
+  kda_conv_in_compute_dtype false.
+- bf16-grid: every value is rounded to the bfloat16 grid; A_log and dt_bias are stored as float32 holding the rounded
+  value, the convolution weights as bfloat16. For a Tunix SFT checkpoint trained with
+  MAXTEXT_FORWARD_BF16_ALL_PARAMS=1, whose forward saw every weight rounded to bfloat16.
 """
 
+import argparse
 import json
 import os
 import shutil
 import struct
-import sys
 
 import jax
 import numpy as np
@@ -23,7 +37,19 @@ import torch
 from orbax import checkpoint as ocp
 from safetensors.torch import save_file
 
-src, ref, out = sys.argv[1], sys.argv[2], os.path.abspath(sys.argv[3])
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+parser.add_argument("params_dir")
+parser.add_argument("reference_hf_dir")
+parser.add_argument("out_dir")
+parser.add_argument(
+    "--kda-decay",
+    choices=("decay-fp32", "fp32", "bf16-grid"),
+    default="decay-fp32",
+    help="which KDA weights keep float32 masters, by what the training forward used: decay-fp32 (default) A_log and "
+    "dt_bias; fp32 those and the q/k/v_conv1d weights; bf16-grid none (all rounded to the bfloat16 grid)",
+)
+args = parser.parse_args()
+src, ref, out = args.params_dir, args.reference_hf_dir, os.path.abspath(args.out_dir)
 if os.path.exists(out) and (not os.path.isdir(out) or os.listdir(out)):
     raise ValueError("out must be a new or empty directory; do not mix exports")
 CYCLE = 8
@@ -58,14 +84,21 @@ with open(os.path.join(ref, "config.json")) as f:
     cfg = json.load(f)
 V, L = cfg["vocab_size"], cfg["num_hidden_layers"]
 NH, HD = cfg["num_attention_heads"], cfg["head_dim"]
+if "layer_0" not in p["decoder"]["layers_0"]:  # unscanned: refuse a checkpoint deeper than the reference
+    depth = sum(key.startswith("layers_") for key in p["decoder"])
+    assert depth == L, f"checkpoint has {depth} decoder layers, the reference config {L}"
 
 
-def scanned_take(i):
-    """Layer i's parameters; scanned leaves carry the scan axis at position 1."""
+def layer_params(i):
+    """Layer i's parameters: layers_<i> when unscanned; when scanned, layers_0 holds the first CYCLE layers and
+    scanned_blocks the later cycles, with the scan axis at position 1."""
+    decoder = p["decoder"]
+    if "layer_0" not in decoder["layers_0"]:
+        return decoder[f"layers_{i}"]
     if i < CYCLE:
-        return p["decoder"]["layers_0"][f"layer_{i}"]
-    r, k = divmod(i - CYCLE, CYCLE)
-    return jax.tree.map(lambda x: np.take(x, r, axis=1), p["decoder"]["scanned_blocks"][f"layer_{k}"])
+        return decoder["layers_0"][f"layer_{i}"]
+    repeat, layer = divmod(i - CYCLE, CYCLE)
+    return jax.tree.map(lambda x: np.take(x, repeat, axis=1), decoder["scanned_blocks"][f"layer_{layer}"])
 
 
 T = lambda x: np.ascontiguousarray(np.asarray(x).T)  # noqa: E731
@@ -76,7 +109,7 @@ hf = {
     "lm_head.weight": T(p["decoder"]["logits_dense"]["kernel"][:, :V]),
 }
 for i in range(L):
-    lp, b = scanned_take(i), f"model.layers.{i}."
+    lp, b = layer_params(i), f"model.layers.{i}."
     hf[b + "pre_attention_layernorm.weight"] = lp["attn_in_norm"]["scale"]
     hf[b + "post_attention_layernorm.weight"] = lp["attn_out_norm"]["scale"]
     hf[b + "pre_feedforward_layernorm.weight"] = lp["ffn_in_norm"]["scale"]
@@ -136,9 +169,18 @@ assert set(hf) == set(target), (sorted(set(target) - set(hf))[:10], sorted(set(h
 bad = [(k, list(np.shape(v)), target[k]) for k, v in hf.items() if list(np.shape(v)) != target[k]]
 assert not bad, bad[:10]
 os.makedirs(out, exist_ok=True)
-tensors = {
-    k: torch.from_numpy(np.ascontiguousarray(np.asarray(v, np.float32))).to(torch.bfloat16) for k, v in hf.items()
-}
+DECAY = (".self_attn.A_log", ".self_attn.dt_bias")
+CONVS = tuple(f".self_attn.{c}_conv1d.weight" for c in "qkv")
+tensors = {}
+for name, value in hf.items():
+    tensor = torch.from_numpy(np.ascontiguousarray(np.asarray(value, np.float32)))
+    if name.endswith(DECAY):
+        # Always a float32 container; bf16-grid stores the value the bfloat16-rounding forward used.
+        if args.kda_decay == "bf16-grid":
+            tensor = tensor.to(torch.bfloat16).to(torch.float32)
+    elif not (name.endswith(CONVS) and args.kda_decay == "fp32"):
+        tensor = tensor.to(torch.bfloat16)
+    tensors[name] = tensor
 save_file(tensors, os.path.join(out, "model.safetensors"), metadata={"format": "pt"})
 for f in os.listdir(ref):
     # Copy model/tokenizer metadata, never the reference's weights or an index pointing to them.
@@ -148,4 +190,4 @@ for f in os.listdir(ref):
         shutil.copy(os.path.join(ref, f), os.path.join(out, f))
     elif f == "chat_templates":
         shutil.copytree(os.path.join(ref, f), os.path.join(out, f))
-print(f"wrote {len(tensors)} tensors to {out}")
+print(f"wrote {len(tensors)} tensors to {out} (--kda-decay {args.kda_decay})")

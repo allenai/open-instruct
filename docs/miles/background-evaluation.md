@@ -2,18 +2,28 @@
 
 Opt in with `evaluation.mode="background"`. Training captures frozen HF weights,
 then one driver submits independent Beaker jobs in a daemon worker. Evaluation
-never borrows, drains or pauses rollout engines, and shutdown never joins the
-submitter or waits for evaluator jobs. Missing points are expected: a busy
-submitter drops milestones from the next collection, submission failures are not retried, and preemption can
-interrupt submission. Submitted evaluator jobs automatically restart after
-preemption. Snapshot export is a synchronous trainer collective;
-checkpoint/collective failures still fail training.
+never borrows, drains or pauses rollout engines, and shutdown never waits for
+evaluator jobs to run. On clean exit, the driver drains in-flight job submissions
+for up to a bounded window (`FINAL_DRAIN_TIMEOUT`, 300s) so large final panels
+finish submitting before the process exits; if an earlier submission worker is
+still active when the final milestone arrives, the final receipts queue behind it
+instead of being dropped as `skipped_busy`, and the bounded shutdown drain
+services both. Missing points are still possible under the best-effort policy: a
+busy submitter drops periodic milestones from the next collection, non-conflict
+submission failures are not retried automatically, and preemption can interrupt
+submission. Transient Beaker HTTP 409 workspace write conflicts are retried up to
+4 times (`CONFLICT_MAX_ATTEMPTS`) only after confirming via `workload.get` that
+the experiment name does not already exist; real duplicates still fail fast.
+Submitted evaluator jobs automatically restart after preemption. Snapshot export
+is a synchronous trainer collective; checkpoint/collective failures still fail
+training.
 
 Ready milestones from one collection are submitted as one batch, so they do not
 compete with each other for the submission worker. A wall-clock-stop final
 evaluation joins the last collection's batch, merging periodic and final tasks at
-the same update. The worker submits accepted receipts sequentially; it does not
-queue additional collections or wait at shutdown.
+the same update. The worker submits accepted receipts sequentially (avoiding
+Beaker workspace write contention) and does not queue additional periodic
+collections.
 
 The [three-node example](../../configs/miles/examples/tiny/three-node.toml) opts into background
 evaluation with a pinned sandbox-enabled image and the 25-entry post-training
@@ -121,8 +131,17 @@ Generation overrides map to olmo-eval's flat per-task sampling overrides
 (for example `-o max_tokens=2048`, not a nested `sampling_params` table); scoring maps to
 olmo-eval task overrides (such as `limit`, scorer settings, or formatting).
 Tasks with the same generation overrides, harness preset, harness overrides and
-execution kind and auxiliary GPU count share a job. Empty generation overrides preserve each task's own
-defaults. Each unfinished task starts its own native SGLang engine; completed
+execution kind, auxiliary GPU count, shard, and runtime overrides share a job.
+Give an entry a distinct `shard` name to submit and publish it independently.
+A task's `runtime` table can override SGLang options with `provider_kwargs`
+(switching `profile` replaces top-level `provider_kwargs` so `generic` flags do not
+leak into named profiles) and select an evaluator by supplying both `image` and `revision`.
+Long-context tasks can set `allow_extended_context = true` when their qualified
+serving configuration needs a context beyond the model's default, and `save_requests = false`
+to pass `--no-save-requests` and avoid writing multi-gigabyte request logs.
+OpenAI-judged tasks such as `multichallenge*` require an `OPENAI_API_KEY` secret
+reference in `[evaluation.secrets]`.
+Empty generation overrides preserve each task's own defaults. Each unfinished task starts its own native SGLang engine; completed
 tasks remain reusable after preemption. Model loading repeats between tasks.
 The three-node panel creates six groups: seven 32-draw math tasks, ten other native tasks, LiveCodeBench, SciCode,
 five WildGuard-judged tasks and StrongREJECT. Each group requests one policy GPU;
@@ -325,6 +344,10 @@ metadata per writer. A common wildcard covers different task groups without
 one evaluator erasing another group's axes. No internal W&B `step` is supplied,
 so results can arrive out of checkpoint order. The publisher sends no training
 configuration, name or group updates.
+
+Grouped benchmarks such as BFCL and MMLU retain both their component scores and
+the evaluator's named aggregate when all components succeed. These series use
+the same checkpoint axis as individual benchmarks.
 
 After a successful upload, `publication.json` records the destination and checkpoint
 update. Resume skips an upload already confirmed for that same destination and

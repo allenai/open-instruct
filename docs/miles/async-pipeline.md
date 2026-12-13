@@ -145,6 +145,9 @@ fully_async = true
 # An explicit value is preserved; e.g. async_max_concurrent_samples = 128.
 async_data_buffer_capacity_factor = 1.0
 rollout_submission_granularity = "sample"
+# Adaptive JIT retained-group pacing is opt-in (`async_auto_jit_pacing = true`, requires miles >= 90075d68).
+# Set `async_max_retained_batches` (>= 1.0) for a fixed retained-group cap, or combine both to set
+# the pacer's ceiling. Omitting both preserves existing unbounded async behavior on new and resumed runs.
 ```
 
 `plan` reports `runtime.async_capacity`; structured `validate` prints its warnings.

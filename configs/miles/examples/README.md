@@ -11,17 +11,25 @@ before launching. The `small` family holds measured OLMo 3.5 Small
 | [tiny/node.toml](tiny/node.toml) | One eight-GPU node: 2 trainer GPUs (EP2) and 6 inference engines; no judge |
 | [tiny/three-node.toml](tiny/three-node.toml) | Three-node learning: 8 trainer GPUs (EP8, one full node), 15 inference engines and 1 judge; 24 GPUs allocated, plus background evaluation |
 | [small/two-node-mech.toml](small/two-node-mech.toml) | OLMo 3.5 Small mechanics check: 8 trainer GPUs (EP8), 7 engines, 1 judge; 4 updates |
-| [small/four-node.toml](small/four-node.toml) | Olmo 3.5 Small timing layout: 8 trainer GPUs (EP8), 23 engines (R=96), 1 judge; audited timing4n median ~302 s/update |
-| [small/eight-node.toml](small/eight-node.toml) | Olmo 3.5 Small timing layout: 16 trainer GPUs (2 × EP8), 47 engines (R=96), 1 judge; audited late-window median ~185 s/update |
+| [small/four-node.toml](small/four-node.toml) | **Testing only.** Olmo 3.5 Small 64K test: 16 trainer GPUs (2 × EP8), 15 engines (R=224), 1 judge; full background eval schedule |
+| [small/eight-node.toml](small/eight-node.toml) | Olmo 3.5 Small production RL recipe on 8 nodes: 16 trainer GPUs (2 × EP8), 47 engines (R=224, buffer factor 1.5), 1 judge; H266 SFT, Tagliere v11 8-pool mix, 64K context/packing, LR 7e-6, adaptive JIT pacing, background eval (~234 s/update steady-state) |
 
 Use `tiny/dev.toml` for a single-GPU Tiny mechanics check and
 `small/two-node-mech.toml` for Small mechanics. Small has no single-GPU training
 recipe; the two-node layout is its smallest tested configuration.
 
-All three Small recipes use the Tiny learning baseline from
-[PR #2271](https://github.com/allenai/open-instruct/pull/2271): 256 prompts × 8
-responses, batch 2,048, constant LR 6e-6 with no warmup, and token-mean loss.
-The reported Small timings used batch 1,024, LR 1e-6 and response-mean loss;
+`small/two-node-mech.toml` keeps the Tiny learning baseline from
+[PR #2271](https://github.com/allenai/open-instruct/pull/2271) (256 prompts × 8
+responses, batch 2,048, constant LR 6e-6 with no warmup, and token-mean loss).
+`small/eight-node.toml` carries the Small production recipe: H266 SFT checkpoint,
+Tagliere v11 tempered 8-pool mixture, 256 × 8 (batch 2,048), constant LR 7e-6,
+token-mean loss, 64K context/packing, adaptive JIT pacing, 700 updates with
+25-update recovery saves, and the full background evaluation panel.
+`small/four-node.toml` retains the same model, data, context limits, and
+background eval schedule for testing. Its two trainer nodes and 15 rollout engines give it much less rollout
+capacity per trainer GPU. The config comments describe a shorter-context
+option for one trainer node and three inference nodes.
+The historical Small timings used batch 1,024, LR 1e-6 and response-mean loss;
 see the [Small audit](../../../docs/miles/olmo35-small.md#recipe-alignment).
 
 The [generated recipe tables](../../../docs/miles/configuration.md#example-recipes)
@@ -297,10 +305,9 @@ These templates inherit the disabled optional startup weight snapshot/reset audi
 audits (`scoring_check_interval = 0`). The first score check at startup/resume, required
 scoring passes, TIS, and publication acknowledgments remain. `dev`
 retains weight qualification. Re-enable audits when changing the publication or
-scoring implementation. Learning templates save every 25 updates; choose the
-cadence from measured save cost and acceptable recovery loss.
+scoring implementation. See the checkpoint policy below before launching a learning run.
 
-All three examples explicitly retain two native checkpoints and disable router
+The examples explicitly retain two native checkpoints and disable router
 auxiliary losses; these differ from the defaults. The learning recipes also keep
 their model-specific context, packing, cache and memory settings. Review these
 choices when changing models. `three-node` keeps its background evaluator configuration
@@ -325,3 +332,42 @@ evaluator does not expose top-p for that external task. Full nucleus-sampling
 alignment requires an evaluator update. Keep benchmark-specific protocols such
 as greedy RULER and BFCL explicit when adding them; do not override every task
 in a suite globally.
+
+## Recovery checkpoints and preserved milestones
+
+The Tiny learning templates enable native recovery saves every **10 updates**
+and the Small four-/eight-node templates save every **25 updates**; all retain
+the latest **two** saves and preserve the following milestones plus the final
+checkpoint. Automatic resume is enabled.
+The short mechanics examples keep their separate checkpoint settings.
+
+| Template | Recovery interval | Preserved interval | Reason |
+|---|---:|---:|---|
+| Tiny `node` |10 updates|50 updates|Align native milestones with the existing 50-update development panel.|
+| Tiny `three-node` |10 updates|100 updates|Retain longer learning milestones; its evaluation remains initial/final.|
+| Small `four-node`, `eight-node` |25 updates|100 updates|Bound storage and save overhead over 700-update runs (~0.85 TB per save, ~1.6 h cadence on 8 nodes); see [Small long runs](../../../docs/miles/olmo35-small.md#long-runs).|
+
+Choose the recovery interval from measured **wall-clock update time**, aiming for
+roughly **1–2 hours** between saves. Ten updates is a starting point, not a timer:
+Tiny seed17 data runs at batch 2,048 recently took about 5–7 minutes/update
+(roughly 50–70 minutes per10 updates). This is workload-specific evidence, not a
+throughput claim for every template. The Small timing measurements above used an
+older batch/objective; remeasure the current recipe rather than treating those
+numbers as its checkpoint forecast. Native saves also add I/O time, which the
+historical checkpoint-disabled Small timing runs did not include.
+
+Before launch, budget startup/compilation, generation wait, training, evaluation
+and save time separately. Ensure the **first complete recovery save** should
+finish comfortably inside the protected minimum runtime; if it will not, shorten
+the interval or revise the run budget before submission. Review output storage
+for the latest saves, preserved milestones and evaluator snapshots. For a
+checkpoint-free timing experiment, explicitly disable saving and automatic
+resume and remove `save_interval`; do not carry that override into a learning run.
+
+Verify the first real save's completion manifest, latest pointer and data-cursor
+hash. On interruption, restore the latest complete save and check the first
+post-resume optimizer counter and cursor identity. Check that ordinary saves
+actually roll off while preserved milestones and pending evaluation inputs remain.
+Automatic job restart alone does not establish model/optimizer recovery. See
+[checkpoint retention](../../../docs/miles/models-and-checkpoints.md#save-resume-and-export)
+for native retention semantics.

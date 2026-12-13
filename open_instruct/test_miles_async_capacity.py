@@ -116,6 +116,79 @@ def test_producer_headroom_and_partial_groups_are_explained(tmp_path):
     assert any("retained siblings" in w for w in warnings)
 
 
+def test_async_run_spec_keeps_auto_jit_pacing_opt_in_and_allows_explicit_enable(tmp_path):
+    # Omitted field must stay off so older runs resumed on the new runtime do not silently change pacing.
+    default_config = configured(tmp_path, inference={"gpus": 8}).compile()
+    assert default_config.miles.get("async_auto_jit_pacing", False) is False
+    assert "--async-auto-jit-pacing" not in default_config.arguments()
+    default_report = default_config.plan()["async_capacity"]
+    assert default_report["auto_jit_pacing"] is False
+    assert default_report["jit_min_retained_batches"] is None
+
+    enabled = configured(
+        tmp_path, inference={"gpus": 8}, **{"async": {"fully_async": True, "async_auto_jit_pacing": True}}
+    ).compile()
+    assert enabled.miles["async_auto_jit_pacing"] is True
+    assert "--async-auto-jit-pacing" in enabled.arguments()
+    enabled_report = enabled.plan()["async_capacity"]
+    assert enabled_report["auto_jit_pacing"] is True
+    assert enabled_report["jit_min_retained_batches"] == 2.0
+    assert enabled_report["jit_initial_retained_batches"] == 3.0
+    assert not any("retained siblings" in w for w in enabled_report["warnings"])
+
+    fixed_cap = configured(
+        tmp_path, inference={"gpus": 8}, **{"async": {"fully_async": True, "async_max_retained_batches": 4.0}}
+    ).compile()
+    assert fixed_cap.miles["async_max_retained_batches"] == 4.0
+    assert fixed_cap.miles.get("async_auto_jit_pacing", False) is False
+    assert "--async-max-retained-batches" in fixed_cap.arguments()
+    assert "--async-auto-jit-pacing" not in fixed_cap.arguments()
+    fixed_report = fixed_cap.plan()["async_capacity"]
+    assert fixed_report["max_retained_batches"] == 4.0
+    assert fixed_report["jit_max_retained_batches"] is None
+
+    capped_jit = configured(
+        tmp_path,
+        inference={"gpus": 8},
+        **{"async": {"fully_async": True, "async_auto_jit_pacing": True, "async_max_retained_batches": 4.0}},
+    ).compile()
+    assert capped_jit.miles["async_max_retained_batches"] == 4.0
+    assert capped_jit.miles["async_auto_jit_pacing"] is True
+    assert "--async-max-retained-batches" in capped_jit.arguments()
+    assert "--async-auto-jit-pacing" in capped_jit.arguments()
+    capped_report = capped_jit.plan()["async_capacity"]
+    assert capped_report["max_retained_batches"] == 4.0
+    assert capped_report["jit_max_retained_batches"] == 4.0
+
+
+@pytest.mark.parametrize("value", [0, 0.5, -1, float("nan"), float("inf"), True])
+def test_invalid_retained_batches_fail_early(value):
+    with pytest.raises(ValueError, match="async_max_retained_batches"):
+        validation.runtime_values({"fully_async": True, "async_max_retained_batches": value})
+
+
+def test_huge_finite_retained_batches_do_not_overflow_report():
+    report = async_capacity.report(
+        {
+            "fully_async": True,
+            "rollout_batch_size": 256,
+            "n_samples_per_prompt": 8,
+            "global_batch_size": 2048,
+            "async_max_retained_batches": 1e308,
+        },
+        1,
+    )
+    assert report["max_retained_groups"] is None
+    assert report["max_retained_samples"] is None
+
+
+def test_retained_controls_require_fully_async():
+    with pytest.raises(ValueError, match="fully_async"):
+        validation.runtime_values({"fully_async": False, "async_max_retained_batches": 4.0})
+    with pytest.raises(ValueError, match="fully_async"):
+        validation.runtime_values({"fully_async": False, "async_auto_jit_pacing": True})
+
+
 def test_combined_group_backlog_warns_even_when_each_limit_looks_small():
     options = dict(
         fully_async=True,

@@ -107,7 +107,10 @@ def test_learning_examples_keep_named_preset_settings_after_preparation(tmp_path
     assert plan["scoring_pass"]["standalone"] is False
     assert plan["scoring_pass"]["check_interval"] == 0
     assert not config.core.replay_diagnostics and config.core.diagnostic_interval == 0
-    assert config.miles["save_interval"] == 25
+    assert config.miles["save_interval"] == 10
+    assert config.core.checkpoint_keep_last == 2
+    assert config.core.checkpoint_keep_every == (50 if profile == "node" else 100)
+    assert config.core.save_final_checkpoint is True
 
 
 def test_dev_retains_weight_qualification():
@@ -286,10 +289,34 @@ def test_analyzer_does_not_infer_missing_collection_time_from_driver_wait(tmp_pa
     assert result["warm_cycle_seconds"] == 9
 
 
+def test_refresh_request_deadline_default():
+    assert CoreConfig().refresh_request_timeout == 3600.0
+
+
 @pytest.mark.parametrize("value", [0, -1, True, float("inf"), float("nan")])
 def test_refresh_request_deadline_is_finite_and_positive(value):
     with pytest.raises(ValueError):
         CoreConfig(refresh_request_timeout=value)
+
+
+def test_group_retry_limit_defaults_to_three_and_reaches_core_arguments():
+    assert CoreConfig().max_group_retries == 3
+    mech_path = Path(__file__).resolve().parents[1] / "configs/miles/examples/small/two-node-mech.toml"
+    assert '"max_group_retries": 3' in RunSpec.load(mech_path).compile().arguments()[-1]
+    raised = RunSpec.load(mech_path, ["core.max_group_retries=5"]).compile()
+    assert raised.core.max_group_retries == 5
+    assert '"max_group_retries": 5' in raised.arguments()[-1]
+    for name in ("four-node.toml", "eight-node.toml"):
+        path = Path(__file__).resolve().parents[1] / "configs/miles/examples/small" / name
+        compiled = RunSpec.load(path).compile()
+        assert compiled.core.max_group_retries == 5
+        assert '"max_group_retries": 5' in compiled.arguments()[-1]
+
+
+@pytest.mark.parametrize("value", [-1, 0, True, 2.0, "3", None])
+def test_group_retry_limit_is_a_positive_integer(value):
+    with pytest.raises(ValueError, match="max_group_retries"):
+        CoreConfig(max_group_retries=value)
 
 
 @pytest.mark.parametrize("value", [-1, True, float("inf"), float("nan")])

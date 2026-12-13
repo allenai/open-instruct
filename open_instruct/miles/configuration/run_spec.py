@@ -210,6 +210,11 @@ class RunSpec:
         for key in ("hf_template",):
             if key in model:
                 model[key] = _path(model[key], base, f"model.{key}")
+        if "ignore_emo" in model:
+            if _boolean(model["ignore_emo"], "model.ignore_emo"):
+                model["ignore_emo"] = True
+            else:
+                model.pop("ignore_emo")
         output = _table(document, "output", constraints.STRUCTURED_FIELDS["output"], required=True)
         output["root"] = _path(output.get("root"), base, "output.root")
         if "rollout_sample_rate" in output:
@@ -785,7 +790,10 @@ class RunSpec:
             miles.setdefault("use_kl_loss", True)
         if miles.get("use_kl_loss"):
             miles.setdefault("ref_load", prepared.get("hf_checkpoint", self.conversion["hf_output"]))
-        save_enabled = _boolean(controls.get("save_checkpoints", (True, ""))[0], "training.save_checkpoints")
+        if "save_checkpoints" in controls:
+            value, origin = controls["save_checkpoints"]
+            put("core.save_checkpoints", _boolean(value, origin), origin)
+        save_enabled = core.get("save_checkpoints", True)
         if save_enabled:
             if miles.get("num_rollout") is not None:
                 miles.setdefault("save_interval", miles["num_rollout"])
@@ -885,6 +893,10 @@ class RunSpec:
             capacity = miles["async_data_buffer_capacity_factor"]
             if type(capacity) not in (int, float) or not math.isfinite(capacity) or capacity <= 0:
                 raise InputError("async_data_buffer_capacity_factor must be finite and positive")
+        if "async_max_retained_batches" in miles:
+            retained = miles["async_max_retained_batches"]
+            if type(retained) not in (int, float) or not math.isfinite(retained) or retained < 1:
+                raise InputError("async_max_retained_batches must be a finite number >= 1.0")
         profile["values"] = {
             key: {"value": miles[key], "source": origins.get(f"miles.{key}", profile["selected"])}
             for key in inference_profiles.PROFILE_KEYS
