@@ -25,8 +25,12 @@ exit 0
 """
 
 # An empty name makes the real `getent hosts` list every host, which is the #2205 condition.
+# "unresolved" mimics DNS not yet carrying the leader; "dualstack" mimics a host with both
+# an IPv6 and an IPv4 address, which `getent hosts` prints as one line each.
 GETENT = """#!/bin/bash
 [[ -z "$2" ]] && { printf '127.0.0.1 localhost\n172.17.0.6 container\n'; exit 0; }
+[[ "$2" == unresolved ]] && exit 2
+[[ "$2" == dualstack ]] && { printf '10.0.0.5 %s\n10.0.0.6 %s\n' "$2" "$2"; exit 0; }
 printf '10.0.0.5 %s\n' "$2"
 """
 
@@ -63,19 +67,28 @@ def run_script(tmp_path, rank=None, leader="leader", start_fails="0", status_ok_
         # worker branch with no head to join. It must not report success.
         ("", "0", "0", 1, "missing 'replicas'"),
         ("leader", "1", "0", 1, "Failed to join"),
-        # `ray start` can exit 0 without this node being registered with the head.
+        # The leader is named but unresolvable, so there is no address to join.
+        ("unresolved", "0", "0", 1, "did not resolve"),
+        # `ray start` exits 0 but the head does not answer, so this worker never joined.
         ("leader", "0", "0", 1, "is not reachable"),
         # Joined and confirmed, then the head goes away: the normal end of a multi-node run.
         ("leader", "0", "1", 0, "Monitoring Ray head"),
     ],
 )
 def test_worker_exit_code(tmp_path, leader, start_fails, status_ok_times, expected, message):
-    result = run_script(
-        tmp_path, leader=leader, start_fails=start_fails, status_ok_times=status_ok_times
-    )
+    result = run_script(tmp_path, leader=leader, start_fails=start_fails, status_ok_times=status_ok_times)
     output = result.stdout + result.stderr
     assert result.returncode == expected, output
     assert message in output, output
+
+
+def test_only_the_first_address_is_used(tmp_path):
+    """A leader with several addresses must still yield one usable host:port."""
+    result = run_script(tmp_path, leader="dualstack", start_fails="1")
+    output = result.stdout + result.stderr
+    assert result.returncode == 1, output
+    assert "Failed to join the Ray head at 10.0.0.5:8888" in output, output
+    assert "10.0.0.6" not in output, output
 
 
 def test_head_replica_is_unaffected(tmp_path):

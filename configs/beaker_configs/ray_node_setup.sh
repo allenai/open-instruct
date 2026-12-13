@@ -13,7 +13,9 @@ echo PATH=$PATH
 
 # python3 -c "import os, ray; print(os.path.dirname(ray.__file__))"
 
-BEAKER_LEADER_REPLICA_IP=$(getent hosts ${BEAKER_LEADER_REPLICA_HOSTNAME} | awk '{print $1}')
+# `getent hosts` lists one line per address, so a dual-stack leader yields several.
+# Keep the first, since an address list is not a usable Ray address.
+BEAKER_LEADER_REPLICA_IP=$(getent hosts ${BEAKER_LEADER_REPLICA_HOSTNAME} | awk '{print $1}' | head -n 1)
 
 RAY_NODE_PORT=8888
 mkdir -p "$HOME/.triton/autotune"  # Create Triton autotune cache directory to silence warnings
@@ -30,6 +32,14 @@ else
     if [ -z "${BEAKER_LEADER_REPLICA_HOSTNAME}" ]; then
         echo "[ray_node_setup] BEAKER_LEADER_REPLICA_HOSTNAME is empty, so there is no Ray head to join." >&2
         echo "[ray_node_setup] The task spec is probably missing 'replicas'. Exiting 1." >&2
+        exit 1
+    fi
+
+    # The hostname is set but did not resolve, so RAY_ADDRESS would be ":8888". `ray start`
+    # rejects that, but the message names no cause; say what actually went wrong.
+    if [ -z "${BEAKER_LEADER_REPLICA_IP}" ]; then
+        echo "[ray_node_setup] ${BEAKER_LEADER_REPLICA_HOSTNAME} did not resolve to an address." >&2
+        echo "[ray_node_setup] There is no Ray head to join. Exiting 1." >&2
         exit 1
     fi
 
@@ -51,8 +61,10 @@ else
         cleanup 1
     fi
 
-    # Confirm the join took hold. `ray start` can return 0 without this node being
-    # registered with the head, and a worker that never joined must not report success.
+    # Confirm the head answers before entering the loop below. `ray status` reads cluster
+    # state from the head's GCS, so it shows the head is up, not that this node registered.
+    # That is enough for the exit code: it separates a worker that never had a head to join
+    # (exit 1, here) from one whose head went away mid-run (exit 0, below).
     if ! ray status --address="${RAY_ADDRESS}" >/dev/null 2>&1; then
         echo "[ray_node_setup] Started, but the head at ${RAY_ADDRESS} is not reachable. Exiting 1." >&2
         cleanup 1
