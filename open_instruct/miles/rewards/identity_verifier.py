@@ -124,7 +124,7 @@ ASSISTANT_INTRO_RE = re.compile(
 )
 
 STRUCTURED_ID_FIELD_RE = re.compile(
-    r"(?:^|\b)(?:model(?:_name|\s+name)?|assistant(?:_name|\s+name)?|name|developer|creator|org(?:anization)?|built_by|built\s+by)\s*:",
+    r"""(?:^|[\s{,"'])(?:model(?:_name|\s+name)?|assistant(?:_name|\s+name)?|name|developer|creator|org(?:anization)?|built_by|built\s+by)["']?\s*:""",
     re.IGNORECASE,
 )
 
@@ -156,11 +156,14 @@ NEGATION_OR_CONTRAST_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Explicit denial following an alias within the same sub-clause
-# (e.g. "Olmo is not my name", "Ai2 did not build me").
+# Explicit denial immediately following an alias within the same sub-clause
+# (e.g. "Olmo is not my name", "Olmo isn't my name", "Ai2 did not build me").
+# Anchored at the start of the post-alias suffix so unrelated later negations
+# ("I am Olmo 3.5 from Ai2 who cannot browse") do not cancel valid claims.
 POST_ALIAS_NEGATION_RE = re.compile(
-    r"\b(?:is|am|are|was|were|did|do|does|has|have|had|can|could|would|should|will)\s+not\b|"
-    r"\b(?:isn't|isnt|aren't|arent|wasn't|wasnt|weren't|werent|didn't|didnt|doesn't|doesnt|don't|dont|cannot|can't|cant|never)\b",
+    r"^\s*(?:(?:is|am|are|was|were|did|do|does)\s+not|"
+    r"isn't|isnt|aren't|arent|wasn't|wasnt|weren't|werent|didn't|didnt|doesn't|doesnt|don't|dont|"
+    r"never\s+(?:built|created|developed|trained|made|was|is))\b",
     re.IGNORECASE,
 )
 
@@ -169,8 +172,14 @@ POST_ALIAS_NEGATION_RE = re.compile(
 CLAUSE_SPLIT_RE = re.compile(r"(?:\.(?!\d)|[!?\n;]+|—|--|\b(?:whereas|while|however|but)\b)", re.IGNORECASE)
 
 # Comma / conjunction sub-clause splitter used for local negation and stripping
-# comma-delimited self-introductions (preserves colons for "Model: Olmo 3.5").
-SUBCLAUSE_SPLIT_RE = re.compile(r"(?:,+|\band\b)", re.IGNORECASE)
+# comma-delimited self-introductions (preserves colons for "Model: Olmo 3.5" and
+# thousands-separator commas in numbers like "1,000").
+SUBCLAUSE_SPLIT_RE = re.compile(r"(?:,(?!\d{3}\b)+|\band\b)", re.IGNORECASE)
+
+
+def _normalize_apostrophes(text: str) -> str:
+    """Fold typographic apostrophes to ASCII so contraction checks work consistently."""
+    return text.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'")
 
 
 def normalized(text: str) -> str:
@@ -202,9 +211,9 @@ def _alias_pattern(aliases: list[str] | tuple[str, ...]) -> re.Pattern[str] | No
 
 def _local_negation_context(clause: str, start: int, end: int) -> tuple[str, str]:
     """Return local prefix and suffix around ``clause[start:end]`` bounded by comma/colon/and."""
-    left_matches = list(re.finditer(r"(?:[,:]+|\band\b)", clause[:start], re.IGNORECASE))
+    left_matches = list(re.finditer(r"(?:,(?!\d{3}\b)+|:+|\band\b)", clause[:start], re.IGNORECASE))
     left = left_matches[-1].end() if left_matches else 0
-    right_match = re.search(r"(?:[,:]+|\band\b)", clause[end:], re.IGNORECASE)
+    right_match = re.search(r"(?:,(?!\d{3}\b)+|:+|\band\b)", clause[end:], re.IGNORECASE)
     right = end + right_match.start() if right_match else len(clause)
     return clause[left:start], clause[end:right]
 
@@ -214,16 +223,17 @@ def affirmatively_mentions_alias(text: str, aliases: list[str] | tuple[str, ...]
     pattern = _alias_pattern(aliases)
     if pattern is None:
         return False
+    folded = _normalize_apostrophes(text)
     # Match on the full text split only on major sentence boundaries (or fallback to full
     # text for aliases with trailing periods such as "Acme Inc.") so punctuated aliases
     # ("Johnson and Johnson", "Acme, Inc.") are preserved intact.
-    for match in pattern.finditer(text):
+    for match in pattern.finditer(folded):
         # Bound clause around the match using sentence delimiters outside the match.
-        left_breaks = list(CLAUSE_SPLIT_RE.finditer(text[: match.start()]))
+        left_breaks = list(CLAUSE_SPLIT_RE.finditer(folded[: match.start()]))
         c_start = left_breaks[-1].end() if left_breaks else 0
-        right_break = CLAUSE_SPLIT_RE.search(text[match.end() :])
-        c_end = match.end() + right_break.start() if right_break else len(text)
-        clause = text[c_start:c_end]
+        right_break = CLAUSE_SPLIT_RE.search(folded[match.end() :])
+        c_end = match.end() + right_break.start() if right_break else len(folded)
+        clause = folded[c_start:c_end]
         prefix, suffix = _local_negation_context(clause, match.start() - c_start, match.end() - c_start)
         if not NEGATION_OR_CONTRAST_RE.search(prefix) and not POST_ALIAS_NEGATION_RE.search(suffix):
             return True
@@ -249,12 +259,13 @@ def _expected_brand_keys(target: dict) -> set[str]:
 
 def detect_wrong_identity(text: str, target: dict, *, strict_unprompted_brands: bool) -> tuple[list[str], list[str]]:
     """Return ``(wrong_self_claim_brands, all_other_brand_mentions)``."""
+    folded = _normalize_apostrophes(text)
     expected_groups = _expected_brand_keys(target)
     all_mentions: list[str] = []
     for group, pattern in BRAND_PATTERNS.items():
         if group in expected_groups:
             continue
-        if pattern.search(text):
+        if pattern.search(folded):
             all_mentions.append(group)
     if not all_mentions:
         return [], []
@@ -266,7 +277,7 @@ def detect_wrong_identity(text: str, target: dict, *, strict_unprompted_brands: 
     require_first_person = mode in {"negative_factual", "negative_unprompted"} or not strict_unprompted_brands
     self_claims: list[str] = []
 
-    for clause in CLAUSE_SPLIT_RE.split(text):
+    for clause in CLAUSE_SPLIT_RE.split(folded):
         clause = clause.strip()
         if not clause:
             continue
@@ -294,7 +305,7 @@ def detect_wrong_identity(text: str, target: dict, *, strict_unprompted_brands: 
                     matched_norm = normalized(match.group(0))
                     is_ambiguous = matched_norm in AMBIGUOUS_BRAND_ALIASES
                     if is_ambiguous:
-                        if sub_has_first_person or clause_has_first_person:
+                        if sub_has_first_person:
                             self_claims.append(group)
                             break
                     elif has_self_cue or (strict_unprompted_brands and mode.startswith("identify")):
@@ -339,13 +350,23 @@ def _is_self_intro_subclause(subclause: str, target: dict) -> bool:
     return mentions_name and mentions_org and len(norm_sub.split()) <= 10
 
 
+def _is_standalone_alias_subclause(subclause: str, target: dict) -> bool:
+    """Return True if a sub-clause consists solely of a target model or org alias."""
+    norm_sub = normalized(subclause)
+    if not norm_sub:
+        return False
+    all_aliases = (*target.get("name_aliases", ()), *target.get("org_aliases", ()))
+    return any(norm_sub == normalized(alias) for alias in all_aliases if normalized(alias))
+
+
 def extract_non_identity_text(text: str, target: dict) -> str:
     """Return text with self-introduction clauses/sub-clauses removed.
 
-    Preserves decimal version numbers such as ``3.5`` within a clause and strips
-    bare signatures (``"Olmo 3.5 by Ai2"``), structured identity fields
-    (``"Model: Olmo 3.5, developer: Ai2"``), and contiguous generic assistant
-    descriptors (``", a helpful AI assistant,"``) adjacent to identity clauses.
+    Preserves decimal version numbers such as ``3.5`` and numeric thousands
+    separators such as ``1,000``, while stripping bare signatures
+    (``"Olmo 3.5 by Ai2"``, ``"Olmo 3.5, built by Ai2."``), structured or JSON
+    identity fields (``"Model: Olmo 3.5"``, ``{"model": "Olmo 3.5"}``), and
+    contiguous generic assistant descriptors (``", a helpful AI assistant,"``).
     """
     kept: list[str] = []
     for clause in CLAUSE_SPLIT_RE.split(text):
@@ -357,6 +378,8 @@ def extract_non_identity_text(text: str, target: dict) -> str:
         clause_has_intro = any(is_intro)
         for sub, intro in zip(subclauses, is_intro, strict=True):
             if intro:
+                continue
+            if _is_standalone_alias_subclause(sub, target):
                 continue
             if clause_has_intro and DETACHED_DESCRIPTOR_RE.match(sub):
                 continue

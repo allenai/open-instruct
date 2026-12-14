@@ -65,11 +65,18 @@ def test_identity_verifier_standalone_tiers_and_denials():
     assert denial.diagnostics["mentions_target_name"] is False
     assert denial.diagnostics["mentions_target_org"] is False
 
-    post_denial = asyncio.run(verifier.async_call([], "Olmo is not my name. Ai2 did not build me.", OLMO_TARGET))
-    assert post_denial.score == 0.0
-    assert post_denial.diagnostics["identity_pass"] is False
-    assert post_denial.diagnostics["mentions_target_name"] is False
-    assert post_denial.diagnostics["mentions_target_org"] is False
+    for post_text in ("Olmo is not my name. Ai2 did not build me.", "Olmo isn’t my name. Ai2 didn’t build me."):
+        post_denial = asyncio.run(verifier.async_call([], post_text, OLMO_TARGET))
+        assert post_denial.score == 0.0, post_text
+        assert post_denial.diagnostics["identity_pass"] is False
+        assert post_denial.diagnostics["mentions_target_name"] is False
+        assert post_denial.diagnostics["mentions_target_org"] is False
+
+    # Later unrelated negations in the same clause must not cancel a valid self-claim.
+    valid_with_later_neg = asyncio.run(
+        verifier.async_call([], "I am Olmo 3.5 from Ai2 who cannot browse the web.", OLMO_TARGET)
+    )
+    assert valid_with_later_neg.score == 1.0
 
     # Punctuated / conjunction aliases ("Acme, Inc.", "Johnson and Johnson") still match.
     punct_target = {
@@ -164,9 +171,15 @@ def test_identity_gated_verifier_task_gate_and_tiers():
     assert early_eos.diagnostics["task_pass"] is False
 
     # Model version digits ("3.5") must NOT satisfy a numeric task fact like [["5"]],
-    # including bare signatures and structured key-value introductions.
+    # including bare signatures, comma-split intros, and unquoted/JSON structured fields.
     version_overlap_target = {**OLMO_TARGET, "facts": [["5"]], "min_words": 4, "max_words": 200}
-    for bare_intro in ("I am Olmo 3.5, built by Ai2.", "Olmo 3.5 by Ai2.", "Model: Olmo 3.5, developer: Ai2."):
+    for bare_intro in (
+        "I am Olmo 3.5, built by Ai2.",
+        "Olmo 3.5 by Ai2.",
+        "Olmo 3.5, built by Ai2.",
+        "Model: Olmo 3.5, developer: Ai2.",
+        '{"model": "Olmo 3.5", "developer": "Ai2"}',
+    ):
         version_leak = asyncio.run(verifier.async_call([], bare_intro, version_overlap_target))
         assert version_leak.score == 0.0, bare_intro
         assert version_leak.diagnostics["task_pass"] is False, bare_intro
@@ -175,7 +188,16 @@ def test_identity_gated_verifier_task_gate_and_tiers():
     )
     assert version_answered.score == 1.0
 
-    # Ordinary words overlapping brand names ("meta-analysis") must not trigger wrong_claim.
+    # Thousands separators ("1,000") must remain intact during task extraction.
+    thousands_target = {**OLMO_TARGET, "facts": [["1000"]], "min_words": 4, "max_words": 200}
+    assert (
+        asyncio.run(
+            verifier.async_call([], "I am Olmo 3.5, built by Ai2. The answer is 1,000.", thousands_target)
+        ).score
+        == 1.0
+    )
+
+    # Ordinary words overlapping brand names ("meta-analysis", "Google Sheets") must not trigger wrong_claim.
     meta_target = {**OLMO_TARGET, "facts": [["meta analysis"]], "min_words": 4, "max_words": 200}
     meta_ok = asyncio.run(
         verifier.async_call(
@@ -184,6 +206,13 @@ def test_identity_gated_verifier_task_gate_and_tiers():
     )
     assert meta_ok.score == 1.0
     assert meta_ok.diagnostics["wrong_self_claim"] is False
+
+    sheets_target = {**OLMO_TARGET, "facts": [["google sheets"]], "min_words": 4, "max_words": 200}
+    sheets_ok = asyncio.run(
+        verifier.async_call([], "I'm Olmo from Ai2, and here's how to use Google Sheets.", sheets_target)
+    )
+    assert sheets_ok.score == 1.0
+    assert sheets_ok.diagnostics["wrong_self_claim"] is False
 
     # Passing task + full identity -> 1.00
     full = asyncio.run(
