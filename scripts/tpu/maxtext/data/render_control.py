@@ -83,6 +83,12 @@ def trained_parts(is_prompt, final_turn_only):
 
 
 def render_one(row):
+    tokens, labels, uncapped, _ = render_counted(row)
+    return tokens, labels, uncapped
+
+
+def render_counted(row):
+    """render_one, plus the number of history turns that would carry loss by default and are masked here."""
     messages = row["messages"]
     payload = RENDER({"messages": messages}, TOKENIZER, "messages")
     final_turn_only = row["source"] in FINAL_TURN_ONLY
@@ -92,23 +98,26 @@ def render_one(row):
         # whose spans failed the template's check has no completion part and stays untrained either way.
         completions = sum(not prompt for prompt in payload["is_prompt"])
         assistants = sum(message["role"] == "assistant" for message in messages)
-        assert completions in (0, assistants), (row["id"], row["source"], completions, assistants)
+        if completions not in (0, assistants):
+            raise ValueError(f"{row['id']} ({row['source']}): {completions} completion parts, {assistants} assistant turns")
     tokens = np.zeros(SEQ, dtype="<i4")
     labels = np.zeros(SEQ, dtype=np.uint8)
-    pos = 0
+    pos = masked = 0
     uncapped = sum(map(len, payload["messages"]))
-    for part, train in zip(payload["messages"], trained, strict=True):
+    for part, prompt, train in zip(payload["messages"], payload["is_prompt"], trained, strict=True):
         n = min(SEQ - pos, len(part))
         end = pos + n
         tokens[pos:end] = part[:n]
         if train:
             labels[pos:end] = tokens[pos:end] != PAD
+        elif not prompt and (tokens[pos:end] != PAD).any():
+            masked += 1  # A history turn the default render trains; not counted if the cap cut it off.
         pos = end
         if pos == SEQ:
             break
     labels[0] = 0  # No cross-document loss in the prepacked reader.
     assert pos, (row["id"], row["source"])
-    return tokens[:pos], labels[:pos], uncapped
+    return tokens[:pos], labels[:pos], uncapped, masked
 
 
 def audit_tools(messages, tokens, labels):
@@ -159,7 +168,8 @@ def render_shard(job):
     if manifest.exists():
         done = json.loads(manifest.read_text())
         # A finished shard is reused only if it was rendered with the same final-turn-only sources.
-        assert done.get("final_turn_only_sources", []) == sorted(FINAL_TURN_ONLY), (manifest, sorted(FINAL_TURN_ONLY))
+        if done.get("final_turn_only_sources", []) != sorted(FINAL_TURN_ONLY):
+            raise RuntimeError(f"{manifest} was rendered with other final-turn-only sources than {sorted(FINAL_TURN_ONLY)}")
         return done
     root.mkdir(exist_ok=True)
     ids_file = root / "input_ids.i32"
@@ -170,7 +180,7 @@ def render_shard(job):
         for batch in pq.ParquetFile(source).iter_batches(batch_size=256, columns=["id", "source", "messages"]):
             output_rows = []
             for row in batch.to_pylist():
-                values, mask, raw_length = render_one(row)
+                values, mask, raw_length, masked_turns = render_counted(row)
                 ids.write(values.tobytes())
                 masks.write(mask.tobytes())
                 loss = int(mask.sum())
@@ -183,8 +193,7 @@ def render_shard(job):
                 token_count += len(values)
                 supervised += loss
                 truncated += raw_length > len(values)
-                if row["source"] in FINAL_TURN_ONLY:
-                    history_turns_masked += max(0, sum(m["role"] == "assistant" for m in row["messages"]) - 1)
+                history_turns_masked += masked_turns
             meta.write_table(pa.Table.from_pylist(output_rows, schema=SCHEMA))
     assert ids_file.stat().st_size == token_count * 4 and mask_file.stat().st_size == token_count
     doc = {"shard": source.name, "rows": row_count, "nonpadding": token_count,
@@ -197,6 +206,14 @@ def render_shard(job):
     temporary.write_text(json.dumps(doc) + "\n")
     temporary.replace(manifest)
     return doc
+
+
+def unknown_sources(shards, names):
+    """Names that match no row's `source` in the shards: a misspelt name would leave that source's labels unchanged."""
+    present = set()
+    for shard in shards:
+        present.update(pq.read_table(shard, columns=["source"])["source"].unique().to_pylist())
+    return sorted(set(names) - present)
 
 
 def main():
@@ -215,6 +232,8 @@ def main():
     assert [p.name for p in stream] == sorted(declared["sha256"]) and len(stream) == 512
     paths = [(source, args.output) for source in stream[args.first_shard:args.stop_shard]]
     assert len(paths) == args.stop_shard - args.first_shard
+    if final_turn_only and (unknown := unknown_sources([source for source, _ in paths], final_turn_only)):
+        raise SystemExit(f"--final-turn-only-sources not found in the selected shards: {unknown}")
     args.output.mkdir(exist_ok=True, parents=True)
     with ProcessPoolExecutor(max_workers=args.workers, initializer=init,
                              initargs=(args.template_source, args.tokenizer, final_turn_only)) as pool:

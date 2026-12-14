@@ -75,12 +75,22 @@ def test_part_count_mismatch_raises(renderer, monkeypatch):
 
     renderer({"Wildchat"})
     monkeypatch.setattr(rc, "RENDER", merged)
-    with pytest.raises(AssertionError):
+    with pytest.raises(ValueError):
         rc.render_one({"id": "r", "source": "Wildchat", "messages": chat(2)})
 
 
+@pytest.mark.parametrize(("seq", "masked"), [(PART, 0), (PART + 1, 1), (100, 2)])
+def test_masked_count_skips_turns_cut_by_the_cap(renderer, monkeypatch, seq, masked):
+    monkeypatch.setattr(rc, "SEQ", seq)
+    renderer({"Wildchat"})
+    assert rc.render_counted({"id": "r", "source": "Wildchat", "messages": chat(3)})[3] == masked
+
+
 def write_shard(path):
-    rows = [{"id": "a", "source": "Wildchat", "messages": chat(3)}, {"id": "b", "source": "Toucan", "messages": chat(2)}]
+    rows = [
+        {"id": "a", "source": "Wildchat", "messages": chat(3)},
+        {"id": "b", "source": "Toucan", "messages": chat(2)},
+    ]
     pq.write_table(pa.Table.from_pylist(rows), path)
     for name in ("default", "masked", "out"):  # main() creates the output folder before rendering.
         (path.parent / name).mkdir()
@@ -105,5 +115,11 @@ def test_finished_shard_not_reused_with_other_sources(renderer, tmp_path):
     write_shard(source)
     rc.render_shard((source, tmp_path / "out"))
     renderer({"Wildchat"})
-    with pytest.raises(AssertionError):
+    with pytest.raises(RuntimeError):
         rc.render_shard((source, tmp_path / "out"))
+
+
+def test_unknown_sources(tmp_path):
+    source = tmp_path / "train-00000.parquet"
+    write_shard(source)
+    assert rc.unknown_sources([source], ["Wildchat", "WildChat", "Toucan"]) == ["WildChat"]
