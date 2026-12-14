@@ -1,6 +1,7 @@
 """Selection provenance survives the pinned recorder's metadata whitelist."""
 
 import copy
+import dataclasses
 import importlib
 import json
 from types import SimpleNamespace
@@ -118,3 +119,21 @@ def test_intact_judge_contract_cannot_pool_with_previous_extraction_contract(nat
         assert row["grading_policy"]["schema_version"] == version
         keys.append(row["input_key"])
     assert keys[0] != keys[1]
+
+
+def test_emoji_policy_and_penalty_change_the_record_identity(native, tmp_path):
+    args = arguments(tmp_path)
+    args.olmo_core = dataclasses.replace(
+        args.olmo_core, emoji_reward={"task_verifiers": {"test": 1.0}, "neutral_penalty": 0.5}
+    )
+    keys = []
+    for mode in ("neutral", "forbid"):
+        value = sample()
+        value.metadata["emoji_policy"] = {"mode": mode}
+        row = read_record(native.create_recorder(args), value)
+        assert row["grading_policy"]["emoji_reward"]["neutral_penalty"] == 0.5
+        assert row["emoji_policy"] == {"mode": mode}
+        keys.append(row["input_key"])
+    args.olmo_core = dataclasses.replace(args.olmo_core, emoji_reward=None)
+    keys.append(read_record(native.create_recorder(args), sample())["input_key"])
+    assert len(set(keys)) == 3

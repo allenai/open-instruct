@@ -507,6 +507,9 @@ class RunSpec:
                     validation.runtime_values({key: value})
                 else:
                     core_values: dict[str, Any] = {key: value}
+                    if key == "emoji_reward":
+                        # The full CoreConfig validates the cross-field requirement below.
+                        core_values["reward_final_answer_only"] = True
                     CoreConfig(**core_values)
             except InputError as error:
                 raise InputError(f"{origin}: {error}") from error

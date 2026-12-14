@@ -28,7 +28,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from open_instruct import logger_utils
-from open_instruct.miles.rewards import general_judge, grading, judge_registry, response_text
+from open_instruct.miles.rewards import emoji_reward, general_judge, grading, judge_registry, response_text
 
 logger = logger_utils.setup_logger(__name__)
 
@@ -381,10 +381,25 @@ def _validate_grading_context(core, registry, names):
                 raise ValueError(f"Verifier {name!r} requires reward_reasoning_mode=required for scope={policy.scope}")
 
 
+def _emoji_modifier(core, registry):
+    value = getattr(core, "emoji_reward", None)
+    if value is None:
+        return None
+    config = emoji_reward.Config(**value)
+    for name in config.task_verifiers:
+        if name not in registry:
+            raise ValueError(f"core.emoji_reward names an unregistered task verifier: {name!r}")
+        policy = getattr(registry, "grading_policies", {}).get(name) or grading.verifier_policy(registry[name])
+        if policy.objective not in ("answer", "composite"):
+            raise ValueError(f"core.emoji_reward needs an answer or composite task verifier: {name!r}")
+    return config
+
+
 def validate_registry(args):
     """Resolve trusted factories and reject incompatible contracts before workers start."""
     registry = _registry(args.olmo_core.reward_config)
     _validate_grading_context(args.olmo_core, registry, registry)
+    _emoji_modifier(args.olmo_core, registry)
     return registry
 
 
@@ -458,6 +473,10 @@ async def _score(args, sample, *, omit_failures=False, failure_policy="raise"):
     metadata = sample.metadata
     if not isinstance(metadata, dict) or not isinstance(metadata.get("verifiers"), list) or not metadata["verifiers"]:
         raise ValueError("Each sample requires nonempty metadata.verifiers")
+    modifier = _emoji_modifier(args.olmo_core, registry)
+    emoji_policy = (
+        emoji_reward.resolve_policy(modifier, metadata.get("emoji_policy")) if modifier is not None else None
+    )
     metadata.pop("reward_omission", None)
     weighted_specs = []
     for spec in metadata["verifiers"]:
@@ -620,6 +639,9 @@ async def _score(args, sample, *, omit_failures=False, failure_policy="raise"):
         if not isinstance(diagnostics, dict):
             diagnostics = {"kind": "adapter", "status": "completed"}
         metadata.setdefault("verifier_diagnostics", {})[name] = diagnostics
+    if modifier is not None:
+        emoji_reward.adjust_components(modifier, parts, metadata, components, emoji_policy)
+        total = sum(component["weight"] * component["score"] for component in components)
     total = _finite(total, "combined reward")
     metadata["reward_components"] = components
     return total

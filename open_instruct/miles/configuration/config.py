@@ -21,6 +21,7 @@ from open_instruct.miles.configuration import (
 )
 from open_instruct.miles.configuration import options as cli_options
 from open_instruct.miles.errors import InputError
+from open_instruct.miles.rewards import emoji_reward
 
 # Core attention backends the startup preflight exercises before loading the policy.
 PREFLIGHT_ATTENTION_BACKENDS = ("torch", "flash_2", "flash_3", "flash_4")
@@ -49,6 +50,7 @@ class CoreConfig:
     reward_final_answer_only: bool = False
     # Only used by final-answer grading. Non-thinking runs must opt into none.
     reward_reasoning_mode: str = "required"
+    emoji_reward: dict[str, Any] | None = None
     exclude_ungraded: bool = True
     max_run_seconds: float | None = None
     max_run_final: bool = False
@@ -160,6 +162,11 @@ class CoreConfig:
 
     def __post_init__(self):
         validation.choice(self.reward_reasoning_mode, "core.reward_reasoning_mode", ("required", "none"))
+        if self.emoji_reward is not None:
+            if self.reward_final_answer_only is not True:
+                raise InputError("core.emoji_reward requires core.reward_final_answer_only=true")
+            modifier = emoji_reward.Config.from_mapping(self.emoji_reward)
+            object.__setattr__(self, "emoji_reward", dataclasses.asdict(modifier))
         validation.boolean(self.prompt_replay_enabled, "core.prompt_replay_enabled")
         validation.boolean(self.prompt_replay_answer_probe, "core.prompt_replay_answer_probe")
         validation.number(self.prompt_replay_fraction, "core.prompt_replay_fraction", maximum=1)
@@ -862,10 +869,16 @@ class RunConfig:
                 "refresh qualification requires rollout_top_k=-1", constraints.Category.NOT_VALIDATED
             )
 
+    def _core_values(self):
+        values = dataclasses.asdict(self.core)
+        if self.core.emoji_reward is None:
+            values.pop("emoji_reward")
+        return values
+
     def arguments(self) -> list[str]:
         """Compile without importing CUDA, MILES, Core, or downloading models."""
         self.validate()
-        core = dataclasses.asdict(self.core)
+        core = self._core_values()
         if not self.core.expert_balanced_packing:
             # Preserve the pre-feature native argv when scheduling is disabled.
             core.pop("expert_balanced_packing")
@@ -899,7 +912,7 @@ class RunConfig:
             "throughput": throughput.report(options, self.core),
             "inference_profile": self.inference_profile,
             "runtime_validated": False,
-            "core": dataclasses.asdict(self.core),
+            "core": self._core_values(),
             "miles": options,
             "shape": {
                 "placement": "colocated (resident trainer)" if options.get("colocate", False) else "disaggregated",

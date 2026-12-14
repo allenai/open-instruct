@@ -278,7 +278,7 @@ class Selection:
         task = inference_records.task_identity(metadata, sample.prompt)["task_key"]
         tokens = metadata.get("run_prompt_token_ids_sha256")
         base = inference_records.sha256({"task": task, "tokens": tokens, "protocol": self.protocol_sha256})
-        return recording.grading_input_key(base, self.grading_policy)
+        return recording.grading_input_key(base, self.grading_policy, emoji_policy=metadata.get("emoji_policy"))
 
     def keep(self, group):
         domain = self.excluded.get(self.input_key(group[0]))
