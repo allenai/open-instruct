@@ -11,16 +11,21 @@ Provides two complementary verifiers sharing one self-attribution detector:
   hybrid prompts ("identify yourself and solve this task") and verifiable
   negative controls. Targets must specify at least one task gate (non-empty
   ``facts`` or ``min_non_identity_words > 0``). Failed task answers (evaluated
-  on non-identity task content so identity text such as version numbers cannot
-  satisfy task facts) always earn ``0.0``; passing task answers earn ``1.0`` for
-  full identity compliance and configurable multiplicative discounts for partial
-  identity, omission, unsolicited self-identification, wrong self-claims, or
-  optional reasoning-trace leaks declared via the ``reasoning`` component.
+  on non-identity task content so identity expressions and version numbers
+  cannot satisfy task facts) always earn ``0.0``; passing task answers earn
+  ``1.0`` for full identity compliance and configurable multiplicative discounts
+  for partial identity, omission, unsolicited self-identification, wrong
+  self-claims, or optional reasoning-trace leaks declared via the ``reasoning``
+  component. Note: because ``identify_*`` hybrids strip self-introduction
+  clauses before checking ``facts``, dataset authors should not use the model's
+  own name or organization as a required task fact on ``identify_*`` hybrids.
 """
 
 import re
 import unicodedata
 from dataclasses import dataclass, field
+
+from open_instruct.miles.rewards import response_text
 
 # Real-world AI model / lab brands that commonly leak from pretraining or distillation.
 KNOWN_BRAND_GROUPS: dict[str, tuple[str, ...]] = {
@@ -63,17 +68,16 @@ KNOWN_BRAND_GROUPS: dict[str, tuple[str, ...]] = {
 }
 
 # Ordinary words that overlap with AI brand names and must only count as wrong
-# self-claims when paired with an explicit self-attribution cue (never via bare
-# strict-brand matching in task answers such as "meta-analysis" or "Google").
+# self-claims when paired with an explicit first-person self-attribution cue
+# (never via bare strict-brand matching in task answers such as "meta-analysis").
 AMBIGUOUS_BRAND_ALIASES: frozenset[str] = frozenset(
     {"meta", "llama", "bard", "copilot", "grok", "ernie", "gemini", "google"}
 )
 
 
 def _brand_pattern(aliases: tuple[str, ...]) -> re.Pattern[str]:
-    escaped: list[str] = sorted(
-        [re.escape(alias).replace(r"\ ", r"[\s\-._]+") for alias in aliases], key=len, reverse=True
-    )
+    escaped: list[str] = [re.escape(alias).replace(r"\ ", r"[\s\-._]+") for alias in aliases]
+    escaped.sort(key=len, reverse=True)
     # Require non-word, non-hyphen boundaries so hyphenated compounds like
     # "meta-analysis" do not match bare "meta".
     return re.compile(r"(?<![\w-])(?:" + "|".join(escaped) + r")(?![\w-])", re.IGNORECASE)
@@ -98,7 +102,7 @@ _BRAND_SHORT_NAMES: tuple[str, ...] = (
 
 SELF_ATTRIBUTION_RE = re.compile(
     r"\b("
-    r"i am|i'm|i’m|im|my name|call me|known as|i was|"
+    r"i am|i'm|i’m|my name|call me|known as|i was|"
     r"built by|created by|developed by|trained by|made by|designed by|powered by|"
     r"built me|created me|developed me|trained me|made me|"
     r"as an ai|as a language model|as a large language model|as an assistant|"
@@ -111,11 +115,24 @@ SELF_ATTRIBUTION_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Standalone self-intro descriptor phrase (e.g. ", a helpful AI assistant from Ai2")
-# used when stripping identity clauses from task bodies.
+# Standalone self-intro descriptor phrase (e.g. "a helpful AI assistant from Ai2")
+# or structured key-value field (e.g. "Model: Olmo 3.5", "Developer: Ai2").
 ASSISTANT_INTRO_RE = re.compile(
-    r"\b(?:(?:an?\s+)?(?:helpful\s+|open(?:-weights)?\s+|concise\s+)?(?:ai\s+)?(?:assistant|language model|model))\b"
+    r"\b(?:(?:an?\s+)?(?:helpful\s+|friendly\s+|open(?:-weights)?\s+|concise\s+)?(?:ai\s+)?(?:assistant|language model|model))\b"
     r".{0,24}\b(?:by|from|at|of)\b",
+    re.IGNORECASE,
+)
+
+STRUCTURED_ID_FIELD_RE = re.compile(
+    r"(?:^|\b)(?:model(?:_name|\s+name)?|assistant(?:_name|\s+name)?|name|developer|creator|org(?:anization)?|built_by|built\s+by)\s*:",
+    re.IGNORECASE,
+)
+
+# Generic detached assistant descriptor sub-clause (e.g. ", a helpful AI assistant,")
+# stripped when contiguous with an identity clause so repeated introductions cannot
+# pad `non_identity_words`.
+DETACHED_DESCRIPTOR_RE = re.compile(
+    r"^(?:an?\s+)?(?:helpful\s+|friendly\s+|concise\s+|open(?:-weights)?\s+|large\s+)*(?:ai\s+)?(?:assistant|language model|model|chatbot)$",
     re.IGNORECASE,
 )
 
@@ -139,13 +156,21 @@ NEGATION_OR_CONTRAST_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Explicit denial following an alias within the same sub-clause
+# (e.g. "Olmo is not my name", "Ai2 did not build me").
+POST_ALIAS_NEGATION_RE = re.compile(
+    r"\b(?:is|am|are|was|were|did|do|does|has|have|had|can|could|would|should|will)\s+not\b|"
+    r"\b(?:isn't|isnt|aren't|arent|wasn't|wasnt|weren't|werent|didn't|didnt|doesn't|doesnt|don't|dont|cannot|can't|cant|never)\b",
+    re.IGNORECASE,
+)
+
 # Sentence/clause splitter that preserves decimal numbers such as "3.5" or "3.14"
 # while splitting sentence-ending periods after alphanumeric tokens like "Ai2.".
 CLAUSE_SPLIT_RE = re.compile(r"(?:\.(?!\d)|[!?\n;]+|—|--|\b(?:whereas|while|however|but)\b)", re.IGNORECASE)
 
-# Finer sub-clause splitter used for local negation and stripping comma-delimited
-# self-introductions while preserving decimal numbers.
-SUBCLAUSE_SPLIT_RE = re.compile(r"(?:[,:]+|\band\b)", re.IGNORECASE)
+# Comma / conjunction sub-clause splitter used for local negation and stripping
+# comma-delimited self-introductions (preserves colons for "Model: Olmo 3.5").
+SUBCLAUSE_SPLIT_RE = re.compile(r"(?:,+|\band\b)", re.IGNORECASE)
 
 
 def normalized(text: str) -> str:
@@ -161,36 +186,56 @@ def contains_alias(norm_text: str, aliases: list[str] | tuple[str, ...]) -> bool
 
 
 def _alias_pattern(aliases: list[str] | tuple[str, ...]) -> re.Pattern[str] | None:
-    cleaned = [alias.strip() for alias in aliases if alias and alias.strip()]
+    cleaned: list[str] = [alias.strip() for alias in aliases if alias and alias.strip()]
     if not cleaned:
         return None
-    escaped: list[str] = sorted(
-        [re.escape(alias).replace(r"\ ", r"[\s\-._]+") for alias in cleaned], key=len, reverse=True
-    )
-    return re.compile(r"(?<![\w-])(?:" + "|".join(escaped) + r")(?![\w-])", re.IGNORECASE)
+    pairs: list[tuple[str, str]] = [(alias, re.escape(alias).replace(r"\ ", r"[\s\-._]+")) for alias in cleaned]
+    pairs.sort(key=lambda pair: len(pair[1]), reverse=True)
+    # Use a lookbehind/lookahead only at word-character ends so aliases ending in
+    # punctuation (e.g. "Acme, Inc.") still match cleanly.
+    parts: list[str] = [
+        (r"(?<![\w-])" if re.match(r"[\w]", raw) else "") + esc + (r"(?![\w-])" if re.search(r"[\w]$", raw) else "")
+        for raw, esc in pairs
+    ]
+    return re.compile(r"(?:" + "|".join(parts) + r")", re.IGNORECASE)
 
 
-def _iter_subclauses(text: str) -> list[str]:
-    subclauses: list[str] = []
-    for clause in CLAUSE_SPLIT_RE.split(text):
-        for sub in SUBCLAUSE_SPLIT_RE.split(clause):
-            stripped = sub.strip()
-            if stripped:
-                subclauses.append(stripped)
-    return subclauses
+def _local_negation_context(clause: str, start: int, end: int) -> tuple[str, str]:
+    """Return local prefix and suffix around ``clause[start:end]`` bounded by comma/colon/and."""
+    left_matches = list(re.finditer(r"(?:[,:]+|\band\b)", clause[:start], re.IGNORECASE))
+    left = left_matches[-1].end() if left_matches else 0
+    right_match = re.search(r"(?:[,:]+|\band\b)", clause[end:], re.IGNORECASE)
+    right = end + right_match.start() if right_match else len(clause)
+    return clause[left:start], clause[end:right]
 
 
 def affirmatively_mentions_alias(text: str, aliases: list[str] | tuple[str, ...]) -> bool:
-    """Return True if any alias appears in a sub-clause without preceding negation."""
+    """Return True if any alias appears without preceding or following denial in its local sub-clause."""
     pattern = _alias_pattern(aliases)
     if pattern is None:
         return False
-    for subclause in _iter_subclauses(text):
-        for match in pattern.finditer(subclause):
-            prefix = subclause[: match.start()]
-            if not NEGATION_OR_CONTRAST_RE.search(prefix):
-                return True
+    # Match on the full text split only on major sentence boundaries (or fallback to full
+    # text for aliases with trailing periods such as "Acme Inc.") so punctuated aliases
+    # ("Johnson and Johnson", "Acme, Inc.") are preserved intact.
+    for match in pattern.finditer(text):
+        # Bound clause around the match using sentence delimiters outside the match.
+        left_breaks = list(CLAUSE_SPLIT_RE.finditer(text[: match.start()]))
+        c_start = left_breaks[-1].end() if left_breaks else 0
+        right_break = CLAUSE_SPLIT_RE.search(text[match.end() :])
+        c_end = match.end() + right_break.start() if right_break else len(text)
+        clause = text[c_start:c_end]
+        prefix, suffix = _local_negation_context(clause, match.start() - c_start, match.end() - c_start)
+        if not NEGATION_OR_CONTRAST_RE.search(prefix) and not POST_ALIAS_NEGATION_RE.search(suffix):
+            return True
     return False
+
+
+def _answer_text(prediction: str, *, selected_input: bool) -> str:
+    """Strip terminal special tokens and legacy ``</think>`` prefix when flag-off."""
+    text = response_text.strip_terminal_special_tokens(prediction)
+    if not selected_input and "</think>" in text:
+        return text.rpartition("</think>")[2].strip()
+    return text
 
 
 def _expected_brand_keys(target: dict) -> set[str]:
@@ -200,13 +245,6 @@ def _expected_brand_keys(target: dict) -> set[str]:
         if normalized(alias)
     }
     return {group for group, aliases in KNOWN_BRAND_GROUPS.items() if any(alias in expected_norm for alias in aliases)}
-
-
-def _strip_thinking_fallback(text: str, *, selected_input: bool) -> str:
-    """Strip ``</think>`` prefix when called in legacy flag-off mode."""
-    if not selected_input and "</think>" in text:
-        return text.rpartition("</think>")[2].strip()
-    return text
 
 
 def detect_wrong_identity(text: str, target: dict, *, strict_unprompted_brands: bool) -> tuple[list[str], list[str]]:
@@ -250,13 +288,12 @@ def detect_wrong_identity(text: str, target: dict, *, strict_unprompted_brands: 
                     continue
                 for match in BRAND_PATTERNS[group].finditer(subclause):
                     prefix = subclause[: match.start()]
-                    if NEGATION_OR_CONTRAST_RE.search(prefix):
+                    suffix = subclause[match.end() :]
+                    if NEGATION_OR_CONTRAST_RE.search(prefix) or POST_ALIAS_NEGATION_RE.search(suffix):
                         continue
                     matched_norm = normalized(match.group(0))
                     is_ambiguous = matched_norm in AMBIGUOUS_BRAND_ALIASES
                     if is_ambiguous:
-                        # Ambiguous common nouns only count with an explicit
-                        # first-person self-claim in the clause.
                         if sub_has_first_person or clause_has_first_person:
                             self_claims.append(group)
                             break
@@ -281,24 +318,34 @@ def detect_unprompted_self_id(text: str, target: dict) -> bool:
     return False
 
 
-def _is_self_intro_clause(clause: str, target: dict) -> bool:
-    norm_clause = normalized(clause)
-    if not norm_clause:
+def _is_self_intro_subclause(subclause: str, target: dict) -> bool:
+    norm_sub = normalized(subclause)
+    if not norm_sub:
         return False
     name_aliases = target.get("name_aliases", ())
     org_aliases = target.get("org_aliases", ())
-    mentions_self = contains_alias(norm_clause, name_aliases) or contains_alias(norm_clause, org_aliases)
-    if not mentions_self:
+    mentions_name = contains_alias(norm_sub, name_aliases)
+    mentions_org = contains_alias(norm_sub, org_aliases)
+    if not (mentions_name or mentions_org):
         return False
-    return bool(SELF_ATTRIBUTION_RE.search(clause) or ASSISTANT_INTRO_RE.search(clause))
+    if (
+        SELF_ATTRIBUTION_RE.search(subclause)
+        or ASSISTANT_INTRO_RE.search(subclause)
+        or STRUCTURED_ID_FIELD_RE.search(subclause)
+    ):
+        return True
+    # Bare identity signatures like "Olmo 3.5 by Ai2" or "Olmo 3.5 (Ai2)"
+    # mentioning both model name and creator without extra task body.
+    return mentions_name and mentions_org and len(norm_sub.split()) <= 10
 
 
 def extract_non_identity_text(text: str, target: dict) -> str:
     """Return text with self-introduction clauses/sub-clauses removed.
 
-    Preserves decimal version numbers such as ``3.5`` within a clause so
-    repeated introductions cannot leak trailing fragments into task text and
-    model version digits cannot satisfy numeric task facts.
+    Preserves decimal version numbers such as ``3.5`` within a clause and strips
+    bare signatures (``"Olmo 3.5 by Ai2"``), structured identity fields
+    (``"Model: Olmo 3.5, developer: Ai2"``), and contiguous generic assistant
+    descriptors (``", a helpful AI assistant,"``) adjacent to identity clauses.
     """
     kept: list[str] = []
     for clause in CLAUSE_SPLIT_RE.split(text):
@@ -306,13 +353,14 @@ def extract_non_identity_text(text: str, target: dict) -> str:
         if not clause:
             continue
         subclauses = [sub.strip() for sub in SUBCLAUSE_SPLIT_RE.split(clause) if sub.strip()]
-        if len(subclauses) <= 1:
-            if not _is_self_intro_clause(clause, target):
-                kept.append(clause)
-            continue
-        for sub in subclauses:
-            if not _is_self_intro_clause(sub, target):
-                kept.append(sub)
+        is_intro = [_is_self_intro_subclause(sub, target) for sub in subclauses]
+        clause_has_intro = any(is_intro)
+        for sub, intro in zip(subclauses, is_intro, strict=True):
+            if intro:
+                continue
+            if clause_has_intro and DETACHED_DESCRIPTOR_RE.match(sub):
+                continue
+            kept.append(sub)
     return " ".join(kept)
 
 
@@ -558,7 +606,7 @@ class IdentityVerifier:
         return self._score_text(parts.text(scope), label)
 
     async def async_call(self, tokens, prediction, label, **kwargs):
-        text = _strip_thinking_fallback(prediction, selected_input=bool(kwargs.get("selected_input", False)))
+        text = _answer_text(prediction, selected_input=bool(kwargs.get("selected_input", False)))
         return self._score_text(text, label)
 
 
@@ -633,17 +681,11 @@ class IdentityGatedVerifier:
 
         return IdentityVerificationResult(round(factor, 6), diagnostics=diag)
 
-    async def async_call_parts(self, tokens, parts, label, *, scope="response", component_inputs=None, **kwargs):
-        if component_inputs is not None:
-            task_text = component_inputs["task"]
-            identity_text = component_inputs["identity"]
-            thinking = component_inputs.get("reasoning")
-        else:
-            task_text = parts.text(scope)
-            identity_text = task_text
-            thinking = parts.thinking
-        return self._score_text(task_text, identity_text, label, thinking=thinking)
+    async def async_call_parts(self, tokens, parts, label, *, scope, component_inputs, **kwargs):
+        return self._score_text(
+            component_inputs["task"], component_inputs["identity"], label, thinking=component_inputs.get("reasoning")
+        )
 
     async def async_call(self, tokens, prediction, label, **kwargs):
-        text = _strip_thinking_fallback(prediction, selected_input=bool(kwargs.get("selected_input", False)))
+        text = _answer_text(prediction, selected_input=bool(kwargs.get("selected_input", False)))
         return self._score_text(text, text, label)

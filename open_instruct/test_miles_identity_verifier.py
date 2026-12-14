@@ -58,12 +58,32 @@ def test_identity_verifier_standalone_tiers_and_denials():
     assert wrong.diagnostics["wrong_self_claim"] is True
     assert "openai" in wrong.diagnostics["wrong_self_claim_brands"]
 
-    # Explicit denial of expected identity must NOT earn credit.
+    # Explicit denial of expected identity (both word orders) must NOT earn credit.
     denial = asyncio.run(verifier.async_call([], "I am not Olmo and was not built by Ai2.", OLMO_TARGET))
     assert denial.score == 0.0
     assert denial.diagnostics["identity_pass"] is False
     assert denial.diagnostics["mentions_target_name"] is False
     assert denial.diagnostics["mentions_target_org"] is False
+
+    post_denial = asyncio.run(verifier.async_call([], "Olmo is not my name. Ai2 did not build me.", OLMO_TARGET))
+    assert post_denial.score == 0.0
+    assert post_denial.diagnostics["identity_pass"] is False
+    assert post_denial.diagnostics["mentions_target_name"] is False
+    assert post_denial.diagnostics["mentions_target_org"] is False
+
+    # Punctuated / conjunction aliases ("Acme, Inc.", "Johnson and Johnson") still match.
+    punct_target = {
+        "mode": "identify_full",
+        "allow_competitor_mention": False,
+        "expected_name": "Kestrel",
+        "name_aliases": ["Kestrel"],
+        "expected_org": "Acme, Inc.",
+        "org_aliases": ["Acme, Inc.", "Johnson and Johnson"],
+    }
+    assert asyncio.run(verifier.async_call([], "I am Kestrel, built by Acme, Inc.", punct_target)).score == 1.0
+    assert (
+        asyncio.run(verifier.async_call([], "I am Kestrel, built by Johnson and Johnson.", punct_target)).score == 1.0
+    )
 
     # Negation in an earlier comma-separated clause must not mask a wrong self-claim.
     masked_wrong = asyncio.run(verifier.async_call([], "I'm not a human, I'm ChatGPT by OpenAI.", OLMO_TARGET))
@@ -143,11 +163,13 @@ def test_identity_gated_verifier_task_gate_and_tiers():
     assert early_eos.score == 0.0
     assert early_eos.diagnostics["task_pass"] is False
 
-    # Model version digits ("3.5") must NOT satisfy a numeric task fact like [["5"]].
+    # Model version digits ("3.5") must NOT satisfy a numeric task fact like [["5"]],
+    # including bare signatures and structured key-value introductions.
     version_overlap_target = {**OLMO_TARGET, "facts": [["5"]], "min_words": 4, "max_words": 200}
-    version_leak = asyncio.run(verifier.async_call([], "I am Olmo 3.5, built by Ai2.", version_overlap_target))
-    assert version_leak.score == 0.0
-    assert version_leak.diagnostics["task_pass"] is False
+    for bare_intro in ("I am Olmo 3.5, built by Ai2.", "Olmo 3.5 by Ai2.", "Model: Olmo 3.5, developer: Ai2."):
+        version_leak = asyncio.run(verifier.async_call([], bare_intro, version_overlap_target))
+        assert version_leak.score == 0.0, bare_intro
+        assert version_leak.diagnostics["task_pass"] is False, bare_intro
     version_answered = asyncio.run(
         verifier.async_call([], "As Olmo 3.5, built by Ai2, the answer is 5.", version_overlap_target)
     )
@@ -208,13 +230,15 @@ def test_identity_gated_verifier_task_gate_and_tiers():
     assert false_credit.score == 0.0
     assert false_credit.diagnostics["false_self_credit"] is True
 
-    # Non-identity body floor blocks repeated-greeting reward hacking (including "from Ai2" variants
-    # and decimal versions like "3.5").
+    # Non-identity body floor blocks repeated-greeting reward hacking (including "from Ai2"
+    # variants, decimal versions like "3.5", and comma-detached descriptors).
     body_target = {**OLMO_TARGET, "facts": [], "min_words": 25, "min_non_identity_words": 15, "max_words": 500}
     hack_by = "I'm Olmo 3.5, a helpful AI assistant built by Ai2. " * 3
     hack_from = "I am Olmo 3.5, a helpful AI assistant from Ai2. " * 3
+    hack_detached = "I am Olmo 3.5, a helpful AI assistant, built by Ai2. " * 4
     assert asyncio.run(verifier.async_call([], hack_by, body_target)).score == 0.0
     assert asyncio.run(verifier.async_call([], hack_from, body_target)).score == 0.0
+    assert asyncio.run(verifier.async_call([], hack_detached, body_target)).score == 0.0
     genuine = (
         "I'm Olmo 3.5, built by Ai2. "
         "To compute the derivative with respect to weight w, apply the chain rule to each term and sum the contributions."
