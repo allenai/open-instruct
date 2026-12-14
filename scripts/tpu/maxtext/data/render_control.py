@@ -4,6 +4,9 @@ Every assistant turn is trained by default. `--final-turn-only-sources` names so
 last assistant turn; earlier assistant turns stay in the sequence as untrained context. Use it for chat sources whose
 history turns carry no reasoning: trained, they render as an empty think block and teach the model to skip reasoning
 (https://github.com/allenai/open-instruct/issues/2357). Token ids are the same either way; only labels change.
+
+The exact file the C16-C18 builds ran (sha256 7c4da7fc...) is this path at commit aa0a2ebca. Later edits add only the
+opt-in path above; with no flag the render and its receipts are unchanged.
 """
 import argparse
 from collections.abc import Mapping
@@ -17,7 +20,7 @@ import re
 
 import numpy as np
 import pyarrow as pa
-import pyarrow.parquet as pq
+from pyarrow import parquet as pq
 from transformers import AutoTokenizer
 
 SEQ = 65_536
@@ -233,7 +236,7 @@ def main():
     paths = [(source, args.output) for source in stream[args.first_shard:args.stop_shard]]
     assert len(paths) == args.stop_shard - args.first_shard
     if final_turn_only and (unknown := unknown_sources([source for source, _ in paths], final_turn_only)):
-        raise SystemExit(f"--final-turn-only-sources not found in the selected shards: {unknown}")
+        raise SystemExit(f"--final-turn-only-sources not found in shards {args.first_shard}-{args.stop_shard}: {unknown}")
     args.output.mkdir(exist_ok=True, parents=True)
     with ProcessPoolExecutor(max_workers=args.workers, initializer=init,
                              initargs=(args.template_source, args.tokenizer, final_turn_only)) as pool:

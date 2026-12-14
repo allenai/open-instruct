@@ -5,8 +5,8 @@ import os
 import sys
 
 import pyarrow as pa
-import pyarrow.parquet as pq
 import pytest
+from pyarrow import parquet as pq
 
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
