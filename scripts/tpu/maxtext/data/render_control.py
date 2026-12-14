@@ -1,4 +1,10 @@
-"""Render the frozen C16 message shards with the pinned Small TPU SFT template."""
+"""Render the frozen C16 message shards with the pinned Small TPU SFT template.
+
+Every assistant turn is trained by default. `--final-turn-only-sources` names sources whose rows train only their
+last assistant turn; earlier assistant turns stay in the sequence as untrained context. Use it for chat sources whose
+history turns carry no reasoning: trained, they render as an empty think block and teach the model to skip reasoning
+(https://github.com/allenai/open-instruct/issues/2357). Token ids are the same either way; only labels change.
+"""
 import argparse
 from collections.abc import Mapping
 import ast
@@ -23,6 +29,7 @@ SCHEMA = pa.schema([("id", pa.string()), ("source", pa.string()), ("offset", pa.
                     ("tool_call_loss", pa.int32()), ("tool_result_masked", pa.int32()),
                     ("tool_result_loss", pa.int32()), ("tool_attribution_unresolved", pa.bool_())])
 TOKENIZER, RENDER, PAD = None, None, None
+FINAL_TURN_ONLY = frozenset()
 ROLE = re.compile(r"<\|im_start\|>(system|user|assistant|environment|tool)\n")
 PR = re.compile(r"<pr_description>(.*?)</pr_description>", re.S | re.I)
 TERMINAL = re.compile(r"Task Description:\s*(.*?)(?:\n\s*Current terminal state:|\Z)", re.S)
@@ -33,8 +40,9 @@ def sha(path):
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def init(template_path, tokenizer_path):
-    global TOKENIZER, RENDER, PAD
+def init(template_path, tokenizer_path, final_turn_only_sources=()):
+    global TOKENIZER, RENDER, PAD, FINAL_TURN_ONLY
+    FINAL_TURN_ONLY = frozenset(final_turn_only_sources)
     assert sha(template_path) == INPUT_UTILS_SHA256
     assert sha(tokenizer_path / "tokenizer.json") == TOKENIZER_SHA256
     assert sha(tokenizer_path / "chat_template.jinja") == TEMPLATE_SHA256
@@ -65,18 +73,35 @@ def prompt_hash(messages):
     return hashlib.sha256(normalized.encode()).hexdigest()
 
 
+def trained_parts(is_prompt, final_turn_only):
+    """Which rendered parts carry loss: every completion part, or only the last one when `final_turn_only`."""
+    trained = [not prompt for prompt in is_prompt]
+    if final_turn_only and any(trained):
+        last = len(trained) - 1 - trained[::-1].index(True)
+        trained = [index == last for index in range(len(trained))]
+    return trained
+
+
 def render_one(row):
     messages = row["messages"]
     payload = RENDER({"messages": messages}, TOKENIZER, "messages")
+    final_turn_only = row["source"] in FINAL_TURN_ONLY
+    trained = trained_parts(payload["is_prompt"], final_turn_only)
+    if final_turn_only:
+        # Prefix labels give one completion part per assistant turn, so the last part is the final turn. A row
+        # whose spans failed the template's check has no completion part and stays untrained either way.
+        completions = sum(not prompt for prompt in payload["is_prompt"])
+        assistants = sum(message["role"] == "assistant" for message in messages)
+        assert completions in (0, assistants), (row["id"], row["source"], completions, assistants)
     tokens = np.zeros(SEQ, dtype="<i4")
     labels = np.zeros(SEQ, dtype=np.uint8)
     pos = 0
     uncapped = sum(map(len, payload["messages"]))
-    for part, prompt in zip(payload["messages"], payload["is_prompt"], strict=True):
+    for part, train in zip(payload["messages"], trained, strict=True):
         n = min(SEQ - pos, len(part))
         end = pos + n
         tokens[pos:end] = part[:n]
-        if not prompt:
+        if train:
             labels[pos:end] = tokens[pos:end] != PAD
         pos = end
         if pos == SEQ:
@@ -132,12 +157,15 @@ def render_shard(job):
     root = output / source.stem
     manifest = root / "COMPLETE.json"
     if manifest.exists():
-        return json.loads(manifest.read_text())
+        done = json.loads(manifest.read_text())
+        # A finished shard is reused only if it was rendered with the same final-turn-only sources.
+        assert done.get("final_turn_only_sources", []) == sorted(FINAL_TURN_ONLY), (manifest, sorted(FINAL_TURN_ONLY))
+        return done
     root.mkdir(exist_ok=True)
     ids_file = root / "input_ids.i32"
     mask_file = root / "label_mask.u8"
     rows_file = root / "rows.parquet"
-    token_count = supervised = row_count = truncated = 0
+    token_count = supervised = row_count = truncated = history_turns_masked = 0
     with ids_file.open("wb") as ids, mask_file.open("wb") as masks, pq.ParquetWriter(rows_file, SCHEMA) as meta:
         for batch in pq.ParquetFile(source).iter_batches(batch_size=256, columns=["id", "source", "messages"]):
             output_rows = []
@@ -155,11 +183,16 @@ def render_shard(job):
                 token_count += len(values)
                 supervised += loss
                 truncated += raw_length > len(values)
+                if row["source"] in FINAL_TURN_ONLY:
+                    history_turns_masked += max(0, sum(m["role"] == "assistant" for m in row["messages"]) - 1)
             meta.write_table(pa.Table.from_pylist(output_rows, schema=SCHEMA))
     assert ids_file.stat().st_size == token_count * 4 and mask_file.stat().st_size == token_count
     doc = {"shard": source.name, "rows": row_count, "nonpadding": token_count,
            "supervised": supervised, "truncated": truncated, "rows_sha256": sha(rows_file),
            "input_sha256": sha(ids_file), "mask_sha256": sha(mask_file)}
+    if FINAL_TURN_ONLY:  # The default render's receipt stays byte-identical to the C16-C18 builds'.
+        doc["final_turn_only_sources"] = sorted(FINAL_TURN_ONLY)
+        doc["history_turns_masked"] = history_turns_masked
     temporary = manifest.with_suffix(".tmp")
     temporary.write_text(json.dumps(doc) + "\n")
     temporary.replace(manifest)
@@ -173,7 +206,10 @@ def main():
     parser.add_argument("--workers", type=int, required=True)
     parser.add_argument("--first-shard", type=int, default=0)
     parser.add_argument("--stop-shard", type=int, default=320)
+    parser.add_argument("--final-turn-only-sources", default="",
+                        help="Comma-separated `source` values whose rows train only their last assistant turn.")
     args = parser.parse_args()
+    final_turn_only = sorted({s.strip() for s in args.final_turn_only_sources.split(",") if s.strip()})
     stream = sorted(args.stream.glob("*.parquet"))
     declared = json.loads((args.stream / "MANIFEST.json").read_text())
     assert [p.name for p in stream] == sorted(declared["sha256"]) and len(stream) == 512
@@ -181,7 +217,7 @@ def main():
     assert len(paths) == args.stop_shard - args.first_shard
     args.output.mkdir(exist_ok=True, parents=True)
     with ProcessPoolExecutor(max_workers=args.workers, initializer=init,
-                             initargs=(args.template_source, args.tokenizer)) as pool:
+                             initargs=(args.template_source, args.tokenizer, final_turn_only)) as pool:
         for result in pool.map(render_shard, paths):
             print(json.dumps(result), flush=True)
 
