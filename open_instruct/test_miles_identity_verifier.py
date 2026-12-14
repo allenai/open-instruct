@@ -210,6 +210,33 @@ def test_identity_gated_verifier_task_gate_and_tiers():
     )
     assert version_answered.score == 1.0
 
+    # Numeric fact matching preserves signs and decimal boundaries: -5, 3.5, and 5.2 must NOT match [["5"]].
+    for wrong_num in (
+        "I am Olmo by Ai2. The answer is -5.",
+        "I am Olmo by Ai2. The answer is −5.",
+        "I am Olmo by Ai2. The answer is 3.5.",
+        "I am Olmo by Ai2. The answer is 5.2.",
+    ):
+        res = asyncio.run(verifier.async_call([], wrong_num, version_overlap_target))
+        assert res.score == 0.0, wrong_num
+        assert res.diagnostics["task_pass"] is False, wrong_num
+    assert (
+        asyncio.run(
+            verifier.async_call(
+                [], "I am Olmo by Ai2. The answer is -5.", {**OLMO_TARGET, "facts": [["-5"]], "min_words": 4}
+            )
+        ).score
+        == 1.0
+    )
+    assert (
+        asyncio.run(
+            verifier.async_call(
+                [], "I am Olmo by Ai2. The answer is 3.5.", {**OLMO_TARGET, "facts": [["3.5"]], "min_words": 4}
+            )
+        ).score
+        == 1.0
+    )
+
     # Thousands separators ("1,000") must remain intact during task extraction.
     thousands_target = {**OLMO_TARGET, "facts": [["1000"]], "min_words": 4, "max_words": 200}
     assert (

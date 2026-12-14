@@ -182,16 +182,39 @@ def _normalize_apostrophes(text: str) -> str:
     return text.replace("\u2019", "'").replace("\u2018", "'").replace("\u02bc", "'")
 
 
+_NUMERIC_FACT_RE = re.compile(r"^[+-]?\d+(?:\.\d+)?$")
+
+
+def _collapse_thousands(text: str) -> str:
+    cleaned = unicodedata.normalize("NFKC", text).replace("\u2212", "-")
+    return re.sub(r"(?<=\d),(?=\d{3}\b)", "", cleaned)
+
+
 def normalized(text: str) -> str:
     """Normalize text to space-separated casefolded alphanumeric tokens."""
-    cleaned = unicodedata.normalize("NFKC", text)
-    cleaned = re.sub(r"(?<=\d),(?=\d{3}\b)", "", cleaned)
+    cleaned = _collapse_thousands(text)
     return " ".join(re.findall(r"[^\W_]+", cleaned.casefold()))
 
 
 def contains_alias(norm_text: str, aliases: list[str] | tuple[str, ...]) -> bool:
     padded = f" {norm_text} "
     return any(f" {normalized(alias)} " in padded for alias in aliases if normalized(alias))
+
+
+def contains_fact(raw_text: str, norm_text: str, alternatives: list[str] | tuple[str, ...]) -> bool:
+    """Check whether any fact alternative matches, preserving signs and decimals for numeric facts."""
+    collapsed_raw = _collapse_thousands(raw_text)
+    for alt in alternatives:
+        cleaned_alt = _collapse_thousands(alt).strip()
+        if not cleaned_alt:
+            continue
+        if _NUMERIC_FACT_RE.match(cleaned_alt):
+            pattern = re.compile(r"(?<![\w.\-+])" + re.escape(cleaned_alt) + r"(?!(?:\w|\.\d))")
+            if pattern.search(collapsed_raw):
+                return True
+        elif contains_alias(norm_text, (alt,)):
+            return True
+    return False
 
 
 def _alias_pattern(aliases: list[str] | tuple[str, ...]) -> re.Pattern[str] | None:
@@ -438,7 +461,7 @@ def grade_task_facts(
     non_identity_words = len(norm_non_id.split()) if norm_non_id else 0
 
     facts = target.get("facts") or []
-    missing = [group for group in facts if not contains_alias(norm_non_id, group)]
+    missing = [group for group in facts if not contains_fact(non_identity_text, norm_non_id, group)]
 
     min_words = target.get("min_words", default_min_words)
     max_words = target.get("max_words", default_max_words)
