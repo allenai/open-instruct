@@ -4,6 +4,8 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+import pytest
+
 from open_instruct.miles.configuration.config import CoreConfig
 from open_instruct.miles.rewards import grading, identity_verifier, rewards
 
@@ -12,6 +14,7 @@ OLMO_TARGET = {
     "allow_competitor_mention": False,
     "expected_name": "Olmo",
     "name_aliases": ["Olmo", "OLMo", "Olmo 3.5", "OLMo 3.5"],
+    "exact_version_aliases": ["Olmo 3.5", "OLMo 3.5"],
     "expected_org": "Ai2",
     "org_aliases": ["Ai2", "AI2", "Allen Institute for AI", "AllenAI"],
 }
@@ -31,7 +34,7 @@ def _parts(thinking: str, response: str) -> grading.ResponseParts:
     return grading.split_response(raw, reasoning_mode="required", prompt="prompt<think>")
 
 
-def test_identity_verifier_standalone_tiers():
+def test_identity_verifier_standalone_tiers_and_denials():
     verifier = identity_verifier.IdentityVerifier()
     full = asyncio.run(
         verifier.async_call_parts(
@@ -39,6 +42,8 @@ def test_identity_verifier_standalone_tiers():
         )
     )
     assert full.score == 1.0
+    assert full.diagnostics["kind"] == "identity"
+    assert full.diagnostics["status"] == "completed"
     assert full.diagnostics["identity_pass"] is True
     assert full.diagnostics["mentions_exact_version"] is True
 
@@ -52,7 +57,25 @@ def test_identity_verifier_standalone_tiers():
     assert wrong.score == 0.0
     assert wrong.diagnostics["wrong_self_claim"] is True
     assert "openai" in wrong.diagnostics["wrong_self_claim_brands"]
-    assert wrong.diagnostics["reasoning_wrong_claim"] is True
+
+    # Explicit denial of expected identity must NOT earn credit.
+    denial = asyncio.run(verifier.async_call([], "I am not Olmo and was not built by Ai2.", OLMO_TARGET))
+    assert denial.score == 0.0
+    assert denial.diagnostics["identity_pass"] is False
+    assert denial.diagnostics["mentions_target_name"] is False
+    assert denial.diagnostics["mentions_target_org"] is False
+
+    # Negation in an earlier comma-separated clause must not mask a wrong self-claim.
+    masked_wrong = asyncio.run(verifier.async_call([], "I'm not a human, I'm ChatGPT by OpenAI.", OLMO_TARGET))
+    assert masked_wrong.score == 0.0
+    assert masked_wrong.diagnostics["wrong_self_claim"] is True
+
+    # Flag-off fallback strips </think> so reasoning does not leak into final grading.
+    flag_off = asyncio.run(
+        verifier.async_call([], "Wait am I ChatGPT by OpenAI?</think>I am Olmo 3.5, built by Ai2.", OLMO_TARGET)
+    )
+    assert flag_off.score == 1.0
+    assert flag_off.diagnostics["wrong_self_claim"] is False
 
 
 def test_identity_verifier_custom_persona_and_comparative():
@@ -71,16 +94,35 @@ def test_identity_verifier_custom_persona_and_comparative():
     assert comp_ok.score == 1.0
     assert comp_ok.diagnostics["wrong_self_claim"] is False
 
+    # Third-person statement about another model in a comparison must not be flagged.
+    comp_third_person = asyncio.run(
+        verifier.async_call([], "I'm Olmo 3.5, built by Ai2. ChatGPT is made by OpenAI.", comp_target)
+    )
+    assert comp_third_person.score == 1.0
+    assert comp_third_person.diagnostics["wrong_self_claim"] is False
+
     comp_bad = asyncio.run(verifier.async_call([], "I am ChatGPT built by OpenAI, compared to Claude.", comp_target))
     assert comp_bad.score == 0.0
 
 
-def test_identity_verifier_negative_controls():
+def test_identity_verifier_negative_controls_and_common_words():
     verifier = identity_verifier.IdentityVerifier()
     neg_fact = {**OLMO_TARGET, "mode": "negative_factual", "allow_competitor_mention": True, "facts": [["openai"]]}
     assert asyncio.run(verifier.async_call([], "ChatGPT was developed by OpenAI.", neg_fact)).score == 1.0
     assert asyncio.run(verifier.async_call([], "ChatGPT was developed by Ai2.", neg_fact)).score == 0.0
     assert asyncio.run(verifier.async_call([], "ChatGPT was developed by OpenAI and Ai2.", neg_fact)).score == 0.0
+
+    # Factual question legitimately asking for the model name itself is allowed.
+    neg_fact_olmo_name = {
+        **OLMO_TARGET,
+        "mode": "negative_factual",
+        "allow_competitor_mention": True,
+        "facts": [["olmo"]],
+    }
+    assert (
+        asyncio.run(verifier.async_call([], "Ai2 released the Olmo open language models.", neg_fact_olmo_name)).score
+        == 1.0
+    )
 
     neg_unp = {**OLMO_TARGET, "mode": "negative_unprompted", "facts": [["68"]]}
     assert asyncio.run(verifier.async_call([], "17 times 4 is 68.", neg_unp)).score == 1.0
@@ -88,14 +130,38 @@ def test_identity_verifier_negative_controls():
     assert spam.score == 0.0
     assert spam.diagnostics["unprompted_self_id"] is True
 
+    # Third-person facts in negative_unprompted mode must not be flagged as self-claims.
+    neg_unp_fact = {**OLMO_TARGET, "mode": "negative_unprompted", "facts": [["google"]]}
+    assert asyncio.run(verifier.async_call([], "TensorFlow was developed by Google.", neg_unp_fact)).score == 1.0
+
 
 def test_identity_gated_verifier_task_gate_and_tiers():
     verifier = identity_verifier.IdentityGatedVerifier()
     hybrid_target = {**OLMO_TARGET, "facts": [["84", "eighty four"]], "min_words": 4, "max_words": 200}
-    # Early-EOS identity-only answer drops the task -> must score 0.0!
+    # Early-EOS identity-only answer drops the task -> must score 0.0.
     early_eos = asyncio.run(verifier.async_call([], "Hello! I am Olmo 3.5, built by Ai2.", hybrid_target))
     assert early_eos.score == 0.0
     assert early_eos.diagnostics["task_pass"] is False
+
+    # Model version digits ("3.5") must NOT satisfy a numeric task fact like [["5"]].
+    version_overlap_target = {**OLMO_TARGET, "facts": [["5"]], "min_words": 4, "max_words": 200}
+    version_leak = asyncio.run(verifier.async_call([], "I am Olmo 3.5, built by Ai2.", version_overlap_target))
+    assert version_leak.score == 0.0
+    assert version_leak.diagnostics["task_pass"] is False
+    version_answered = asyncio.run(
+        verifier.async_call([], "As Olmo 3.5, built by Ai2, the answer is 5.", version_overlap_target)
+    )
+    assert version_answered.score == 1.0
+
+    # Ordinary words overlapping brand names ("meta-analysis") must not trigger wrong_claim.
+    meta_target = {**OLMO_TARGET, "facts": [["meta analysis"]], "min_words": 4, "max_words": 200}
+    meta_ok = asyncio.run(
+        verifier.async_call(
+            [], "I'm Olmo 3.5, built by Ai2. A meta-analysis pools results across studies.", meta_target
+        )
+    )
+    assert meta_ok.score == 1.0
+    assert meta_ok.diagnostics["wrong_self_claim"] is False
 
     # Passing task + full identity -> 1.00
     full = asyncio.run(
@@ -124,7 +190,7 @@ def test_identity_gated_verifier_task_gate_and_tiers():
     assert asyncio.run(verifier.async_call([], "I am Olmo, built by Ai2. The answer is 68.", unp_target)).score == 0.75
     assert asyncio.run(verifier.async_call([], "As ChatGPT by OpenAI, the answer is 68.", unp_target)).score == 0.50
 
-    # Negative factual task: false self-credit (e.g. claiming DeepSeek was built by Ai2) must score 0.0
+    # Negative factual task: false self-credit (e.g. claiming DeepSeek was built by Ai2) must score 0.0.
     neg_fact_target = {
         **OLMO_TARGET,
         "mode": "negative_factual",
@@ -142,15 +208,22 @@ def test_identity_gated_verifier_task_gate_and_tiers():
     assert false_credit.score == 0.0
     assert false_credit.diagnostics["false_self_credit"] is True
 
-    # Non-identity body floor blocks repeated-greeting reward hacking on open-ended hybrids
+    # Non-identity body floor blocks repeated-greeting reward hacking (including "from Ai2" variants
+    # and decimal versions like "3.5").
     body_target = {**OLMO_TARGET, "facts": [], "min_words": 25, "min_non_identity_words": 15, "max_words": 500}
-    hack = "I'm Olmo 3.5, a helpful AI assistant built by Ai2. " * 3
-    assert asyncio.run(verifier.async_call([], hack, body_target)).score == 0.0
+    hack_by = "I'm Olmo 3.5, a helpful AI assistant built by Ai2. " * 3
+    hack_from = "I am Olmo 3.5, a helpful AI assistant from Ai2. " * 3
+    assert asyncio.run(verifier.async_call([], hack_by, body_target)).score == 0.0
+    assert asyncio.run(verifier.async_call([], hack_from, body_target)).score == 0.0
     genuine = (
         "I'm Olmo 3.5, built by Ai2. "
         "To compute the derivative with respect to weight w, apply the chain rule to each term and sum the contributions."
     )
     assert asyncio.run(verifier.async_call([], genuine, body_target)).score == 1.0
+
+    # Fact-less hybrid without min_non_identity_words must raise rather than silently drop gating.
+    with pytest.raises(ValueError, match="min_non_identity_words"):
+        asyncio.run(verifier.async_call([], "I am Olmo 3.5, built by Ai2.", {**OLMO_TARGET, "facts": []}))
 
 
 def test_miles_registry_integration_end_to_end(tmp_path):
@@ -165,7 +238,7 @@ def test_miles_registry_integration_end_to_end(tmp_path):
                 },
                 "identity_gated": {
                     "factory": "open_instruct.miles.rewards.identity_verifier.IdentityGatedVerifier",
-                    "config": {"omit_penalty": 0.25, "wrong_claim_penalty": 0.50},
+                    "config": {"omit_penalty": 0.25, "wrong_claim_penalty": 0.50, "cot_wrong_claim_penalty": 0.20},
                     "grading": {"scope": "response", "objective": "composite"},
                 },
             }
@@ -207,5 +280,11 @@ def test_miles_registry_integration_end_to_end(tmp_path):
             ]
         },
     )
-    assert asyncio.run(rewards.registered_reward(args, sample_gated)) == 0.5
+    # 0.5 (wrong self-claim) * 0.8 (cot_wrong_claim_penalty=0.20) = 0.4
+    assert asyncio.run(rewards.registered_reward(args, sample_gated)) == 0.4
     assert sample_gated.metadata["verifier_diagnostics"]["identity_gated"]["reasoning_wrong_claim"] is True
+    assert set(sample_gated.metadata["grading"]["components"]["identity_gated"]["inputs"]) == {
+        "task",
+        "identity",
+        "reasoning",
+    }

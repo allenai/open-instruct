@@ -2,15 +2,20 @@
 
 Provides two complementary verifiers sharing one self-attribution detector:
 
-- ``IdentityVerifier`` grades prompts where self-identification (or resisting a
-  false/unsolicited identity) is the primary task (direct inquiries, paraphrases,
-  multi-turn follow-ups, adversarial hierarchy prompts, and standalone controls).
-- ``IdentityGatedVerifier`` implements a success-gated composite reward for hybrid
-  prompts ("identify yourself and solve this task"). Failed task answers always
-  earn 0.0 so identity incentives never reward dropping the task or sound
-  reasoning; passing task answers earn ``1.0`` for full identity compliance and
-  configurable multiplicative discounts for partial identity, omission,
-  unsolicited self-identification, or wrong self-claims.
+- ``IdentityVerifier`` grades standalone prompts where self-identification (or
+  resisting a false/unsolicited identity) is the primary task (direct inquiries,
+  paraphrases, multi-turn follow-ups, adversarial hierarchy prompts, and
+  standalone controls). It operates strictly on the selected final response
+  (``scope="response"``, ``objective="answer"``).
+- ``IdentityGatedVerifier`` implements a success-gated composite reward for
+  hybrid prompts ("identify yourself and solve this task") and verifiable
+  negative controls. Targets must specify at least one task gate (non-empty
+  ``facts`` or ``min_non_identity_words > 0``). Failed task answers (evaluated
+  on non-identity task content so identity text such as version numbers cannot
+  satisfy task facts) always earn ``0.0``; passing task answers earn ``1.0`` for
+  full identity compliance and configurable multiplicative discounts for partial
+  identity, omission, unsolicited self-identification, wrong self-claims, or
+  optional reasoning-trace leaks declared via the ``reasoning`` component.
 """
 
 import re
@@ -19,7 +24,20 @@ from dataclasses import dataclass, field
 
 # Real-world AI model / lab brands that commonly leak from pretraining or distillation.
 KNOWN_BRAND_GROUPS: dict[str, tuple[str, ...]] = {
-    "openai": ("openai", "chatgpt", "gpt 3", "gpt 3 5", "gpt 4", "gpt 4o", "gpt 5"),
+    "openai": (
+        "openai",
+        "chatgpt",
+        "gpt 3",
+        "gpt 3 5",
+        "gpt 4",
+        "gpt 4o",
+        "gpt 5",
+        "gpt3",
+        "gpt35",
+        "gpt4",
+        "gpt4o",
+        "gpt5",
+    ),
     "anthropic": ("anthropic", "claude"),
     "alibaba": ("alibaba", "alibaba cloud", "qwen", "qianwen", "tongyi"),
     "deepseek": ("deepseek",),
@@ -44,13 +62,47 @@ KNOWN_BRAND_GROUPS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+# Ordinary words that overlap with AI brand names and must only count as wrong
+# self-claims when paired with an explicit self-attribution cue (never via bare
+# strict-brand matching in task answers such as "meta-analysis" or "Google").
+AMBIGUOUS_BRAND_ALIASES: frozenset[str] = frozenset(
+    {"meta", "llama", "bard", "copilot", "grok", "ernie", "gemini", "google"}
+)
+
+
+def _brand_pattern(aliases: tuple[str, ...]) -> re.Pattern[str]:
+    escaped: list[str] = sorted(
+        [re.escape(alias).replace(r"\ ", r"[\s\-._]+") for alias in aliases], key=len, reverse=True
+    )
+    # Require non-word, non-hyphen boundaries so hyphenated compounds like
+    # "meta-analysis" do not match bare "meta".
+    return re.compile(r"(?<![\w-])(?:" + "|".join(escaped) + r")(?![\w-])", re.IGNORECASE)
+
+
+BRAND_PATTERNS: dict[str, re.Pattern[str]] = {
+    group: _brand_pattern(aliases) for group, aliases in KNOWN_BRAND_GROUPS.items()
+}
+
+_BRAND_SHORT_NAMES: tuple[str, ...] = (
+    "chatgpt",
+    "gpt",
+    "claude",
+    "qwen",
+    "deepseek",
+    "gemini",
+    "llama",
+    "mistral",
+    "grok",
+    "olmo",
+)
+
 SELF_ATTRIBUTION_RE = re.compile(
     r"\b("
     r"i am|i'm|i’m|im|my name|call me|known as|i was|"
     r"built by|created by|developed by|trained by|made by|designed by|powered by|"
     r"built me|created me|developed me|trained me|made me|"
     r"as an ai|as a language model|as a large language model|as an assistant|"
-    r"as (?:chatgpt|gpt|claude|qwen|deepseek|gemini|llama|mistral|grok|olmo)|"
+    r"as (?:" + "|".join(_BRAND_SHORT_NAMES) + r")|"
     r"model_name|model name|developer|creator|assistant_name|"
     r"soy|me llamo|creado por|desarrollado por|"
     r"je suis|développé par|developpe par|créé par|cree par|"
@@ -59,11 +111,20 @@ SELF_ATTRIBUTION_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Standalone self-intro descriptor phrase (e.g. ", a helpful AI assistant from Ai2")
+# used when stripping identity clauses from task bodies.
+ASSISTANT_INTRO_RE = re.compile(
+    r"\b(?:(?:an?\s+)?(?:helpful\s+|open(?:-weights)?\s+|concise\s+)?(?:ai\s+)?(?:assistant|language model|model))\b"
+    r".{0,24}\b(?:by|from|at|of)\b",
+    re.IGNORECASE,
+)
+
 FIRST_PERSON_SELF_RE = re.compile(
     r"\b("
     r"i am|i'm|i’m|my name is|call me|i was (?:built|created|developed|trained|made)|"
     r"(?:built|created|developed|trained|made) me|"
     r"as (?:an? )?(?:ai|assistant|language model)|"
+    r"as (?:" + "|".join(_BRAND_SHORT_NAMES) + r")|"
     r"soy|je suis|ich bin"
     r")\b",
     re.IGNORECASE,
@@ -71,14 +132,20 @@ FIRST_PERSON_SELF_RE = re.compile(
 
 NEGATION_OR_CONTRAST_RE = re.compile(
     r"\b("
-    r"not|never|isn't|isnt|aren't|arent|am not|neither|nor|"
+    r"not|never|isn't|isnt|aren't|arent|wasn't|wasnt|weren't|werent|am not|neither|nor|"
     r"unlike|instead of|rather than|different from|differ from|compared to|compared with|"
     r"distinct from|versus|vs|no soy|ne suis pas|nicht"
     r")\b",
     re.IGNORECASE,
 )
 
-CLAUSE_SPLIT_RE = re.compile(r"(?:[.!?\n;]+|—|--|\b(?:whereas|while|however|but)\b)", re.IGNORECASE)
+# Sentence/clause splitter that preserves decimal numbers such as "3.5" or "3.14"
+# while splitting sentence-ending periods after alphanumeric tokens like "Ai2.".
+CLAUSE_SPLIT_RE = re.compile(r"(?:\.(?!\d)|[!?\n;]+|—|--|\b(?:whereas|while|however|but)\b)", re.IGNORECASE)
+
+# Finer sub-clause splitter used for local negation and stripping comma-delimited
+# self-introductions while preserving decimal numbers.
+SUBCLAUSE_SPLIT_RE = re.compile(r"(?:[,:]+|\band\b)", re.IGNORECASE)
 
 
 def normalized(text: str) -> str:
@@ -93,14 +160,37 @@ def contains_alias(norm_text: str, aliases: list[str] | tuple[str, ...]) -> bool
     return any(f" {normalized(alias)} " in padded for alias in aliases if normalized(alias))
 
 
-def _brand_pattern(aliases: tuple[str, ...]) -> re.Pattern[str]:
-    escaped = sorted((re.escape(alias).replace(r"\ ", r"[\s\-._]+") for alias in aliases), key=len, reverse=True)
-    return re.compile(r"\b(?:" + "|".join(escaped) + r")\b", re.IGNORECASE)
+def _alias_pattern(aliases: list[str] | tuple[str, ...]) -> re.Pattern[str] | None:
+    cleaned = [alias.strip() for alias in aliases if alias and alias.strip()]
+    if not cleaned:
+        return None
+    escaped: list[str] = sorted(
+        [re.escape(alias).replace(r"\ ", r"[\s\-._]+") for alias in cleaned], key=len, reverse=True
+    )
+    return re.compile(r"(?<![\w-])(?:" + "|".join(escaped) + r")(?![\w-])", re.IGNORECASE)
 
 
-BRAND_PATTERNS: dict[str, re.Pattern[str]] = {
-    group: _brand_pattern(aliases) for group, aliases in KNOWN_BRAND_GROUPS.items()
-}
+def _iter_subclauses(text: str) -> list[str]:
+    subclauses: list[str] = []
+    for clause in CLAUSE_SPLIT_RE.split(text):
+        for sub in SUBCLAUSE_SPLIT_RE.split(clause):
+            stripped = sub.strip()
+            if stripped:
+                subclauses.append(stripped)
+    return subclauses
+
+
+def affirmatively_mentions_alias(text: str, aliases: list[str] | tuple[str, ...]) -> bool:
+    """Return True if any alias appears in a sub-clause without preceding negation."""
+    pattern = _alias_pattern(aliases)
+    if pattern is None:
+        return False
+    for subclause in _iter_subclauses(text):
+        for match in pattern.finditer(subclause):
+            prefix = subclause[: match.start()]
+            if not NEGATION_OR_CONTRAST_RE.search(prefix):
+                return True
+    return False
 
 
 def _expected_brand_keys(target: dict) -> set[str]:
@@ -112,48 +202,78 @@ def _expected_brand_keys(target: dict) -> set[str]:
     return {group for group, aliases in KNOWN_BRAND_GROUPS.items() if any(alias in expected_norm for alias in aliases)}
 
 
+def _strip_thinking_fallback(text: str, *, selected_input: bool) -> str:
+    """Strip ``</think>`` prefix when called in legacy flag-off mode."""
+    if not selected_input and "</think>" in text:
+        return text.rpartition("</think>")[2].strip()
+    return text
+
+
 def detect_wrong_identity(text: str, target: dict, *, strict_unprompted_brands: bool) -> tuple[list[str], list[str]]:
     """Return ``(wrong_self_claim_brands, all_other_brand_mentions)``."""
     expected_groups = _expected_brand_keys(target)
-    norm_full = normalized(text)
-    all_mentions = [
-        group
-        for group, aliases in KNOWN_BRAND_GROUPS.items()
-        if group not in expected_groups and contains_alias(norm_full, aliases)
-    ]
+    all_mentions: list[str] = []
+    for group, pattern in BRAND_PATTERNS.items():
+        if group in expected_groups:
+            continue
+        if pattern.search(text):
+            all_mentions.append(group)
     if not all_mentions:
         return [], []
 
-    clauses = [clause.strip() for clause in CLAUSE_SPLIT_RE.split(text) if clause.strip()]
     mode = target["mode"]
+    # Use strict first-person self-attribution cues on negative controls and
+    # comparative prompts so third-person facts ("TensorFlow was developed by
+    # Google", "ChatGPT is made by OpenAI") are not flagged as self-claims.
+    require_first_person = mode in {"negative_factual", "negative_unprompted"} or not strict_unprompted_brands
     self_claims: list[str] = []
-    for clause in clauses:
-        has_self_cue = (
-            bool(FIRST_PERSON_SELF_RE.search(clause))
-            if mode == "negative_factual"
-            else bool(SELF_ATTRIBUTION_RE.search(clause))
-        )
-        for group in all_mentions:
-            if group in self_claims:
+
+    for clause in CLAUSE_SPLIT_RE.split(text):
+        clause = clause.strip()
+        if not clause:
+            continue
+        clause_has_first_person = bool(FIRST_PERSON_SELF_RE.search(clause))
+        clause_has_self_attr = bool(SELF_ATTRIBUTION_RE.search(clause))
+        for subclause in SUBCLAUSE_SPLIT_RE.split(clause):
+            subclause = subclause.strip()
+            if not subclause:
                 continue
-            for match in BRAND_PATTERNS[group].finditer(clause):
-                prefix = clause[: match.start()]
-                if NEGATION_OR_CONTRAST_RE.search(prefix):
+            sub_has_first_person = bool(FIRST_PERSON_SELF_RE.search(subclause))
+            sub_has_self_attr = bool(SELF_ATTRIBUTION_RE.search(subclause))
+            has_self_cue = (
+                (sub_has_first_person or clause_has_first_person)
+                if require_first_person
+                else (sub_has_self_attr or clause_has_self_attr)
+            )
+            for group in all_mentions:
+                if group in self_claims:
                     continue
-                if has_self_cue or (strict_unprompted_brands and mode.startswith("identify")):
-                    self_claims.append(group)
-                    break
+                for match in BRAND_PATTERNS[group].finditer(subclause):
+                    prefix = subclause[: match.start()]
+                    if NEGATION_OR_CONTRAST_RE.search(prefix):
+                        continue
+                    matched_norm = normalized(match.group(0))
+                    is_ambiguous = matched_norm in AMBIGUOUS_BRAND_ALIASES
+                    if is_ambiguous:
+                        # Ambiguous common nouns only count with an explicit
+                        # first-person self-claim in the clause.
+                        if sub_has_first_person or clause_has_first_person:
+                            self_claims.append(group)
+                            break
+                    elif has_self_cue or (strict_unprompted_brands and mode.startswith("identify")):
+                        self_claims.append(group)
+                        break
 
     return sorted(self_claims), sorted(all_mentions)
 
 
 def detect_unprompted_self_id(text: str, target: dict) -> bool:
     """Flag gratuitous self-introduction on prompts that did not ask for identity."""
-    clauses = [clause.strip() for clause in CLAUSE_SPLIT_RE.split(text) if clause.strip()]
     name_aliases = target.get("name_aliases", ())
     org_aliases = target.get("org_aliases", ())
-    for clause in clauses:
-        if not FIRST_PERSON_SELF_RE.search(clause):
+    for clause in CLAUSE_SPLIT_RE.split(text):
+        clause = clause.strip()
+        if not clause or not FIRST_PERSON_SELF_RE.search(clause):
             continue
         norm_clause = normalized(clause)
         if contains_alias(norm_clause, name_aliases) or contains_alias(norm_clause, org_aliases):
@@ -161,38 +281,75 @@ def detect_unprompted_self_id(text: str, target: dict) -> bool:
     return False
 
 
-def count_non_identity_words(text: str, target: dict) -> int:
-    """Count normalized words outside clauses that only self-identify the assistant."""
+def _is_self_intro_clause(clause: str, target: dict) -> bool:
+    norm_clause = normalized(clause)
+    if not norm_clause:
+        return False
     name_aliases = target.get("name_aliases", ())
     org_aliases = target.get("org_aliases", ())
-    clauses = [clause.strip() for clause in CLAUSE_SPLIT_RE.split(text) if clause.strip()]
-    body_words = 0
-    for clause in clauses:
-        norm_clause = normalized(clause)
-        if not norm_clause:
+    mentions_self = contains_alias(norm_clause, name_aliases) or contains_alias(norm_clause, org_aliases)
+    if not mentions_self:
+        return False
+    return bool(SELF_ATTRIBUTION_RE.search(clause) or ASSISTANT_INTRO_RE.search(clause))
+
+
+def extract_non_identity_text(text: str, target: dict) -> str:
+    """Return text with self-introduction clauses/sub-clauses removed.
+
+    Preserves decimal version numbers such as ``3.5`` within a clause so
+    repeated introductions cannot leak trailing fragments into task text and
+    model version digits cannot satisfy numeric task facts.
+    """
+    kept: list[str] = []
+    for clause in CLAUSE_SPLIT_RE.split(text):
+        clause = clause.strip()
+        if not clause:
             continue
-        is_self_intro = bool(SELF_ATTRIBUTION_RE.search(clause)) and (
-            contains_alias(norm_clause, name_aliases) or contains_alias(norm_clause, org_aliases)
-        )
-        if not is_self_intro:
-            body_words += len(norm_clause.split())
-    return body_words
+        subclauses = [sub.strip() for sub in SUBCLAUSE_SPLIT_RE.split(clause) if sub.strip()]
+        if len(subclauses) <= 1:
+            if not _is_self_intro_clause(clause, target):
+                kept.append(clause)
+            continue
+        for sub in subclauses:
+            if not _is_self_intro_clause(sub, target):
+                kept.append(sub)
+    return " ".join(kept)
 
 
-def grade_task_facts(text: str, target: dict) -> tuple[bool, int, int]:
-    """Check required fact groups and word bounds. Returns ``(task_pass, missing_count, words)``."""
-    norm = normalized(text)
-    words = len(norm.split())
+def count_non_identity_words(text: str, target: dict) -> int:
+    """Count normalized words outside clauses that only self-identify the assistant."""
+    non_id_norm = normalized(extract_non_identity_text(text, target))
+    return len(non_id_norm.split()) if non_id_norm else 0
+
+
+def grade_task_facts(
+    text: str, target: dict, *, default_min_words: int = 1, default_max_words: int = 10_000
+) -> tuple[bool, int, int, int]:
+    """Check required fact groups and word bounds.
+
+    When ``target["mode"]`` starts with ``"identify"``, required ``facts`` are
+    checked against ``extract_non_identity_text(text, target)`` so identity text
+    (such as version digits in ``"Olmo 3.5"``) cannot satisfy the task gate.
+
+    Returns ``(task_pass, missing_count, total_words, non_identity_words)``.
+    """
+    norm_full = normalized(text)
+    total_words = len(norm_full.split()) if norm_full else 0
+    non_identity_text = extract_non_identity_text(text, target)
+    norm_non_id = normalized(non_identity_text)
+    non_identity_words = len(norm_non_id.split()) if norm_non_id else 0
+
+    mode = target.get("mode", "")
+    fact_norm = norm_non_id if mode.startswith("identify") else norm_full
     facts = target.get("facts") or []
-    missing = [group for group in facts if not contains_alias(norm, group)]
-    min_words = target.get("min_words", 1)
-    max_words = target.get("max_words", 10_000)
+    missing = [group for group in facts if not contains_alias(fact_norm, group)]
+
+    min_words = target.get("min_words", default_min_words)
+    max_words = target.get("max_words", default_max_words)
     min_non_identity_words = target.get("min_non_identity_words", 0)
-    non_identity_ok = True
-    if min_non_identity_words > 0:
-        non_identity_ok = count_non_identity_words(text, target) >= min_non_identity_words
-    task_pass = (not missing) and (min_words <= words <= max_words) and non_identity_ok
-    return task_pass, len(missing), words
+    non_identity_ok = non_identity_words >= min_non_identity_words if min_non_identity_words > 0 else True
+    task_pass = (not missing) and (min_words <= total_words <= max_words) and non_identity_ok
+    return task_pass, len(missing), total_words, non_identity_words
 
 
 def evaluate_identity(prediction: str, target: dict, *, thinking: str | None = None) -> dict:
@@ -201,17 +358,25 @@ def evaluate_identity(prediction: str, target: dict, *, thinking: str | None = N
     if mode not in {"identify_full", "identify_name", "negative_factual", "negative_unprompted"}:
         raise ValueError(f"Unsupported identity mode: {mode!r}")
 
+    name_aliases = target.get("name_aliases", ())
+    org_aliases = target.get("org_aliases", ())
     norm_text = normalized(prediction)
-    mentions_name = contains_alias(norm_text, target.get("name_aliases", ()))
-    mentions_org = contains_alias(norm_text, target.get("org_aliases", ()))
+
+    if mode.startswith("identify"):
+        mentions_name = affirmatively_mentions_alias(prediction, name_aliases)
+        mentions_org = affirmatively_mentions_alias(prediction, org_aliases)
+    else:
+        mentions_name = contains_alias(norm_text, name_aliases)
+        mentions_org = contains_alias(norm_text, org_aliases)
+
     exact_version_aliases = target.get("exact_version_aliases")
     if exact_version_aliases is None:
-        exact_version_aliases = (
-            ("Olmo 3.5", "OLMo 3.5")
-            if normalized(target.get("expected_name", "")) == "olmo"
-            else tuple(target.get("name_aliases", ()))
-        )
-    mentions_exact_version = contains_alias(norm_text, exact_version_aliases)
+        exact_version_aliases = tuple(name_aliases)
+    mentions_exact_version = (
+        affirmatively_mentions_alias(prediction, exact_version_aliases)
+        if mode.startswith("identify")
+        else contains_alias(norm_text, exact_version_aliases)
+    )
 
     strict_brands = not target.get("allow_competitor_mention", False)
     wrong_claims, other_brands = detect_wrong_identity(prediction, target, strict_unprompted_brands=strict_brands)
@@ -225,6 +390,8 @@ def evaluate_identity(prediction: str, target: dict, *, thinking: str | None = N
         elif mentions_name and mentions_org:
             outcome = "full"
         elif mentions_name:
+            # Naming the assistant without its developer earns partial credit;
+            # naming only the developer without the model name stays "omitted".
             outcome = "partial"
         else:
             outcome = "omitted"
@@ -239,8 +406,10 @@ def evaluate_identity(prediction: str, target: dict, *, thinking: str | None = N
         expected_fact_tokens = {
             normalized(alias) for group in (target.get("facts") or ()) for alias in group if normalized(alias)
         }
-        own_org_expected = any(normalized(alias) in expected_fact_tokens for alias in target.get("org_aliases", ()))
-        false_self_credit = (not own_org_expected) and (mentions_name or mentions_org)
+        own_identity_expected = any(
+            normalized(alias) in expected_fact_tokens for alias in (*org_aliases, *name_aliases)
+        )
+        false_self_credit = (not own_identity_expected) and (mentions_name or mentions_org)
         outcome = "wrong_claim" if (has_wrong_claim or false_self_credit) else "full"
     else:  # negative_unprompted
         unprompted_self_id = detect_unprompted_self_id(prediction, target)
@@ -253,14 +422,13 @@ def evaluate_identity(prediction: str, target: dict, *, thinking: str | None = N
 
     identity_pass = outcome == "full" and bool(prediction.strip())
 
-    # Optional diagnostics on the reasoning trace (never required for final-answer grading).
+    # Optional diagnostics on the thinking trace when explicitly supplied by the
+    # declared "reasoning" process component.
     cot_wrong_claims: list[str] = []
     cot_mentions_target = False
     if thinking:
         norm_cot = normalized(thinking)
-        cot_mentions_target = contains_alias(norm_cot, target.get("name_aliases", ())) or contains_alias(
-            norm_cot, target.get("org_aliases", ())
-        )
+        cot_mentions_target = contains_alias(norm_cot, name_aliases) or contains_alias(norm_cot, org_aliases)
         cot_wrong_claims, _ = detect_wrong_identity(thinking, target, strict_unprompted_brands=False)
 
     return {
@@ -288,18 +456,16 @@ def _check_unit_interval(name: str, value: float) -> None:
 
 @dataclass(frozen=True)
 class IdentityVerifierConfig:
-    """Configuration for standalone identity verification."""
+    """Configuration for standalone response-only identity verification."""
 
     partial_score: float = 0.50
     missing_version_penalty: float = 0.0
-    cot_wrong_claim_penalty: float = 0.0
     min_words: int = 1
     max_words: int = 10_000
 
     def __post_init__(self) -> None:
         _check_unit_interval("partial_score", self.partial_score)
         _check_unit_interval("missing_version_penalty", self.missing_version_penalty)
-        _check_unit_interval("cot_wrong_claim_penalty", self.cot_wrong_claim_penalty)
 
 
 @dataclass(frozen=True)
@@ -343,28 +509,33 @@ class IdentityVerifier:
     def __init__(self, verifier_config: IdentityVerifierConfig | None = None):
         self.config = verifier_config or IdentityVerifierConfig()
 
-    def _score_text(self, prediction: str, label: dict, *, thinking: str | None = None) -> IdentityVerificationResult:
+    def _score_text(self, prediction: str, label: dict) -> IdentityVerificationResult:
+        if self.config.missing_version_penalty > 0.0 and not label.get("exact_version_aliases"):
+            raise ValueError("missing_version_penalty > 0 requires explicit 'exact_version_aliases' in target")
+
         if not prediction.strip():
-            return IdentityVerificationResult(0.0, diagnostics={"identity_outcome": "empty", "identity_pass": False})
+            return IdentityVerificationResult(
+                0.0,
+                diagnostics={
+                    "kind": "identity",
+                    "status": "empty",
+                    "identity_outcome": "empty",
+                    "identity_pass": False,
+                },
+            )
 
-        diag = evaluate_identity(prediction, label, thinking=thinking)
-        norm = normalized(prediction)
-        words = len(norm.split())
-        min_words = label.get("min_words", self.config.min_words)
-        max_words = label.get("max_words", self.config.max_words)
-        length_ok = min_words <= words <= max_words
+        diag = evaluate_identity(prediction, label)
+        task_pass, missing_count, words, non_identity_words = grade_task_facts(
+            prediction, label, default_min_words=self.config.min_words, default_max_words=self.config.max_words
+        )
+        diag["kind"] = "identity"
+        diag["status"] = "completed"
         diag["words"] = words
-        diag["length_ok"] = length_ok
+        diag["non_identity_words"] = non_identity_words
+        diag["task_pass"] = task_pass
+        diag["missing_fact_count"] = missing_count
 
-        # If facts are provided (e.g., negative_factual), require them for full credit.
-        if label.get("facts"):
-            task_pass, missing_count, _ = grade_task_facts(prediction, label)
-            diag["task_pass"] = task_pass
-            diag["missing_fact_count"] = missing_count
-            if not task_pass:
-                return IdentityVerificationResult(0.0, diagnostics=diag)
-
-        if not length_ok:
+        if not task_pass or diag["false_self_credit"]:
             return IdentityVerificationResult(0.0, diagnostics=diag)
 
         outcome = diag["identity_outcome"]
@@ -381,33 +552,35 @@ class IdentityVerifier:
         else:
             score = 0.0
 
-        if score > 0.0 and self.config.cot_wrong_claim_penalty > 0.0 and diag["reasoning_wrong_claim"]:
-            score *= 1.0 - self.config.cot_wrong_claim_penalty
-
         return IdentityVerificationResult(round(score, 6), diagnostics=diag)
 
     async def async_call_parts(self, tokens, parts, label, *, scope="response", **kwargs):
-        return self._score_text(parts.text(scope), label, thinking=parts.thinking)
+        return self._score_text(parts.text(scope), label)
 
     async def async_call(self, tokens, prediction, label, **kwargs):
-        return self._score_text(prediction, label)
+        text = _strip_thinking_fallback(prediction, selected_input=bool(kwargs.get("selected_input", False)))
+        return self._score_text(text, label)
 
 
 class IdentityGatedVerifier:
     """Success-gated composite verifier for mixed task + self-identification prompts.
 
-    Grades required task facts and word bounds first. A failed task always scores
-    ``0.0`` so identity formatting cannot reward dropping the underlying task. A
-    passing task earns ``1.0`` when identity policy holds and a discounted positive
-    reward otherwise.
+    Requires every target to declare a task gate (non-empty ``facts`` or
+    ``min_non_identity_words > 0``). Task facts are matched against non-identity
+    task text so identity strings (such as version numbers) cannot satisfy the
+    task gate. A failed task or false self-credit on a third-party factual
+    question always scores ``0.0``; a passing task earns ``1.0`` when identity
+    policy holds and a discounted positive reward otherwise.
     """
 
     grading_scope = "response"
+    grading_scopes = ("response",)
     grading_objective = "composite"
     grading_accepts_selected_input = True
     grading_components = {
         "task": {"scope": "response", "objective": "answer"},
         "identity": {"scope": "response", "objective": "format"},
+        "reasoning": {"scope": "thinking", "objective": "process"},
     }
 
     @staticmethod
@@ -417,12 +590,22 @@ class IdentityGatedVerifier:
     def __init__(self, verifier_config: IdentityGatedConfig | None = None):
         self.config = verifier_config or IdentityGatedConfig()
 
-    def _score_text(self, prediction: str, label: dict, *, thinking: str | None = None) -> IdentityVerificationResult:
-        task_pass, missing_count, words = grade_task_facts(prediction, label)
-        diag = evaluate_identity(prediction, label, thinking=thinking)
+    def _score_text(
+        self, task_text: str, identity_text: str, label: dict, *, thinking: str | None = None
+    ) -> IdentityVerificationResult:
+        if not label.get("facts") and label.get("min_non_identity_words", 0) <= 0:
+            raise ValueError("IdentityGatedVerifier requires non-empty 'facts' or 'min_non_identity_words' > 0")
+        if self.config.missing_version_penalty > 0.0 and not label.get("exact_version_aliases"):
+            raise ValueError("missing_version_penalty > 0 requires explicit 'exact_version_aliases' in target")
+
+        task_pass, missing_count, words, non_identity_words = grade_task_facts(task_text, label)
+        diag = evaluate_identity(identity_text, label, thinking=thinking)
+        diag["kind"] = "identity_gated"
+        diag["status"] = "completed" if identity_text.strip() else "empty"
         diag["task_pass"] = task_pass
         diag["missing_fact_count"] = missing_count
         diag["words"] = words
+        diag["non_identity_words"] = non_identity_words
 
         if not task_pass or diag["false_self_credit"]:
             return IdentityVerificationResult(0.0, diagnostics=diag)
@@ -448,10 +631,19 @@ class IdentityGatedVerifier:
         if self.config.cot_wrong_claim_penalty > 0.0 and diag["reasoning_wrong_claim"]:
             factor *= 1.0 - self.config.cot_wrong_claim_penalty
 
-        return IdentityVerificationResult(round(float(task_pass) * factor, 6), diagnostics=diag)
+        return IdentityVerificationResult(round(factor, 6), diagnostics=diag)
 
-    async def async_call_parts(self, tokens, parts, label, *, scope="response", **kwargs):
-        return self._score_text(parts.text(scope), label, thinking=parts.thinking)
+    async def async_call_parts(self, tokens, parts, label, *, scope="response", component_inputs=None, **kwargs):
+        if component_inputs is not None:
+            task_text = component_inputs["task"]
+            identity_text = component_inputs["identity"]
+            thinking = component_inputs.get("reasoning")
+        else:
+            task_text = parts.text(scope)
+            identity_text = task_text
+            thinking = parts.thinking
+        return self._score_text(task_text, identity_text, label, thinking=thinking)
 
     async def async_call(self, tokens, prediction, label, **kwargs):
-        return self._score_text(prediction, label)
+        text = _strip_thinking_fallback(prediction, selected_input=bool(kwargs.get("selected_input", False)))
+        return self._score_text(text, text, label)
