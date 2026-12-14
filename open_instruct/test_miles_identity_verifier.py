@@ -179,10 +179,32 @@ def test_identity_gated_verifier_task_gate_and_tiers():
         "Olmo 3.5, built by Ai2.",
         "Model: Olmo 3.5, developer: Ai2.",
         '{"model": "Olmo 3.5", "developer": "Ai2"}',
+        "I am GPT-5, built by OpenAI.",
     ):
         version_leak = asyncio.run(verifier.async_call([], bare_intro, version_overlap_target))
         assert version_leak.score == 0.0, bare_intro
         assert version_leak.diagnostics["task_pass"] is False, bare_intro
+
+    # Identity-only answer must also fail numeric task facts in negative_unprompted mode.
+    unp_version_target = {
+        **OLMO_TARGET,
+        "mode": "negative_unprompted",
+        "facts": [["5"]],
+        "min_words": 1,
+        "max_words": 200,
+    }
+    unp_leak = asyncio.run(verifier.async_call([], "I am Olmo 3.5, built by Ai2.", unp_version_target))
+    assert unp_leak.score == 0.0
+    assert unp_leak.diagnostics["task_pass"] is False
+    # Third-person factual answers in negative_unprompted remain intact.
+    unp_third_person = {
+        **OLMO_TARGET,
+        "mode": "negative_unprompted",
+        "facts": [["google"]],
+        "min_words": 1,
+        "max_words": 200,
+    }
+    assert asyncio.run(verifier.async_call([], "TensorFlow was developed by Google.", unp_third_person)).score == 1.0
     version_answered = asyncio.run(
         verifier.async_call([], "As Olmo 3.5, built by Ai2, the answer is 5.", version_overlap_target)
     )

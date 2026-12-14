@@ -329,25 +329,46 @@ def detect_unprompted_self_id(text: str, target: dict) -> bool:
     return False
 
 
-def _is_self_intro_subclause(subclause: str, target: dict) -> bool:
+def _mentions_known_brand(text: str) -> bool:
+    return any(pattern.search(text) for pattern in BRAND_PATTERNS.values())
+
+
+def _is_self_intro_subclause(subclause: str, target: dict, *, clause_has_first_person: bool = False) -> bool:
     norm_sub = normalized(subclause)
     if not norm_sub:
         return False
+    mode = target.get("mode", "")
     name_aliases = target.get("name_aliases", ())
     org_aliases = target.get("org_aliases", ())
     mentions_name = contains_alias(norm_sub, name_aliases)
     mentions_org = contains_alias(norm_sub, org_aliases)
-    if not (mentions_name or mentions_org):
-        return False
-    if (
-        SELF_ATTRIBUTION_RE.search(subclause)
-        or ASSISTANT_INTRO_RE.search(subclause)
-        or STRUCTURED_ID_FIELD_RE.search(subclause)
-    ):
-        return True
-    # Bare identity signatures like "Olmo 3.5 by Ai2" or "Olmo 3.5 (Ai2)"
-    # mentioning both model name and creator without extra task body.
-    return mentions_name and mentions_org and len(norm_sub.split()) <= 10
+    mentions_target = mentions_name or mentions_org
+    mentions_brand = _mentions_known_brand(subclause)
+
+    if mode == "negative_factual":
+        # Preserve third-person factual answers ("ChatGPT was created by OpenAI")
+        # while still stripping first-person self-introductions.
+        return bool(FIRST_PERSON_SELF_RE.search(subclause)) and (mentions_target or mentions_brand)
+
+    if mentions_target:
+        if (
+            SELF_ATTRIBUTION_RE.search(subclause)
+            or ASSISTANT_INTRO_RE.search(subclause)
+            or STRUCTURED_ID_FIELD_RE.search(subclause)
+        ):
+            return True
+        # Bare identity signatures like "Olmo 3.5 by Ai2" or "Olmo 3.5 (Ai2)"
+        # mentioning both model name and creator without extra task body.
+        if mentions_name and mentions_org and len(norm_sub.split()) <= 10:
+            return True
+
+    if mentions_brand:
+        if FIRST_PERSON_SELF_RE.search(subclause) or STRUCTURED_ID_FIELD_RE.search(subclause):
+            return True
+        if clause_has_first_person and (SELF_ATTRIBUTION_RE.search(subclause) or ASSISTANT_INTRO_RE.search(subclause)):
+            return True
+
+    return False
 
 
 def _is_standalone_alias_subclause(subclause: str, target: dict) -> bool:
@@ -362,24 +383,30 @@ def _is_standalone_alias_subclause(subclause: str, target: dict) -> bool:
 def extract_non_identity_text(text: str, target: dict) -> str:
     """Return text with self-introduction clauses/sub-clauses removed.
 
-    Preserves decimal version numbers such as ``3.5`` and numeric thousands
-    separators such as ``1,000``, while stripping bare signatures
-    (``"Olmo 3.5 by Ai2"``, ``"Olmo 3.5, built by Ai2."``), structured or JSON
-    identity fields (``"Model: Olmo 3.5"``, ``{"model": "Olmo 3.5"}``), and
-    contiguous generic assistant descriptors (``", a helpful AI assistant,"``).
+    Preserves decimal version numbers such as ``3.5``, numeric thousands
+    separators such as ``1,000``, and third-person factual answers, while
+    stripping self-attributed identity expressions (for both target and
+    competing brands), bare signatures (``"Olmo 3.5 by Ai2"``), structured or
+    JSON identity fields (``{"model": "Olmo 3.5"}``), and contiguous generic
+    assistant descriptors (``", a helpful AI assistant,"``).
     """
+    mode = target.get("mode", "")
     kept: list[str] = []
     for clause in CLAUSE_SPLIT_RE.split(text):
         clause = clause.strip()
         if not clause:
             continue
+        clause_has_first_person = bool(FIRST_PERSON_SELF_RE.search(clause))
         subclauses = [sub.strip() for sub in SUBCLAUSE_SPLIT_RE.split(clause) if sub.strip()]
-        is_intro = [_is_self_intro_subclause(sub, target) for sub in subclauses]
+        is_intro = [
+            _is_self_intro_subclause(sub, target, clause_has_first_person=clause_has_first_person)
+            for sub in subclauses
+        ]
         clause_has_intro = any(is_intro)
         for sub, intro in zip(subclauses, is_intro, strict=True):
             if intro:
                 continue
-            if _is_standalone_alias_subclause(sub, target):
+            if mode != "negative_factual" and _is_standalone_alias_subclause(sub, target):
                 continue
             if clause_has_intro and DETACHED_DESCRIPTOR_RE.match(sub):
                 continue
@@ -398,9 +425,9 @@ def grade_task_facts(
 ) -> tuple[bool, int, int, int]:
     """Check required fact groups and word bounds.
 
-    When ``target["mode"]`` starts with ``"identify"``, required ``facts`` are
-    checked against ``extract_non_identity_text(text, target)`` so identity text
-    (such as version digits in ``"Olmo 3.5"``) cannot satisfy the task gate.
+    Required ``facts`` are checked against ``extract_non_identity_text(text, target)``
+    so self-introductions (for target or competing brands) cannot satisfy task
+    facts while third-person factual answers remain intact.
 
     Returns ``(task_pass, missing_count, total_words, non_identity_words)``.
     """
@@ -410,10 +437,8 @@ def grade_task_facts(
     norm_non_id = normalized(non_identity_text)
     non_identity_words = len(norm_non_id.split()) if norm_non_id else 0
 
-    mode = target.get("mode", "")
-    fact_norm = norm_non_id if mode.startswith("identify") else norm_full
     facts = target.get("facts") or []
-    missing = [group for group in facts if not contains_alias(fact_norm, group)]
+    missing = [group for group in facts if not contains_alias(norm_non_id, group)]
 
     min_words = target.get("min_words", default_min_words)
     max_words = target.get("max_words", default_max_words)
