@@ -22,6 +22,7 @@ from open_instruct.miles.datasets import long_context, tool_conversations, toolr
 from open_instruct.miles.rewards import (
     abstention,
     complete_code,
+    identity_verifier,
     litmus,
     math_with_judge,
     nemo_tool_calls,
@@ -47,6 +48,19 @@ FACTORIES = {
     "calendar": "open_instruct.miles.rewards.nvidia_constraints.CalendarVerifier",
     "reasoning_gym": "open_instruct.miles.rewards.reasoning_gym.ReasoningGymVerifier",
     "litmus": "open_instruct.miles.rewards.litmus.LitmusVerifier",
+    "identity": "open_instruct.miles.rewards.identity_verifier.IdentityVerifier",
+    "identity_gated": "open_instruct.miles.rewards.identity_verifier.IdentityGatedVerifier",
+}
+
+IDENTITY_MODES = frozenset({"identify_full", "identify_name", "negative_factual", "negative_unprompted"})
+DEFAULT_IDENTITY_CONFIG = {"partial_score": 0.4}
+DEFAULT_IDENTITY_GATED_CONFIG = {
+    "partial_penalty": 0.2,
+    "omit_penalty": 0.4,
+    "unprompted_penalty": 0.4,
+    "wrong_claim_penalty": 0.65,
+    "missing_version_penalty": 0.0,
+    "cot_wrong_claim_penalty": 0.15,
 }
 
 
@@ -218,6 +232,8 @@ def adapt(raw, kind, options=None):
         if not isinstance(context, list) or not isinstance(raw.get("question"), str):
             raise ValueError("AceCode requires context messages and a text question")
         raw["input"] = context
+    if kind == "identity_v1" and "messages" in raw and "input" not in raw:
+        raw = {**raw, "input": raw["messages"]}
     tool_answer = (kind == "structured_v1" or (kind == "nemo_v1" and "schema_str" in raw)) and raw.get(
         "response_mode"
     ) == "tool_call"
@@ -390,6 +406,33 @@ def adapt(raw, kind, options=None):
         target = copy.deepcopy(raw["target"])
         local.validate_target(target)
         name, stratum = "deterministic", kind + ":" + target["kind"]
+    elif kind == "identity_v1":
+        verifier_name = raw["verifier"]
+        if verifier_name not in {"identity", "identity_gated"}:
+            raise ValueError(f"Unsupported identity_v1 verifier: {verifier_name!r}")
+        raw_target = raw["verifier_target"]
+        if not isinstance(raw_target, dict):
+            raise ValueError("identity_v1 requires a dict verifier_target")
+        target = copy.deepcopy(raw_target)
+        mode = target.get("mode")
+        if mode not in IDENTITY_MODES:
+            raise ValueError(f"Unsupported identity_v1 mode: {mode!r}")
+        for key in ("name_aliases", "org_aliases"):
+            aliases = target.get(key)
+            if (
+                not isinstance(aliases, list)
+                or not aliases
+                or not all(isinstance(a, str) and a.strip() for a in aliases)
+            ):
+                raise ValueError(f"identity_v1 requires nonempty string list {key!r}")
+        if (
+            verifier_name == "identity_gated"
+            and not target.get("facts")
+            and target.get("min_non_identity_words", 0) <= 0
+        ):
+            raise ValueError("identity_gated target requires non-empty 'facts' or 'min_non_identity_words' > 0")
+        name = verifier_name
+        stratum = f"{kind}:{raw.get('slice', 'unknown')}:{raw.get('regime', 'unknown')}"
     else:
         # A mistyped adapter would otherwise omit every row and still report "prepared".
         raise PlanError("unknown_adapter:" + str(kind))
@@ -481,6 +524,26 @@ def prepare(plan_path, output, tokenizer):
                         registry[verifier]["config"] = dataclasses.asdict(config)
                     if verifier in {"reference_judge", "abstention", "math_with_judge"}:
                         registry[verifier]["config"] = {"name": verifier}
+                    if verifier == "identity":
+                        try:
+                            id_cfg = identity_verifier.IdentityVerifierConfig(
+                                **(spec.get("options") or {}).get("identity_config", DEFAULT_IDENTITY_CONFIG)
+                            )
+                        except (TypeError, ValueError) as error:
+                            raise PlanError(f"Invalid identity_config plan configuration: {error}") from error
+                        registry[verifier]["config"] = dataclasses.asdict(id_cfg)
+                        registry[verifier]["grading"] = {"scope": "response", "objective": "answer"}
+                    if verifier == "identity_gated":
+                        try:
+                            gated_cfg = identity_verifier.IdentityGatedConfig(
+                                **(spec.get("options") or {}).get(
+                                    "identity_gated_config", DEFAULT_IDENTITY_GATED_CONFIG
+                                )
+                            )
+                        except (TypeError, ValueError) as error:
+                            raise PlanError(f"Invalid identity_gated_config plan configuration: {error}") from error
+                        registry[verifier]["config"] = dataclasses.asdict(gated_cfg)
+                        registry[verifier]["grading"] = {"scope": "response", "objective": "composite"}
                     row = {
                         "input": text,
                         "label": target,
