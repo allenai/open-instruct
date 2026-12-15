@@ -80,6 +80,7 @@ def test_enabled_hook_and_disabled_native_arguments():
     encoded = json.loads(argv[argv.index("--olmo-core-config") + 1])
     expected = dataclasses.asdict(disabled.core)
     for name in (
+        "emoji_reward",
         "expert_balanced_packing",
         "expert_balance_layer_stride",
         "expert_balance_search_proposals",

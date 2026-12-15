@@ -148,3 +148,60 @@ Bad targets can still be hidden by an eligibility gate if that verifier has no i
 The pinned recorder's original protocol omission also affects historical/default-off evidence under different truncation settings. That existing upstream issue is not retrospectively repaired here; old records must not be assumed comparable merely because their old input keys match. New per-row grading identity supplements the base manifest, and runtime/verifier revision provenance is still required. The selector schema version must change if a later implementation changes its grading semantics.
 
 H180 found mixed accuracy and termination changes and retained an IF normalization confound even after reward flow was restored. It does not establish that the cleaner objective improves stopping. These code changes introduce no format bonus, new training run, sampling change or production-default change. Saved-response replay and a controlled training comparison remain separate evidence from CPU regression tests; passing input-contract tests does not establish training quality.
+
+## Emoji reward after task success
+
+Enable the modifier in a MILES run spec with final-answer grading.
+
+```toml
+[core]
+reward_final_answer_only = true
+
+[core.emoji_reward]
+task_verifiers = { math = 1.0, writing_judge = 0.8 }
+task_floors = { writing_judge = 0.8 }
+neutral_penalty = 0.50
+# Optional count-based schedule for unsolicited neutral emoji (1, 2, 3+):
+# neutral_severity_penalties = [0.25, 0.50, 0.65]
+explicit_penalty = 0.25
+apply_to_unlabeled = false
+```
+
+Each key in `task_verifiers` is the name of a registered answer or composite
+verifier. Its threshold applies to the raw verifier score before weighting. On
+an eligible final answer that violates the emoji policy, a score at or above its
+threshold is reduced by `discount * max(0, score - floor)`, where `floor` comes
+from `task_floors` and defaults to `0.0` (so a binary verifier with no floor is
+multiplied by `1 - discount`). To keep passing answers with emoji at or above
+failing partial scores, set `task_floors` to at least the verifier's highest
+failing score (for discrete partial-credit verifiers) or equal to its
+`task_verifiers` threshold (for continuous verifiers, where the discount then
+grows smoothly from `0` at the threshold). Set either `neutral_penalty`
+(default `0.0`) or a non-decreasing `neutral_severity_penalties` list indexed by
+`min(emoji_count, len(schedule)) - 1`; the two cannot be combined when
+`neutral_penalty > 0`. Only positively weighted components named in
+`task_verifiers` are eligible. Other verifier scores and failed task scores
+retain their values. Missing, unfinished, and truncated final answers skip the
+modifier. The shared selector removes hidden reasoning before emoji detection.
+
+Set `metadata.emoji_policy` on prepared prompt rows.
+
+| Policy | Effect after task success |
+|---|---|
+| `{"mode": "neutral"}` | Apply the neutral discount when the final answer contains emoji. |
+| `{"mode": "forbid"}` | Apply the explicit discount when the final answer contains emoji. |
+| `{"mode": "require_count", "count": 2}` | Apply the explicit discount when the answer has a different emoji count (`count >= 1`; use `forbid` for zero). |
+| `{"mode": "require_exact", "emoji": ["🌿"]}` | Apply the explicit discount when the emoji multiset differs. |
+| `{"mode": "ignore"}` | Exempt the row, for example when the task requires copying an input verbatim. |
+
+With `apply_to_unlabeled = true`, rows without a policy are treated as neutral;
+because `neutral_penalty` defaults to `0.0`, set `neutral_penalty > 0` or
+`neutral_severity_penalties` to discount unlabeled rows (otherwise they are only
+logged with `discount = 0.0`). The default exempts unlabeled rows. Choose thresholds that represent task
+success for the named verifiers. The detector counts fully and minimally
+qualified sequences, including joined glyphs, flags, and keycaps. Text
+presentation is excluded. There is no attempt to infer emoji intent from the
+prompt. In response metadata, `reward_components[].task_score` records the
+original score when a discount is applied, and `grading.emoji_reward` records
+the resolved mode, emoji count, and discount. Reward records distinguish the
+active modifier and each row's policy in their evidence keys.

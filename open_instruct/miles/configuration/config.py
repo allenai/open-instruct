@@ -14,6 +14,7 @@ from typing import Any
 from open_instruct.miles.configuration import (
     async_capacity,
     constraints,
+    emoji_reward,
     graph_config,
     score_centering,
     throughput,
@@ -37,6 +38,10 @@ GRADED_FILTER = "open_instruct.miles.rewards.exclusion.filter_graded_responses"
 FINISHED_FILTER = "open_instruct.miles.rewards.exclusion.filter_finished_responses"
 EXCLUSION_EMPTY_FILTERS = {EXCLUDE_TRUNCATED: FINISHED_FILTER, EXCLUDE_UNGRADED: GRADED_FILTER}
 EXPERT_SCHEDULE = "miles.backends.core_utils.expert_schedule.reorder_samples"
+EMOJI_REWARD_HOOKS = (
+    "open_instruct.miles.rewards.rewards.registered_reward",
+    "open_instruct.miles.rewards.rewards.rollout_reward",
+)
 RECORD_RESPONSE_MODES = ("off", "all", "sample")
 
 
@@ -49,6 +54,7 @@ class CoreConfig:
     reward_final_answer_only: bool = False
     # Only used by final-answer grading. Non-thinking runs must opt into none.
     reward_reasoning_mode: str = "required"
+    emoji_reward: dict[str, Any] | None = None
     exclude_ungraded: bool = True
     max_run_seconds: float | None = None
     max_run_final: bool = False
@@ -160,6 +166,11 @@ class CoreConfig:
 
     def __post_init__(self):
         validation.choice(self.reward_reasoning_mode, "core.reward_reasoning_mode", ("required", "none"))
+        if self.emoji_reward is not None:
+            if self.reward_final_answer_only is not True:
+                raise InputError("core.emoji_reward requires core.reward_final_answer_only=true")
+            modifier = emoji_reward.Config.from_mapping(self.emoji_reward)
+            object.__setattr__(self, "emoji_reward", dataclasses.asdict(modifier))
         validation.boolean(self.prompt_replay_enabled, "core.prompt_replay_enabled")
         validation.boolean(self.prompt_replay_answer_probe, "core.prompt_replay_answer_probe")
         validation.number(self.prompt_replay_fraction, "core.prompt_replay_fraction", maximum=1)
@@ -509,6 +520,14 @@ class RunConfig:
             if self.core.packing_max_tokens < self.core.max_sequence_length:
                 raise constraints.error("packing_max_tokens must cover max_sequence_length; samples are never split")
         options = self.resolved_miles()
+        if self.core.emoji_reward is not None:
+            if not self.core.reward_config:
+                raise constraints.error("core.emoji_reward requires core.reward_config")
+            if options.get("custom_rm_path") not in EMOJI_REWARD_HOOKS:
+                raise constraints.error(
+                    "core.emoji_reward requires miles.custom_rm_path to use the Open Instruct reward adapter "
+                    f"({', '.join(EMOJI_REWARD_HOOKS)}); got {options.get('custom_rm_path')!r}"
+                )
         if self.core.reward_zero_truncated and options.get("custom_reward_post_process_path") not in (
             None,
             EXCLUDE_UNGRADED,
@@ -862,10 +881,16 @@ class RunConfig:
                 "refresh qualification requires rollout_top_k=-1", constraints.Category.NOT_VALIDATED
             )
 
+    def _core_values(self):
+        values = dataclasses.asdict(self.core)
+        if self.core.emoji_reward is None:
+            values.pop("emoji_reward")
+        return values
+
     def arguments(self) -> list[str]:
         """Compile without importing CUDA, MILES, Core, or downloading models."""
         self.validate()
-        core = dataclasses.asdict(self.core)
+        core = self._core_values()
         if not self.core.expert_balanced_packing:
             # Preserve the pre-feature native argv when scheduling is disabled.
             core.pop("expert_balanced_packing")
@@ -899,7 +924,7 @@ class RunConfig:
             "throughput": throughput.report(options, self.core),
             "inference_profile": self.inference_profile,
             "runtime_validated": False,
-            "core": dataclasses.asdict(self.core),
+            "core": self._core_values(),
             "miles": options,
             "shape": {
                 "placement": "colocated (resident trainer)" if options.get("colocate", False) else "disaggregated",
