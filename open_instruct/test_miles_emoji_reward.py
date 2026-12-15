@@ -9,6 +9,7 @@ import pytest
 from open_instruct import test_miles_grading as grading_tests
 from open_instruct import test_miles_run_spec as run_spec_tests
 from open_instruct.miles.configuration.config import CoreConfig
+from open_instruct.miles.datasets import run_data
 from open_instruct.miles.rewards import emoji_reward, rewards
 
 
@@ -95,12 +96,52 @@ def test_run_spec_serializes_opt_in_and_preserves_disabled_native_arguments(tmp_
     fields = {"task_verifiers": {"task": 1.0}, "neutral_penalty": 0.5}
     with pytest.raises(ValueError, match="requires core.reward_final_answer_only"):
         run_spec_tests.spec(tmp_path, core={"emoji_reward": fields}).compile()
+    with pytest.raises(ValueError, match="Open Instruct reward adapter"):
+        run_spec_tests.spec(
+            tmp_path,
+            core={"reward_final_answer_only": True, "emoji_reward": fields},
+            miles={"custom_rm_path": "custom.module.bypass_reward"},
+        ).compile()
     enabled = run_spec_tests.spec(tmp_path, core={"reward_final_answer_only": True, "emoji_reward": fields}).compile()
     disabled = run_spec_tests.spec(tmp_path).compile()
     assert enabled.plan()["core"]["emoji_reward"]["neutral_penalty"] == 0.5
     argv = enabled.arguments()
     assert json.loads(argv[argv.index("--olmo-core-config") + 1])["emoji_reward"]["task_verifiers"] == {"task": 1.0}
     assert "emoji_reward" not in disabled.plan()["core"]
+
+
+def test_prepare_data_rejects_malformed_emoji_policy_before_training(tmp_path, monkeypatch):
+    hf = tmp_path / "hf"
+    hf.mkdir()
+    (hf / "tokenizer_config.json").write_text('{"chat_template": "template"}')
+    registry = tmp_path / "registry.json"
+    registry.write_text(
+        json.dumps({"task": {"factory": "open_instruct.miles.rewards.task_verifiers.MultiplicationVerifier"}})
+    )
+    prompt_file = tmp_path / "train.jsonl"
+    prompt_file.write_text(
+        json.dumps(
+            {
+                "input": "prompt text",
+                "metadata": {
+                    "verifiers": [{"name": "task", "target": "42"}],
+                    "emoji_policy": {"mode": "require_count", "count": True},
+                },
+            }
+        )
+        + "\n"
+    )
+    tokenizer = SimpleNamespace(chat_template="template", encode=lambda text, add_special_tokens=False: [1, 2, 3])
+    monkeypatch.setattr(run_data, "_tokenizer", lambda _path: tokenizer)
+    with pytest.raises(ValueError, match=r"train row 1:.*integer"):
+        run_data.prepare_data(
+            {"prompt_data": str(prompt_file), "reward_config": str(registry)},
+            hf,
+            tmp_path / "prepared",
+            max_prompt_length=16,
+            seed=1,
+            emoji_reward_config={"task_verifiers": {"task": 1.0}, "neutral_penalty": 0.5},
+        )
 
 
 def test_policy_rejects_unqualified_or_malformed_targets():

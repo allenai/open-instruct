@@ -497,6 +497,7 @@ def execute(spec):
                     }
                     for name in spec.judges["judging"]["bindings"]
                 },
+                emoji_reward_config=getattr(planned.core, "emoji_reward", None),
             )
         registry_module = importlib.import_module("open_instruct.miles.rewards.judge_registry")
         resolved = judging.registry(spec.judges)

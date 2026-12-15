@@ -137,3 +137,18 @@ def test_emoji_policy_and_penalty_change_the_record_identity(native, tmp_path):
     args.olmo_core = dataclasses.replace(args.olmo_core, emoji_reward=None)
     keys.append(read_record(native.create_recorder(args), sample())["input_key"])
     assert len(set(keys)) == 3
+
+
+def test_recorder_preserves_discounted_component_task_score(native, tmp_path):
+    args = arguments(tmp_path)
+    args.olmo_core = dataclasses.replace(
+        args.olmo_core, emoji_reward={"task_verifiers": {"test": 1.0}, "neutral_penalty": 1.0}
+    )
+    value = sample()
+    value.reward = 0.0
+    value.metadata["emoji_policy"] = {"mode": "neutral"}
+    value.metadata["reward_components"] = [{"name": "test", "score": 0.0, "task_score": 1.0, "weight": 1.0}]
+    row = read_record(native.create_recorder(args), value)
+    component = row["responses"][0]["reward_components"][0]
+    assert component["score"] == 0.0
+    assert component["task_score"] == 1.0

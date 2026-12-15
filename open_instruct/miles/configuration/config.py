@@ -38,6 +38,10 @@ GRADED_FILTER = "open_instruct.miles.rewards.exclusion.filter_graded_responses"
 FINISHED_FILTER = "open_instruct.miles.rewards.exclusion.filter_finished_responses"
 EXCLUSION_EMPTY_FILTERS = {EXCLUDE_TRUNCATED: FINISHED_FILTER, EXCLUDE_UNGRADED: GRADED_FILTER}
 EXPERT_SCHEDULE = "miles.backends.core_utils.expert_schedule.reorder_samples"
+EMOJI_REWARD_HOOKS = (
+    "open_instruct.miles.rewards.rewards.registered_reward",
+    "open_instruct.miles.rewards.rewards.rollout_reward",
+)
 RECORD_RESPONSE_MODES = ("off", "all", "sample")
 
 
@@ -516,6 +520,14 @@ class RunConfig:
             if self.core.packing_max_tokens < self.core.max_sequence_length:
                 raise constraints.error("packing_max_tokens must cover max_sequence_length; samples are never split")
         options = self.resolved_miles()
+        if self.core.emoji_reward is not None:
+            if not self.core.reward_config:
+                raise constraints.error("core.emoji_reward requires core.reward_config")
+            if options.get("custom_rm_path") not in EMOJI_REWARD_HOOKS:
+                raise constraints.error(
+                    "core.emoji_reward requires miles.custom_rm_path to use the Open Instruct reward adapter "
+                    f"({', '.join(EMOJI_REWARD_HOOKS)}); got {options.get('custom_rm_path')!r}"
+                )
         if self.core.reward_zero_truncated and options.get("custom_reward_post_process_path") not in (
             None,
             EXCLUDE_UNGRADED,

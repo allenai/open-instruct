@@ -168,22 +168,21 @@ apply_to_unlabeled = false
 ```
 
 Each key in `task_verifiers` is the name of a registered answer or composite
-verifier. Its threshold applies to the raw verifier score before weighting.
-On an eligible final answer that violates the emoji policy, a score at or above
-its threshold is reduced by `discount * max(0, score - floor)`, where `floor`
-comes from `task_floors` and defaults to `0.0` (so a binary verifier with no
-floor is multiplied by `1 - discount`). To keep passing answers with emoji above failing partial scores, set
-`task_floors` to at least the verifier's highest failing score (for discrete
-partial-credit verifiers) or equal to its `task_verifiers` threshold (for
-continuous verifiers, where the discount then grows smoothly from `0` at the
-threshold). Set
-either `neutral_penalty` or a non-decreasing `neutral_severity_penalties` list
-indexed by `min(emoji_count, len(schedule)) - 1` (the two cannot be combined
-when `neutral_penalty > 0`). Only positively weighted
-components named in `task_verifiers` are eligible. Other verifier scores and failed
-task scores retain their values. Missing, unfinished, and truncated final
-answers skip the modifier. The shared selector removes hidden reasoning before
-emoji detection.
+verifier. Its threshold applies to the raw verifier score before weighting. On
+an eligible final answer that violates the emoji policy, a score at or above its
+threshold is reduced by `discount * max(0, score - floor)`, where `floor` comes
+from `task_floors` and defaults to `0.0` (so a binary verifier with no floor is
+multiplied by `1 - discount`). To keep passing answers with emoji at or above
+failing partial scores, set `task_floors` to at least the verifier's highest
+failing score (for discrete partial-credit verifiers) or equal to its
+`task_verifiers` threshold (for continuous verifiers, where the discount then
+grows smoothly from `0` at the threshold). Set either `neutral_penalty`
+(default `0.0`) or a non-decreasing `neutral_severity_penalties` list indexed by
+`min(emoji_count, len(schedule)) - 1`; the two cannot be combined when
+`neutral_penalty > 0`. Only positively weighted components named in
+`task_verifiers` are eligible. Other verifier scores and failed task scores
+retain their values. Missing, unfinished, and truncated final answers skip the
+modifier. The shared selector removes hidden reasoning before emoji detection.
 
 Set `metadata.emoji_policy` on prepared prompt rows.
 
@@ -191,12 +190,14 @@ Set `metadata.emoji_policy` on prepared prompt rows.
 |---|---|
 | `{"mode": "neutral"}` | Apply the neutral discount when the final answer contains emoji. |
 | `{"mode": "forbid"}` | Apply the explicit discount when the final answer contains emoji. |
-| `{"mode": "require_count", "count": 2}` | Apply the explicit discount when the answer has a different emoji count. |
+| `{"mode": "require_count", "count": 2}` | Apply the explicit discount when the answer has a different emoji count (`count >= 1`; use `forbid` for zero). |
 | `{"mode": "require_exact", "emoji": ["🌿"]}` | Apply the explicit discount when the emoji multiset differs. |
 | `{"mode": "ignore"}` | Exempt the row, for example when the task requires copying an input verbatim. |
 
-With `apply_to_unlabeled = true`, rows without a policy are treated as neutral.
-The default exempts unlabeled rows. Choose thresholds that represent task
+With `apply_to_unlabeled = true`, rows without a policy are treated as neutral;
+because `neutral_penalty` defaults to `0.0`, set `neutral_penalty > 0` or
+`neutral_severity_penalties` to discount unlabeled rows (otherwise they are only
+logged with `discount = 0.0`). The default exempts unlabeled rows. Choose thresholds that represent task
 success for the named verifiers. The detector counts fully and minimally
 qualified sequences, including joined glyphs, flags, and keycaps. Text
 presentation is excluded. There is no attempt to infer emoji intent from the
