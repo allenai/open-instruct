@@ -159,7 +159,10 @@ reward_final_answer_only = true
 
 [core.emoji_reward]
 task_verifiers = { math = 1.0, writing_judge = 0.8 }
-neutral_penalty = 0.10
+task_floors = { writing_judge = 0.8 }
+neutral_penalty = 0.50
+# Optional count-based schedule for unsolicited neutral emoji (1, 2, 3+):
+# neutral_severity_penalties = [0.25, 0.50, 0.65]
 explicit_penalty = 0.25
 apply_to_unlabeled = false
 ```
@@ -167,8 +170,15 @@ apply_to_unlabeled = false
 Each key in `task_verifiers` is the name of a registered answer or composite
 verifier. Its threshold applies to the raw verifier score before weighting.
 On an eligible final answer that violates the emoji policy, a score at or above
-its threshold is multiplied by `1 - penalty`. Only positively weighted
-components named in this table are eligible. Other verifier scores and failed
+its threshold is reduced by `discount * max(0, score - floor)`, where `floor`
+comes from `task_floors` and defaults to `0.0` (so a binary verifier with no
+floor is multiplied by `1 - discount`). Setting `task_floors` for a
+partial-credit or continuous verifier preserves ordering above the floor so a
+passing answer with emoji does not drop below a failing partial score. Set
+either `neutral_penalty` or a non-decreasing `neutral_severity_penalties` list
+indexed by `min(emoji_count, len(schedule)) - 1` (the two cannot be combined
+when `neutral_penalty > 0`). Only positively weighted
+components named in `task_verifiers` are eligible. Other verifier scores and failed
 task scores retain their values. Missing, unfinished, and truncated final
 answers skip the modifier. The shared selector removes hidden reasoning before
 emoji detection.

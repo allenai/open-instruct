@@ -1,41 +1,17 @@
 """Opt-in discounts for emoji policy violations after a task passes."""
 
-import dataclasses
 from collections import Counter
 
 import emoji
 
 from open_instruct.miles.configuration import validation
+from open_instruct.miles.configuration.emoji_reward import Config
 from open_instruct.miles.errors import InputError
 
 _QUALIFIED = {emoji.STATUS["fully_qualified"], emoji.STATUS["minimally_qualified"]}
 _MODES = ("neutral", "forbid", "require_exact", "require_count", "ignore")
 
-
-@dataclasses.dataclass(frozen=True)
-class Config:
-    """Raw verifier score thresholds and fractional discounts for passing tasks."""
-
-    task_verifiers: dict[str, float]
-    neutral_penalty: float = 0.0
-    explicit_penalty: float = 0.25
-    apply_to_unlabeled: bool = False
-
-    @classmethod
-    def from_mapping(cls, value):
-        name = "core.emoji_reward"
-        validation.fields(value, name, {field.name for field in dataclasses.fields(cls)})
-        thresholds = validation.mapping(value.get("task_verifiers"), f"{name}.task_verifiers")
-        if not thresholds:
-            raise InputError(f"{name}.task_verifiers must name at least one task verifier")
-        for verifier, threshold in thresholds.items():
-            validation.text(verifier, f"{name}.task_verifiers key")
-            validation.number(threshold, f"{name}.task_verifiers.{verifier}", exclusive_min=True)
-        config = cls(**value)
-        validation.number(config.neutral_penalty, f"{name}.neutral_penalty", maximum=1)
-        validation.number(config.explicit_penalty, f"{name}.explicit_penalty", maximum=1)
-        validation.boolean(config.apply_to_unlabeled, f"{name}.apply_to_unlabeled")
-        return config
+__all__ = ["Config", "adjust_components", "resolve_policy", "sequences"]
 
 
 def sequences(text):
@@ -102,8 +78,15 @@ def adjust_components(config, parts, metadata, components, policy):
         violation = len(seen) != target
     else:
         violation = bool(seen)
-    penalty = config.neutral_penalty if mode == "neutral" else config.explicit_penalty
-    discount = penalty if violation else 0.0
+    if not violation:
+        discount = 0.0
+    elif mode == "neutral" and config.neutral_severity_penalties is not None:
+        schedule = config.neutral_severity_penalties
+        discount = schedule[min(len(seen), len(schedule)) - 1]
+    elif mode == "neutral":
+        discount = config.neutral_penalty
+    else:
+        discount = config.explicit_penalty
     metadata["grading"]["emoji_reward"] = {
         "mode": mode,
         "emoji_count": len(seen),
@@ -112,5 +95,7 @@ def adjust_components(config, parts, metadata, components, policy):
     }
     if discount:
         for component in eligible:
+            floor = config.task_floors.get(component["name"], 0.0)
+            headroom = max(0.0, component["score"] - floor)
             component["task_score"] = component["score"]
-            component["score"] *= 1.0 - discount
+            component["score"] -= discount * headroom

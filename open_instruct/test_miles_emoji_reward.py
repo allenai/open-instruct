@@ -109,3 +109,75 @@ def test_policy_rejects_unqualified_or_malformed_targets():
         emoji_reward.resolve_policy(config, {"mode": "require_exact", "emoji": ["not emoji"]})
     with pytest.raises(ValueError, match="integer"):
         emoji_reward.resolve_policy(config, {"mode": "require_count", "count": True})
+
+
+@pytest.mark.parametrize(
+    ("raw_score", "threshold", "floor", "penalty", "expected"),
+    [
+        # Below threshold keeps partial credit unchanged.
+        (0.75, 1.0, 0.75, 0.5, 0.75),
+        # Passing score discounts only headroom above floor, staying strictly above 0.75.
+        (1.0, 1.0, 0.75, 0.5, 0.875),
+        # Continuous verifier: floor at pass threshold scales smoothly from zero.
+        (0.82, 0.80, 0.80, 0.5, 0.81),
+        (0.80, 0.80, 0.80, 0.5, 0.80),
+    ],
+)
+def test_task_floor_discounts_headroom_only(raw_score, threshold, floor, penalty, expected):
+    config = emoji_reward.Config.from_mapping(
+        {"task_verifiers": {"partial": threshold}, "task_floors": {"partial": floor}, "neutral_penalty": penalty}
+    )
+    parts = SimpleNamespace(response="Clean answer 🌟", gate=None, completion_status="completed")
+    metadata = {"grading": {"components": {"partial": {"gate": None}}}}
+    components = [{"name": "partial", "score": raw_score, "weight": 1.0, "cost": 0.0}]
+    emoji_reward.adjust_components(config, parts, metadata, components, ("neutral", None))
+    assert components[0]["score"] == pytest.approx(expected)
+    if raw_score >= threshold:
+        assert components[0]["task_score"] == raw_score
+    else:
+        assert "task_score" not in components[0]
+
+
+@pytest.mark.parametrize(
+    ("answer", "mode", "expected_score", "expected_discount"),
+    [
+        ("<answer>42</answer>", "neutral", 3.0, 0.0),
+        ("<answer>42</answer> 🌟", "neutral", 2.5, 0.25),
+        ("<answer>42</answer> 🌟 🎉", "neutral", 2.0, 0.50),
+        ("<answer>42</answer> 🌟 🎉 🚀", "neutral", 1.7, 0.65),
+        ("<answer>42</answer> 🌟 🎉 🚀 🔥", "neutral", 1.7, 0.65),
+        # Explicit forbid still uses explicit_penalty (default 0.25), not the neutral schedule.
+        ("<answer>42</answer> 🌟 🎉 🚀", "forbid", 2.5, 0.25),
+    ],
+)
+def test_neutral_severity_schedule(registry_path, answer, mode, expected_score, expected_discount):
+    core = CoreConfig(
+        reward_config=str(registry_path),
+        reward_final_answer_only=True,
+        emoji_reward={"task_verifiers": {"task": 1.0}, "neutral_severity_penalties": [0.25, 0.50, 0.65]},
+    )
+    sample = grading_tests.item(f"Private reasoning</think>{answer}", target="42", name="task", status="completed")
+    sample.metadata["verifiers"][0]["weight"] = 2.0
+    sample.metadata["verifiers"].append({"name": "wrapper", "target": None})
+    sample.metadata["emoji_policy"] = {"mode": mode}
+    score = asyncio.run(rewards.registered_reward(SimpleNamespace(olmo_core=core), sample))
+    assert score == pytest.approx(expected_score)
+    assert sample.metadata["grading"]["emoji_reward"]["discount"] == pytest.approx(expected_discount)
+
+
+@pytest.mark.parametrize(
+    ("fields", "fragment"),
+    [
+        ({"task_verifiers": {"task": 1.0}, "task_floors": {"other": 0.5}}, "must also appear in"),
+        ({"task_verifiers": {"task": 0.8}, "task_floors": {"task": 0.9}}, "<= 0.8"),
+        ({"task_verifiers": {"task": 1.0}, "neutral_severity_penalties": []}, "nonempty list"),
+        ({"task_verifiers": {"task": 1.0}, "neutral_severity_penalties": [0.5, 0.25]}, "non-decreasing"),
+        (
+            {"task_verifiers": {"task": 1.0}, "neutral_penalty": 0.1, "neutral_severity_penalties": [0.25, 0.5]},
+            "cannot be combined",
+        ),
+    ],
+)
+def test_config_rejects_invalid_floors_and_severity_schedules(fields, fragment):
+    with pytest.raises(ValueError, match=fragment):
+        emoji_reward.Config.from_mapping(fields)

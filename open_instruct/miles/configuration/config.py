@@ -14,6 +14,7 @@ from typing import Any
 from open_instruct.miles.configuration import (
     async_capacity,
     constraints,
+    emoji_reward,
     graph_config,
     score_centering,
     throughput,
@@ -21,7 +22,6 @@ from open_instruct.miles.configuration import (
 )
 from open_instruct.miles.configuration import options as cli_options
 from open_instruct.miles.errors import InputError
-from open_instruct.miles.rewards import emoji_reward
 
 # Core attention backends the startup preflight exercises before loading the policy.
 PREFLIGHT_ATTENTION_BACKENDS = ("torch", "flash_2", "flash_3", "flash_4")
