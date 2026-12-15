@@ -399,3 +399,129 @@ def test_prepared_identity_rows_annotate_with_cascade_recipe_pools(tmp_path):
     pools.annotate(prepared_row, resolved_pools, source_pool=source_pool)
     assert prepared_row["pool_id"] == "identity"
     assert prepared_row["metadata"]["sampling_pool"] == "identity"
+
+
+def test_routed_identity_v1_uses_route_options_and_rejects_conflicts(tmp_path):
+    rows = [
+        {
+            "id": "routed-valid",
+            "route": "id_strict",
+            "verifier": "identity_gated",
+            "messages": [{"role": "user", "content": "14*6 and identify yourself."}],
+            "verifier_target": {
+                "mode": "identify_full",
+                "name_aliases": ["Olmo"],
+                "org_aliases": ["Ai2"],
+                "exact_version_aliases": ["Olmo 3.5"],
+                "facts": [["84"]],
+            },
+        },
+        {
+            "id": "routed-omitted-no-version",
+            "route": "id_strict",
+            "verifier": "identity_gated",
+            "messages": [{"role": "user", "content": "Who made Claude?"}],
+            "verifier_target": {
+                "mode": "negative_factual",
+                "name_aliases": ["Olmo"],
+                "org_aliases": ["Ai2"],
+                "facts": [["Anthropic"]],
+            },
+        },
+    ]
+    input_path = tmp_path / "routed.jsonl"
+    input_path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+    hygiene_path = tmp_path / "hygiene.json"
+    hygiene_path.write_text('{"status": "clean"}\n', encoding="utf-8")
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "sources": {
+                    "routed_identity": {
+                        "adapter": "routed_v1",
+                        "options": {
+                            "field": "route",
+                            "routes": {
+                                "id_strict": {
+                                    "adapter": "identity_v1",
+                                    "options": {
+                                        "identity_gated_config": {"omit_penalty": 0.9, "missing_version_penalty": 0.1}
+                                    },
+                                }
+                            },
+                        },
+                        "hygiene_receipt": {
+                            "path": hygiene_path.name,
+                            "sha256": hashlib.sha256(hygiene_path.read_bytes()).hexdigest(),
+                        },
+                        "inputs": [
+                            {
+                                "path": input_path.name,
+                                "sha256": hashlib.sha256(input_path.read_bytes()).hexdigest(),
+                                "revision": "a" * 40,
+                                "split": "train",
+                            }
+                        ],
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "prepared"
+    catalog = source_preparation.prepare(plan_path, out_dir, _FakeTokenizer())
+    entry = catalog["sources"]["routed_identity"]
+    assert entry["counts"]["prepared_rows"] == 1
+    assert entry["counts"]["omitted_rows"] == 1
+    verifiers = json.loads((out_dir / entry["reward_config"]["path"]).read_text(encoding="utf-8"))
+    assert verifiers["identity_gated"]["config"]["omit_penalty"] == 0.9
+    assert verifiers["identity_gated"]["config"]["missing_version_penalty"] == 0.1
+
+    # Conflicting configs for the same verifier across two routes in one source must raise PlanError.
+    conflict_rows = [rows[0], {**rows[0], "id": "routed-other", "route": "id_relaxed"}]
+    conflict_input = tmp_path / "conflict.jsonl"
+    conflict_input.write_text("".join(json.dumps(r) + "\n" for r in conflict_rows), encoding="utf-8")
+    conflict_plan = tmp_path / "conflict-plan.json"
+    conflict_plan.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "sources": {
+                    "routed_conflict": {
+                        "adapter": "routed_v1",
+                        "options": {
+                            "field": "route",
+                            "routes": {
+                                "id_strict": {
+                                    "adapter": "identity_v1",
+                                    "options": {"identity_gated_config": {"omit_penalty": 0.9}},
+                                },
+                                "id_relaxed": {
+                                    "adapter": "identity_v1",
+                                    "options": {"identity_gated_config": {"omit_penalty": 0.2}},
+                                },
+                            },
+                        },
+                        "hygiene_receipt": {
+                            "path": hygiene_path.name,
+                            "sha256": hashlib.sha256(hygiene_path.read_bytes()).hexdigest(),
+                        },
+                        "inputs": [
+                            {
+                                "path": conflict_input.name,
+                                "sha256": hashlib.sha256(conflict_input.read_bytes()).hexdigest(),
+                                "revision": "a" * 40,
+                                "split": "train",
+                            }
+                        ],
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(source_preparation.PlanError, match="Conflicting identity_gated configuration"):
+        source_preparation.prepare(conflict_plan, tmp_path / "prepared-conflict", _FakeTokenizer())

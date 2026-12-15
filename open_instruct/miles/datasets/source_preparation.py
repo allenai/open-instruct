@@ -533,13 +533,19 @@ def prepare(plan_path, output, tokenizer):
             raise ValueError("Invalid source name")
         source_options = spec.get("options") or {}
         validate_keyword_option(spec["adapter"], source_options)
-        identity_entries = {}
         if (
             spec["adapter"] == "identity_v1"
             or "identity_config" in source_options
             or "identity_gated_config" in source_options
         ):
-            identity_entries = {v: _identity_registry_entry(v, source_options) for v in ("identity", "identity_gated")}
+            for verifier_name in ("identity", "identity_gated"):
+                _identity_registry_entry(verifier_name, source_options)
+        if spec["adapter"] == "routed_v1" and isinstance(source_options.get("routes"), dict):
+            for route_spec in source_options["routes"].values():
+                if isinstance(route_spec, dict) and route_spec.get("adapter") == "identity_v1":
+                    route_opts = route_spec.get("options") or {}
+                    for verifier_name in ("identity", "identity_gated"):
+                        _identity_registry_entry(verifier_name, route_opts)
         root = output / name
         root.mkdir()
         # A prior hygiene receipt is required; this operation does not rerun decon.
@@ -561,7 +567,9 @@ def prepare(plan_path, output, tokenizer):
                     counts["input_rows"] += 1
                     try:
                         ms, target, verifier, stratum = adapt(raw, spec["adapter"], spec.get("options"))
-                        effective_adapter, _ = resolved_adapter(raw, spec["adapter"], spec.get("options"))
+                        effective_adapter, effective_options = resolved_adapter(
+                            raw, spec["adapter"], spec.get("options")
+                        )
                     except (ValueError, KeyError, TypeError, SchemaError) as error:
                         reason = f"{type(error).__name__}: {error}"
                         counts["omitted_rows"] += 1
@@ -591,9 +599,10 @@ def prepare(plan_path, output, tokenizer):
                         target["think_prefix_in_prompt"] = text.endswith("<think>")
                     tokens = len(tokenizer.encode(text, add_special_tokens=False))
                     if verifier in {"identity", "identity_gated"}:
-                        registry[verifier] = identity_entries.get(verifier) or _identity_registry_entry(
-                            verifier, source_options
-                        )
+                        id_entry = _identity_registry_entry(verifier, effective_options or {})
+                        if verifier in registry and registry[verifier] != id_entry:
+                            raise PlanError(f"Conflicting {verifier} configuration across routes in source {name!r}")
+                        registry[verifier] = id_entry
                     else:
                         registry[verifier] = {"factory": FACTORIES[verifier]}
                         if verifier == "complete_code":
