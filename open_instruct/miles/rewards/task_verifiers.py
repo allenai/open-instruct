@@ -10,6 +10,7 @@ import dataclasses
 import importlib
 import json
 import re
+from decimal import Decimal, InvalidOperation
 
 from open_instruct.miles.errors import InputError
 
@@ -49,10 +50,14 @@ class MultiplicationVerifier:
         return RewardConfig
 
     async def async_call(self, tokens, prediction, label, **kwargs):
+        _, opening, rest = prediction.partition("<answer>")
+        answer, closing, _ = rest.partition("</answer>")
+        if not opening or not closing:
+            return RewardResult(0.0)
         try:
-            answer = prediction[prediction.find("<answer>") + len("<answer>") : prediction.find("</answer>")]
-            score = float(float(answer.replace(",", "").strip()) == float(scalar_target(label)))
-        except (TypeError, ValueError):
+            product = Decimal(answer.replace(",", "").strip())
+            score = float(product.is_finite() and product == Decimal(scalar_target(label)))
+        except (InvalidOperation, TypeError, ValueError):
             score = 0.0
         return RewardResult(score)
 

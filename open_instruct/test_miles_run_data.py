@@ -203,6 +203,22 @@ def test_prepared_cleaned_gsm8k_resumes_without_changing_dataset(environment, mo
     assert json.loads(before)["metadata"]["source_dataset"] == "techarb/gsm8k-cleaner"
 
 
+@pytest.mark.parametrize(
+    "prediction, expected",
+    [
+        ("</think><answer>144</answer>", 1.0),
+        ("<answer> 144.0 </answer>", 1.0),
+        ("<answer>1440", 0.0),
+        ("Result 144</answer>", 0.0),
+        ("<answer>144.00000000000001</answer>", 0.0),
+        ("<answer>not a number</answer>", 0.0),
+    ],
+)
+def test_multiplication_requires_a_complete_exact_answer(prediction, expected):
+    verifier = run_data.MultiplicationVerifier()
+    assert asyncio.run(verifier.async_call([], prediction, "144")).score == expected
+
+
 def test_generated_multiplication_is_reproducible_and_preserves_reward_weights(environment, tmp_path):
     data = {"tasks": [{"task": "multiplication", "train_count": 8, "eval_count": 4}]}
     first = prepare(environment, data)
