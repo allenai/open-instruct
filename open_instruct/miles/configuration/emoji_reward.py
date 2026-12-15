@@ -43,16 +43,19 @@ class Config:
                 if discount < previous:
                     raise InputError(f"{name}.neutral_severity_penalties must be non-decreasing")
                 previous = discount
-        normalized = {
-            **value,
-            "task_verifiers": dict(thresholds),
-            "task_floors": dict(floors),
-            "neutral_severity_penalties": list(schedule) if schedule is not None else None,
-        }
-        config = cls(**normalized)
-        validation.number(config.neutral_penalty, f"{name}.neutral_penalty", maximum=1)
-        validation.number(config.explicit_penalty, f"{name}.explicit_penalty", maximum=1)
-        validation.boolean(config.apply_to_unlabeled, f"{name}.apply_to_unlabeled")
-        if config.neutral_severity_penalties is not None and config.neutral_penalty > 0:
+        neutral_penalty = value.get("neutral_penalty", 0.0)
+        explicit_penalty = value.get("explicit_penalty", 0.25)
+        apply_to_unlabeled = value.get("apply_to_unlabeled", False)
+        validation.number(neutral_penalty, f"{name}.neutral_penalty", maximum=1)
+        validation.number(explicit_penalty, f"{name}.explicit_penalty", maximum=1)
+        validation.boolean(apply_to_unlabeled, f"{name}.apply_to_unlabeled")
+        if schedule is not None and neutral_penalty > 0:
             raise InputError(f"{name}.neutral_severity_penalties cannot be combined with a nonzero neutral_penalty")
-        return config
+        return cls(
+            task_verifiers=dict(thresholds),
+            neutral_penalty=neutral_penalty,
+            explicit_penalty=explicit_penalty,
+            apply_to_unlabeled=apply_to_unlabeled,
+            task_floors=dict(floors),
+            neutral_severity_penalties=list(schedule) if schedule is not None else None,
+        )
