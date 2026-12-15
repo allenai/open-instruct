@@ -85,6 +85,7 @@ shuffle = true
 
 [[data.sources]]
 name = "identity_pool"
+pool = "identity"
 prompt_data = "/weka/olmo-3p5-post-checkpoints/YOUR_USERNAME/datasets/identity-v1/identity-pool-v1.jsonl.gz"
 reward_config = "/weka/olmo-3p5-post-checkpoints/YOUR_USERNAME/datasets/identity-v1/verifiers.json"
 
@@ -97,9 +98,11 @@ weights = { identity = 1.0 }
 
 [training]
 filter_zero_std_groups = true
-# Conservative cascade LR and short horizon (80 updates x 32 prompts = 2,560
-# prompt-groups, ~1.1 epochs over the 2,384-row expanded identity pool) with
-# checkpoints every 20 steps; run the held-out identity eval offline on saves.
+# Conservative cascade LR and short horizon (80 updates x 32 kept groups = 2,560
+# kept prompt-groups; because filter_zero_std_groups drops and refills all-0/all-1
+# groups, actual unique prompt passes over the 2,384-row pool will exceed ~1.1 epochs —
+# monitor rollout/raw_reward_unfiltered early). Retain every 20-step save for offline
+# held-out identity evaluation.
 learning_rate = 5e-6
 num_rollouts = 80
 save_interval = 20
@@ -118,8 +121,6 @@ gpus = 16
 rollout_batch_size = 32
 samples_per_prompt = 8
 global_batch_size = 256
-eval_temperature = 0.0
-eval_top_p = 1.0
 max_response_length = 4096
 max_context_length = 8192
 profile = "generic"
@@ -146,6 +147,7 @@ reward_reasoning_mode = "required"
 reward_zero_truncated = true
 max_policy_lag = 12
 checkpoint_keep_last = 2
+checkpoint_keep_every = 20
 save_final_checkpoint = true
 publication_mode = "refresh"
 engine_drain_timeout = 900.0

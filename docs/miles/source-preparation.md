@@ -64,6 +64,7 @@ and are recorded as omissions rather than moved across conversation turns.
 | `deterministic_v1` | Existing numeric, exact-text/JSON, countdown and knights contracts in `target` |
 | `toolrl_v1` | Canonical ToolRL messages, tools and reference calls; original partial-credit reward (mapped onto 0 to 1 for training) and format-only answer rows |
 | `single_step_tool_v1` | NeMo offline next-action routes with native conversational, function-calling or SWE-pivot comparison rules |
+| `identity_v1` | Model self-identification rows (`verifier` in `{identity, identity_gated}`) with `verifier_target` mode/aliases; gated rows require non-empty `facts` (list of nonempty alias lists) or `min_non_identity_words > 0`. Optional `options.identity_config` and `options.identity_gated_config` dicts merge onto the tuned H210 defaults |
 
 New registries use
 `open_instruct.miles.rewards.deterministic_verifiers.DeterministicVerifier`.

@@ -53,6 +53,11 @@ FACTORIES = {
 }
 
 IDENTITY_MODES = frozenset({"identify_full", "identify_name", "negative_factual", "negative_unprompted"})
+# Tuned against the H210 Olmo 3.5 Tiny identity pilots (v1-v3):
+# - Direct/multi-turn inquiries grant 0.4 partial credit for naming model or org alone.
+# - Gated hybrid/negative rows keep task correctness as a strict gate and apply
+#   multiplicative penalties, including a 0.15 composite reasoning-trace penalty
+#   (`cot_wrong_claim_penalty`) when first-person wrong-brand claims appear in `<think>`.
 DEFAULT_IDENTITY_CONFIG = {"partial_score": 0.4}
 DEFAULT_IDENTITY_GATED_CONFIG = {
     "partial_penalty": 0.2,
@@ -62,6 +67,84 @@ DEFAULT_IDENTITY_GATED_CONFIG = {
     "missing_version_penalty": 0.0,
     "cot_wrong_claim_penalty": 0.15,
 }
+
+
+def _validate_identity_alias_list(target, key, *, required=True):
+    aliases = target.get(key)
+    if aliases is None and not required:
+        return
+    if (
+        not isinstance(aliases, list)
+        or (required and not aliases)
+        or not all(isinstance(a, str) and a.strip() for a in aliases)
+    ):
+        raise ValueError(f"identity_v1 requires nonempty string list {key!r}")
+
+
+def _validate_identity_target(verifier_name, target):
+    mode = target.get("mode")
+    if mode not in IDENTITY_MODES:
+        raise ValueError(f"Unsupported identity_v1 mode: {mode!r}")
+    _validate_identity_alias_list(target, "name_aliases", required=True)
+    _validate_identity_alias_list(target, "org_aliases", required=True)
+    _validate_identity_alias_list(target, "exact_version_aliases", required=False)
+
+    facts = target.get("facts")
+    if facts is not None and (
+        not isinstance(facts, list)
+        or not all(
+            isinstance(group, list) and group and all(isinstance(alt, str) and alt.strip() for alt in group)
+            for group in facts
+        )
+    ):
+        raise ValueError("identity_v1 'facts' must be a list of nonempty lists of nonblank strings")
+
+    for int_key in ("min_words", "max_words", "min_non_identity_words"):
+        val = target.get(int_key)
+        if val is not None and (type(val) is not int or val < 0):
+            raise ValueError(f"identity_v1 {int_key!r} must be a nonnegative integer")
+    if (
+        target.get("min_words") is not None
+        and target.get("max_words") is not None
+        and target["min_words"] > target["max_words"]
+    ):
+        raise ValueError("identity_v1 requires min_words <= max_words")
+
+    if verifier_name == "identity_gated":
+        min_non_id = target.get("min_non_identity_words") or 0
+        if not facts and min_non_id <= 0:
+            raise ValueError("identity_gated target requires non-empty 'facts' or 'min_non_identity_words' > 0")
+
+
+def _identity_registry_entry(verifier, options):
+    # Config overrides come from top-level source options (partial dicts merge onto defaults).
+    if verifier == "identity":
+        option_key, defaults, config_cls, objective = (
+            "identity_config",
+            DEFAULT_IDENTITY_CONFIG,
+            identity_verifier.IdentityVerifierConfig,
+            "answer",
+        )
+    else:
+        option_key, defaults, config_cls, objective = (
+            "identity_gated_config",
+            DEFAULT_IDENTITY_GATED_CONFIG,
+            identity_verifier.IdentityGatedConfig,
+            "composite",
+        )
+    override = options.get(option_key)
+    if override is not None and not isinstance(override, dict):
+        raise PlanError(f"Invalid {option_key} plan configuration: expected object")
+    merged = {**defaults, **(override or {})}
+    try:
+        cfg = config_cls(**merged)
+    except (TypeError, ValueError) as error:
+        raise PlanError(f"Invalid {option_key} plan configuration: {error}") from error
+    return {
+        "factory": FACTORIES[verifier],
+        "config": dataclasses.asdict(cfg),
+        "grading": {"scope": "response", "objective": objective},
+    }
 
 
 class PlanError(Exception):
@@ -414,23 +497,7 @@ def adapt(raw, kind, options=None):
         if not isinstance(raw_target, dict):
             raise ValueError("identity_v1 requires a dict verifier_target")
         target = copy.deepcopy(raw_target)
-        mode = target.get("mode")
-        if mode not in IDENTITY_MODES:
-            raise ValueError(f"Unsupported identity_v1 mode: {mode!r}")
-        for key in ("name_aliases", "org_aliases"):
-            aliases = target.get(key)
-            if (
-                not isinstance(aliases, list)
-                or not aliases
-                or not all(isinstance(a, str) and a.strip() for a in aliases)
-            ):
-                raise ValueError(f"identity_v1 requires nonempty string list {key!r}")
-        if (
-            verifier_name == "identity_gated"
-            and not target.get("facts")
-            and target.get("min_non_identity_words", 0) <= 0
-        ):
-            raise ValueError("identity_gated target requires non-empty 'facts' or 'min_non_identity_words' > 0")
+        _validate_identity_target(verifier_name, target)
         name = verifier_name
         stratum = f"{kind}:{raw.get('slice', 'unknown')}:{raw.get('regime', 'unknown')}"
     else:
@@ -514,36 +581,37 @@ def prepare(plan_path, output, tokenizer):
                             raise PlanError("ToolRL requires an exact reasoning prefix, without trailing whitespace")
                         target["think_prefix_in_prompt"] = text.endswith("<think>")
                     tokens = len(tokenizer.encode(text, add_special_tokens=False))
-                    registry[verifier] = {"factory": FACTORIES[verifier]}
-                    if verifier == "complete_code":
-                        try:
-                            config = complete_code.Config(**spec.get("code_service", {}))
-                            complete_code.validate_config(config)
-                        except (TypeError, ValueError) as error:
-                            raise PlanError(f"Invalid code_service plan configuration: {error}") from error
-                        registry[verifier]["config"] = dataclasses.asdict(config)
-                    if verifier in {"reference_judge", "abstention", "math_with_judge"}:
-                        registry[verifier]["config"] = {"name": verifier}
-                    if verifier == "identity":
-                        try:
-                            id_cfg = identity_verifier.IdentityVerifierConfig(
-                                **(spec.get("options") or {}).get("identity_config", DEFAULT_IDENTITY_CONFIG)
-                            )
-                        except (TypeError, ValueError) as error:
-                            raise PlanError(f"Invalid identity_config plan configuration: {error}") from error
-                        registry[verifier]["config"] = dataclasses.asdict(id_cfg)
-                        registry[verifier]["grading"] = {"scope": "response", "objective": "answer"}
-                    if verifier == "identity_gated":
-                        try:
-                            gated_cfg = identity_verifier.IdentityGatedConfig(
-                                **(spec.get("options") or {}).get(
-                                    "identity_gated_config", DEFAULT_IDENTITY_GATED_CONFIG
+                    if verifier in {"identity", "identity_gated"}:
+                        id_entry = _identity_registry_entry(verifier, spec.get("options") or {})
+                        if (
+                            id_entry["config"].get("missing_version_penalty", 0.0) > 0.0
+                            and target["mode"] in {"identify_full", "identify_name"}
+                            and not target.get("exact_version_aliases")
+                        ):
+                            counts["omitted_rows"] += 1
+                            dispositions.write(
+                                json.dumps(
+                                    {
+                                        "id": identity,
+                                        "status": "omitted",
+                                        "reason": "ValueError: missing_version_penalty > 0 requires non-empty exact_version_aliases",
+                                    }
                                 )
+                                + "\n"
                             )
-                        except (TypeError, ValueError) as error:
-                            raise PlanError(f"Invalid identity_gated_config plan configuration: {error}") from error
-                        registry[verifier]["config"] = dataclasses.asdict(gated_cfg)
-                        registry[verifier]["grading"] = {"scope": "response", "objective": "composite"}
+                            continue
+                        registry[verifier] = id_entry
+                    else:
+                        registry[verifier] = {"factory": FACTORIES[verifier]}
+                        if verifier == "complete_code":
+                            try:
+                                config = complete_code.Config(**spec.get("code_service", {}))
+                                complete_code.validate_config(config)
+                            except (TypeError, ValueError) as error:
+                                raise PlanError(f"Invalid code_service plan configuration: {error}") from error
+                            registry[verifier]["config"] = dataclasses.asdict(config)
+                        if verifier in {"reference_judge", "abstention", "math_with_judge"}:
+                            registry[verifier]["config"] = {"name": verifier}
                     row = {
                         "input": text,
                         "label": target,
