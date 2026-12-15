@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from open_instruct.miles.configuration.config import CoreConfig
 from open_instruct.miles.configuration.run_spec import RunSpec
 from open_instruct.miles.datasets import pools, source_preparation
@@ -249,6 +251,25 @@ def test_identity_v1_omits_malformed_task_gates_and_word_bounds(tmp_path):
             "messages": [{"role": "user", "content": "14*6?"}],
             "verifier_target": {**base_target, "facts": [["84"]], "min_non_identity_words": "5"},
         },
+        # Explicit JSON null word bounds must be rejected, not passed through to grading.
+        {
+            "id": "null-min-words",
+            "verifier": "identity_gated",
+            "messages": [{"role": "user", "content": "14*6?"}],
+            "verifier_target": {**base_target, "facts": [["84"]], "min_words": None},
+        },
+        {
+            "id": "null-max-words",
+            "verifier": "identity_gated",
+            "messages": [{"role": "user", "content": "14*6?"}],
+            "verifier_target": {**base_target, "facts": [["84"]], "max_words": None},
+        },
+        {
+            "id": "null-non-id-words",
+            "verifier": "identity_gated",
+            "messages": [{"role": "user", "content": "14*6?"}],
+            "verifier_target": {**base_target, "facts": [["84"]], "min_non_identity_words": None},
+        },
         # Inverted min_words > max_words.
         {
             "id": "inverted-word-bounds",
@@ -264,6 +285,12 @@ def test_identity_v1_omits_malformed_task_gates_and_word_bounds(tmp_path):
     assert entry["counts"]["input_rows"] == len(bad_rows)
     assert entry["counts"]["prepared_rows"] == 0
     assert entry["counts"]["omitted_rows"] == len(bad_rows)
+    dispositions = [
+        json.loads(line)
+        for line in (out_dir / "id01_identity" / "dispositions.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert {d["id"] for d in dispositions} == {r["id"] for r in bad_rows}
+    assert all(d["reason"].startswith("ValueError:") for d in dispositions)
 
 
 def test_identity_v1_merges_partial_config_overrides_and_checks_version_aliases(tmp_path):
@@ -281,7 +308,7 @@ def test_identity_v1_merges_partial_config_overrides_and_checks_version_aliases(
             },
         },
         {
-            "id": "missing-version-aliases",
+            "id": "missing-version-aliases-identify",
             "verifier": "identity_gated",
             "messages": [{"role": "user", "content": "14*6 and identify yourself."}],
             "verifier_target": {
@@ -289,6 +316,19 @@ def test_identity_v1_merges_partial_config_overrides_and_checks_version_aliases(
                 "name_aliases": ["Olmo"],
                 "org_aliases": ["Ai2"],
                 "facts": [["84"]],
+            },
+        },
+        # Verifiers check exact_version_aliases unconditionally for all modes when
+        # missing_version_penalty > 0, so negative modes without aliases must omit too.
+        {
+            "id": "missing-version-aliases-negative",
+            "verifier": "identity_gated",
+            "messages": [{"role": "user", "content": "Who created Claude?"}],
+            "verifier_target": {
+                "mode": "negative_factual",
+                "name_aliases": ["Olmo"],
+                "org_aliases": ["Ai2"],
+                "facts": [["Anthropic"]],
             },
         },
     ]
@@ -299,7 +339,13 @@ def test_identity_v1_merges_partial_config_overrides_and_checks_version_aliases(
     catalog = source_preparation.prepare(plan_path, out_dir, _FakeTokenizer())
     entry = catalog["sources"]["id01_identity"]
     assert entry["counts"]["prepared_rows"] == 1
-    assert entry["counts"]["omitted_rows"] == 1
+    assert entry["counts"]["omitted_rows"] == 2
+    dispositions = [
+        json.loads(line)
+        for line in (out_dir / "id01_identity" / "dispositions.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert {d["id"] for d in dispositions} == {"missing-version-aliases-identify", "missing-version-aliases-negative"}
+    assert all("exact_version_aliases" in d["reason"] for d in dispositions)
 
     verifiers = json.loads((out_dir / entry["reward_config"]["path"]).read_text(encoding="utf-8"))
     cfg = verifiers["identity_gated"]["config"]
@@ -310,6 +356,25 @@ def test_identity_v1_merges_partial_config_overrides_and_checks_version_aliases(
         cfg["cot_wrong_claim_penalty"] == source_preparation.DEFAULT_IDENTITY_GATED_CONFIG["cot_wrong_claim_penalty"]
     )
     assert cfg["wrong_claim_penalty"] == source_preparation.DEFAULT_IDENTITY_GATED_CONFIG["wrong_claim_penalty"]
+
+
+def test_identity_v1_invalid_config_override_fails_even_with_zero_valid_rows(tmp_path):
+    rows = [
+        {
+            "id": "bad-row",
+            "verifier": "identity_gated",
+            "messages": [{"role": "user", "content": "14*6?"}],
+            "verifier_target": {
+                "mode": "identify_full",
+                "name_aliases": ["Olmo"],
+                "org_aliases": ["Ai2"],
+                "facts": [],
+            },
+        }
+    ]
+    plan_path = _write_plan(tmp_path, rows, options={"identity_gated_config": {"omit_penalty": 2.0}})
+    with pytest.raises(source_preparation.PlanError, match="identity_gated_config"):
+        source_preparation.prepare(plan_path, tmp_path / "prepared", _FakeTokenizer())
 
 
 def test_prepared_identity_rows_annotate_with_cascade_recipe_pools(tmp_path):

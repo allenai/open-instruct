@@ -81,7 +81,7 @@ def _validate_identity_alias_list(target, key, *, required=True):
         raise ValueError(f"identity_v1 requires nonempty string list {key!r}")
 
 
-def _validate_identity_target(verifier_name, target):
+def _validate_identity_target(verifier_name, target, options=None):
     mode = target.get("mode")
     if mode not in IDENTITY_MODES:
         raise ValueError(f"Unsupported identity_v1 mode: {mode!r}")
@@ -100,20 +100,21 @@ def _validate_identity_target(verifier_name, target):
         raise ValueError("identity_v1 'facts' must be a list of nonempty lists of nonblank strings")
 
     for int_key in ("min_words", "max_words", "min_non_identity_words"):
-        val = target.get(int_key)
-        if val is not None and (type(val) is not int or val < 0):
-            raise ValueError(f"identity_v1 {int_key!r} must be a nonnegative integer")
-    if (
-        target.get("min_words") is not None
-        and target.get("max_words") is not None
-        and target["min_words"] > target["max_words"]
-    ):
+        if int_key in target:
+            val = target[int_key]
+            if type(val) is not int or val < 0:
+                raise ValueError(f"identity_v1 {int_key!r} must be a nonnegative integer")
+    if "min_words" in target and "max_words" in target and target["min_words"] > target["max_words"]:
         raise ValueError("identity_v1 requires min_words <= max_words")
 
     if verifier_name == "identity_gated":
-        min_non_id = target.get("min_non_identity_words") or 0
+        min_non_id = target.get("min_non_identity_words", 0)
         if not facts and min_non_id <= 0:
             raise ValueError("identity_gated target requires non-empty 'facts' or 'min_non_identity_words' > 0")
+
+    entry = _identity_registry_entry(verifier_name, options or {})
+    if entry["config"].get("missing_version_penalty", 0.0) > 0.0 and not target.get("exact_version_aliases"):
+        raise ValueError("missing_version_penalty > 0 requires non-empty exact_version_aliases")
 
 
 def _identity_registry_entry(verifier, options):
@@ -497,7 +498,7 @@ def adapt(raw, kind, options=None):
         if not isinstance(raw_target, dict):
             raise ValueError("identity_v1 requires a dict verifier_target")
         target = copy.deepcopy(raw_target)
-        _validate_identity_target(verifier_name, target)
+        _validate_identity_target(verifier_name, target, options)
         name = verifier_name
         stratum = f"{kind}:{raw.get('slice', 'unknown')}:{raw.get('regime', 'unknown')}"
     else:
@@ -530,7 +531,15 @@ def prepare(plan_path, output, tokenizer):
     for name, spec in plan["sources"].items():
         if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name) is None:
             raise ValueError("Invalid source name")
-        validate_keyword_option(spec["adapter"], spec.get("options") or {})
+        source_options = spec.get("options") or {}
+        validate_keyword_option(spec["adapter"], source_options)
+        identity_entries = {}
+        if (
+            spec["adapter"] == "identity_v1"
+            or "identity_config" in source_options
+            or "identity_gated_config" in source_options
+        ):
+            identity_entries = {v: _identity_registry_entry(v, source_options) for v in ("identity", "identity_gated")}
         root = output / name
         root.mkdir()
         # A prior hygiene receipt is required; this operation does not rerun decon.
@@ -582,25 +591,9 @@ def prepare(plan_path, output, tokenizer):
                         target["think_prefix_in_prompt"] = text.endswith("<think>")
                     tokens = len(tokenizer.encode(text, add_special_tokens=False))
                     if verifier in {"identity", "identity_gated"}:
-                        id_entry = _identity_registry_entry(verifier, spec.get("options") or {})
-                        if (
-                            id_entry["config"].get("missing_version_penalty", 0.0) > 0.0
-                            and target["mode"] in {"identify_full", "identify_name"}
-                            and not target.get("exact_version_aliases")
-                        ):
-                            counts["omitted_rows"] += 1
-                            dispositions.write(
-                                json.dumps(
-                                    {
-                                        "id": identity,
-                                        "status": "omitted",
-                                        "reason": "ValueError: missing_version_penalty > 0 requires non-empty exact_version_aliases",
-                                    }
-                                )
-                                + "\n"
-                            )
-                            continue
-                        registry[verifier] = id_entry
+                        registry[verifier] = identity_entries.get(verifier) or _identity_registry_entry(
+                            verifier, source_options
+                        )
                     else:
                         registry[verifier] = {"factory": FACTORIES[verifier]}
                         if verifier == "complete_code":
