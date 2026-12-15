@@ -22,6 +22,7 @@ from open_instruct.miles.datasets import long_context, tool_conversations, toolr
 from open_instruct.miles.rewards import (
     abstention,
     complete_code,
+    identity_verifier,
     litmus,
     math_with_judge,
     nemo_tool_calls,
@@ -47,7 +48,104 @@ FACTORIES = {
     "calendar": "open_instruct.miles.rewards.nvidia_constraints.CalendarVerifier",
     "reasoning_gym": "open_instruct.miles.rewards.reasoning_gym.ReasoningGymVerifier",
     "litmus": "open_instruct.miles.rewards.litmus.LitmusVerifier",
+    "identity": "open_instruct.miles.rewards.identity_verifier.IdentityVerifier",
+    "identity_gated": "open_instruct.miles.rewards.identity_verifier.IdentityGatedVerifier",
 }
+
+IDENTITY_MODES = frozenset({"identify_full", "identify_name", "negative_factual", "negative_unprompted"})
+# Tuned against the H210 Olmo 3.5 Tiny identity pilots (v1-v3):
+# - Direct/multi-turn inquiries grant 0.4 partial credit for naming model or org alone.
+# - Gated hybrid/negative rows keep task correctness as a strict gate and apply
+#   multiplicative penalties, including a 0.15 composite reasoning-trace penalty
+#   (`cot_wrong_claim_penalty`) when first-person wrong-brand claims appear in `<think>`.
+DEFAULT_IDENTITY_CONFIG = {"partial_score": 0.4}
+DEFAULT_IDENTITY_GATED_CONFIG = {
+    "partial_penalty": 0.2,
+    "omit_penalty": 0.4,
+    "unprompted_penalty": 0.4,
+    "wrong_claim_penalty": 0.65,
+    "missing_version_penalty": 0.0,
+    "cot_wrong_claim_penalty": 0.15,
+}
+
+
+def _validate_identity_alias_list(target, key, *, required=True):
+    aliases = target.get(key)
+    if aliases is None and not required:
+        return
+    if (
+        not isinstance(aliases, list)
+        or (required and not aliases)
+        or not all(isinstance(a, str) and a.strip() for a in aliases)
+    ):
+        raise ValueError(f"identity_v1 requires nonempty string list {key!r}")
+
+
+def _validate_identity_target(verifier_name, target, options=None):
+    mode = target.get("mode")
+    if mode not in IDENTITY_MODES:
+        raise ValueError(f"Unsupported identity_v1 mode: {mode!r}")
+    _validate_identity_alias_list(target, "name_aliases", required=True)
+    _validate_identity_alias_list(target, "org_aliases", required=True)
+    _validate_identity_alias_list(target, "exact_version_aliases", required=False)
+
+    facts = target.get("facts")
+    if facts is not None and (
+        not isinstance(facts, list)
+        or not all(
+            isinstance(group, list) and group and all(isinstance(alt, str) and alt.strip() for alt in group)
+            for group in facts
+        )
+    ):
+        raise ValueError("identity_v1 'facts' must be a list of nonempty lists of nonblank strings")
+
+    for int_key in ("min_words", "max_words", "min_non_identity_words"):
+        if int_key in target:
+            val = target[int_key]
+            if type(val) is not int or val < 0:
+                raise ValueError(f"identity_v1 {int_key!r} must be a nonnegative integer")
+    if "min_words" in target and "max_words" in target and target["min_words"] > target["max_words"]:
+        raise ValueError("identity_v1 requires min_words <= max_words")
+
+    if verifier_name == "identity_gated":
+        min_non_id = target.get("min_non_identity_words", 0)
+        if not facts and min_non_id <= 0:
+            raise ValueError("identity_gated target requires non-empty 'facts' or 'min_non_identity_words' > 0")
+
+    entry = _identity_registry_entry(verifier_name, options or {})
+    if entry["config"].get("missing_version_penalty", 0.0) > 0.0 and not target.get("exact_version_aliases"):
+        raise ValueError("missing_version_penalty > 0 requires non-empty exact_version_aliases")
+
+
+def _identity_registry_entry(verifier, options):
+    # Config overrides come from top-level source options (partial dicts merge onto defaults).
+    if verifier == "identity":
+        option_key, defaults, config_cls, objective = (
+            "identity_config",
+            DEFAULT_IDENTITY_CONFIG,
+            identity_verifier.IdentityVerifierConfig,
+            "answer",
+        )
+    else:
+        option_key, defaults, config_cls, objective = (
+            "identity_gated_config",
+            DEFAULT_IDENTITY_GATED_CONFIG,
+            identity_verifier.IdentityGatedConfig,
+            "composite",
+        )
+    override = options.get(option_key)
+    if override is not None and not isinstance(override, dict):
+        raise PlanError(f"Invalid {option_key} plan configuration: expected object")
+    merged = {**defaults, **(override or {})}
+    try:
+        cfg = config_cls(**merged)
+    except (TypeError, ValueError) as error:
+        raise PlanError(f"Invalid {option_key} plan configuration: {error}") from error
+    return {
+        "factory": FACTORIES[verifier],
+        "config": dataclasses.asdict(cfg),
+        "grading": {"scope": "response", "objective": objective},
+    }
 
 
 class PlanError(Exception):
@@ -218,6 +316,8 @@ def adapt(raw, kind, options=None):
         if not isinstance(context, list) or not isinstance(raw.get("question"), str):
             raise ValueError("AceCode requires context messages and a text question")
         raw["input"] = context
+    if kind == "identity_v1" and "messages" in raw and "input" not in raw:
+        raw = {**raw, "input": raw["messages"]}
     tool_answer = (kind == "structured_v1" or (kind == "nemo_v1" and "schema_str" in raw)) and raw.get(
         "response_mode"
     ) == "tool_call"
@@ -390,6 +490,17 @@ def adapt(raw, kind, options=None):
         target = copy.deepcopy(raw["target"])
         local.validate_target(target)
         name, stratum = "deterministic", kind + ":" + target["kind"]
+    elif kind == "identity_v1":
+        verifier_name = raw["verifier"]
+        if verifier_name not in {"identity", "identity_gated"}:
+            raise ValueError(f"Unsupported identity_v1 verifier: {verifier_name!r}")
+        raw_target = raw["verifier_target"]
+        if not isinstance(raw_target, dict):
+            raise ValueError("identity_v1 requires a dict verifier_target")
+        target = copy.deepcopy(raw_target)
+        _validate_identity_target(verifier_name, target, options)
+        name = verifier_name
+        stratum = f"{kind}:{raw.get('slice', 'unknown')}:{raw.get('regime', 'unknown')}"
     else:
         # A mistyped adapter would otherwise omit every row and still report "prepared".
         raise PlanError("unknown_adapter:" + str(kind))
@@ -420,7 +531,21 @@ def prepare(plan_path, output, tokenizer):
     for name, spec in plan["sources"].items():
         if re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", name) is None:
             raise ValueError("Invalid source name")
-        validate_keyword_option(spec["adapter"], spec.get("options") or {})
+        source_options = spec.get("options") or {}
+        validate_keyword_option(spec["adapter"], source_options)
+        if (
+            spec["adapter"] == "identity_v1"
+            or "identity_config" in source_options
+            or "identity_gated_config" in source_options
+        ):
+            for verifier_name in ("identity", "identity_gated"):
+                _identity_registry_entry(verifier_name, source_options)
+        if spec["adapter"] == "routed_v1" and isinstance(source_options.get("routes"), dict):
+            for route_spec in source_options["routes"].values():
+                if isinstance(route_spec, dict) and route_spec.get("adapter") == "identity_v1":
+                    route_opts = route_spec.get("options") or {}
+                    for verifier_name in ("identity", "identity_gated"):
+                        _identity_registry_entry(verifier_name, route_opts)
         root = output / name
         root.mkdir()
         # A prior hygiene receipt is required; this operation does not rerun decon.
@@ -442,7 +567,9 @@ def prepare(plan_path, output, tokenizer):
                     counts["input_rows"] += 1
                     try:
                         ms, target, verifier, stratum = adapt(raw, spec["adapter"], spec.get("options"))
-                        effective_adapter, _ = resolved_adapter(raw, spec["adapter"], spec.get("options"))
+                        effective_adapter, effective_options = resolved_adapter(
+                            raw, spec["adapter"], spec.get("options")
+                        )
                     except (ValueError, KeyError, TypeError, SchemaError) as error:
                         reason = f"{type(error).__name__}: {error}"
                         counts["omitted_rows"] += 1
@@ -471,16 +598,22 @@ def prepare(plan_path, output, tokenizer):
                             raise PlanError("ToolRL requires an exact reasoning prefix, without trailing whitespace")
                         target["think_prefix_in_prompt"] = text.endswith("<think>")
                     tokens = len(tokenizer.encode(text, add_special_tokens=False))
-                    registry[verifier] = {"factory": FACTORIES[verifier]}
-                    if verifier == "complete_code":
-                        try:
-                            config = complete_code.Config(**spec.get("code_service", {}))
-                            complete_code.validate_config(config)
-                        except (TypeError, ValueError) as error:
-                            raise PlanError(f"Invalid code_service plan configuration: {error}") from error
-                        registry[verifier]["config"] = dataclasses.asdict(config)
-                    if verifier in {"reference_judge", "abstention", "math_with_judge"}:
-                        registry[verifier]["config"] = {"name": verifier}
+                    if verifier in {"identity", "identity_gated"}:
+                        id_entry = _identity_registry_entry(verifier, effective_options or {})
+                        if verifier in registry and registry[verifier] != id_entry:
+                            raise PlanError(f"Conflicting {verifier} configuration across routes in source {name!r}")
+                        registry[verifier] = id_entry
+                    else:
+                        registry[verifier] = {"factory": FACTORIES[verifier]}
+                        if verifier == "complete_code":
+                            try:
+                                config = complete_code.Config(**spec.get("code_service", {}))
+                                complete_code.validate_config(config)
+                            except (TypeError, ValueError) as error:
+                                raise PlanError(f"Invalid code_service plan configuration: {error}") from error
+                            registry[verifier]["config"] = dataclasses.asdict(config)
+                        if verifier in {"reference_judge", "abstention", "math_with_judge"}:
+                            registry[verifier]["config"] = {"name": verifier}
                     row = {
                         "input": text,
                         "label": target,
