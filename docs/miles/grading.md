@@ -172,9 +172,11 @@ verifier. Its threshold applies to the raw verifier score before weighting.
 On an eligible final answer that violates the emoji policy, a score at or above
 its threshold is reduced by `discount * max(0, score - floor)`, where `floor`
 comes from `task_floors` and defaults to `0.0` (so a binary verifier with no
-floor is multiplied by `1 - discount`). Setting `task_floors` for a
-partial-credit or continuous verifier preserves ordering above the floor so a
-passing answer with emoji does not drop below a failing partial score. Set
+floor is multiplied by `1 - discount`). To keep passing answers with emoji above failing partial scores, set
+`task_floors` to at least the verifier's highest failing score (for discrete
+partial-credit verifiers) or equal to its `task_verifiers` threshold (for
+continuous verifiers, where the discount then grows smoothly from `0` at the
+threshold). Set
 either `neutral_penalty` or a non-decreasing `neutral_severity_penalties` list
 indexed by `min(emoji_count, len(schedule)) - 1` (the two cannot be combined
 when `neutral_penalty > 0`). Only positively weighted
