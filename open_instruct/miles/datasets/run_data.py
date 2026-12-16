@@ -305,7 +305,19 @@ def _render(messages, tokenizer, template):
     return tokenizer.apply_chat_template(messages, chat_template=template, tokenize=False, add_generation_prompt=True)
 
 
-def _verify_row(row, tokenizer, limit, known, *, exclude_over_length=False, training=False):
+def _emoji_policy_validator(emoji_reward_config):
+    if emoji_reward_config is None:
+        return None
+    emoji_module = importlib.import_module("open_instruct.miles.rewards.emoji_reward")
+    emoji_config = emoji_module.Config.from_mapping(emoji_reward_config)
+
+    def _validate(policy):
+        return emoji_module.resolve_policy(emoji_config, policy)
+
+    return _validate
+
+
+def _verify_row(row, tokenizer, limit, known, *, exclude_over_length=False, training=False, emoji_validator=None):
     if not isinstance(row.get("input"), str) or not row["input"]:
         raise InputError("Prepared row needs nonempty rendered input")
     metadata = row.get("metadata")
@@ -327,6 +339,8 @@ def _verify_row(row, tokenizer, limit, known, *, exclude_over_length=False, trai
         weight = spec.get("weight", 1.0)
         if isinstance(weight, bool) or not isinstance(weight, (int, float)) or not math.isfinite(weight):
             raise InputError("Verifier weight must be finite")
+    if emoji_validator is not None:
+        emoji_validator(metadata.get("emoji_policy"))
     _verify_rendering_template(metadata, tokenizer)
     ids = tokenizer.encode(row["input"], add_special_tokens=False)
     if not ids or (len(ids) > limit and not exclude_over_length):
@@ -418,7 +432,7 @@ def _prepared_warning_sources(data, result):
     return paths
 
 
-def _verify_resumed_data(result, hf_checkpoint, data):
+def _verify_resumed_data(result, hf_checkpoint, data, *, emoji_validator=None):
     # One JSON parse per row: training gets IF + template checks; evaluation gets
     # template checks only. Old caches are validated without editing/retokenizing.
     registry = _read_json_object(result["reward_config"], {})
@@ -441,6 +455,11 @@ def _verify_resumed_data(result, hf_checkpoint, data):
                     except InputError as error:
                         raise InputError(f"{path}: training row {index}: {error}") from error
                 metadata = row.get("metadata", {})
+                if emoji_validator is not None:
+                    try:
+                        emoji_validator(metadata.get("emoji_policy"))
+                    except InputError as error:
+                        raise InputError(f"{path}: row {index}: {error}") from error
                 if metadata.get("rendering_template_sha256") is None:
                     source = warning_sources.get(path)
                     if source is not None and source not in warned:
@@ -712,6 +731,7 @@ def prepare_data(
     max_prompt_length: int,
     seed: int,
     registry_overrides: dict | None = None,
+    emoji_reward_config: dict | None = None,
 ) -> dict:
     """Create or verify a completed immutable prepared-data directory.
 
@@ -720,6 +740,8 @@ def prepare_data(
     source and output digest before returning the same paths.
     """
     validate_data(data)
+    emoji_validator = _emoji_policy_validator(emoji_reward_config)
+
     resolved_pools = pools.resolve(data)
     if type(max_prompt_length) is not int or max_prompt_length < 1:
         raise InputError("max_prompt_length must be positive")
@@ -772,7 +794,7 @@ def prepare_data(
         )
         # Older preparations may predate the constraint screen. Keep their bytes
         # immutable, but do not silently bypass validation on resume.
-        _verify_resumed_data(result, hf_checkpoint, data)
+        _verify_resumed_data(result, hf_checkpoint, data, emoji_validator=emoji_validator)
         return result
     tokenizer = _tokenizer(hf_checkpoint)
     template = tokenizer.chat_template
@@ -823,6 +845,7 @@ def prepare_data(
                     known,
                     exclude_over_length=exclude_over_length and split in training,
                     training=split in training,
+                    emoji_validator=emoji_validator,
                 )
                 # Only _prepared returns _JsonlRows. Task/adopt rendering records
                 # its template in provenance rather than per-row metadata.

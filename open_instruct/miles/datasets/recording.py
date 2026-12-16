@@ -30,18 +30,24 @@ def grading_policy(args):
     core = args.olmo_core
     if not getattr(core, "reward_final_answer_only", False):
         return None
-    return {
+    policy = {
         "schema_version": grading.SCHEMA_VERSION,
         "reward_final_answer_only": True,
         "reward_reasoning_mode": getattr(core, "reward_reasoning_mode", "required"),
         "reward_zero_truncated": core.reward_zero_truncated,
     }
+    if getattr(core, "emoji_reward", None) is not None:
+        policy["emoji_reward"] = core.emoji_reward
+    return policy
 
 
-def grading_input_key(input_key, policy):
+def grading_input_key(input_key, policy, *, emoji_policy=None):
     if policy is None:
         return input_key
-    return inference_records.sha256({"input_key": input_key, "grading_policy": policy})
+    identity = {"input_key": input_key, "grading_policy": policy}
+    if "emoji_reward" in policy:
+        identity["emoji_policy"] = emoji_policy
+    return inference_records.sha256(identity)
 
 
 def bind_feedback(core, source):
@@ -61,16 +67,30 @@ class GradingRecorder(inference_records.Recorder):
     def __init__(self, args, **kwargs):
         self._grading_policy = grading_policy(args)
         self._grading_inputs = []
+        self._component_task_scores = []
+        self._emoji_policy = None
         super().__init__(args, **kwargs)
 
     def record_group(self, samples, *, decision, reason=None):
         # The pinned recorder constructs and enqueues the row synchronously.
         # Capture per-response metadata before its whitelist drops these fields.
         self._grading_inputs = [(sample.metadata or {}).get("grading") for sample in samples]
+        self._component_task_scores = [
+            {
+                component["name"]: component["task_score"]
+                for component in (sample.metadata or {}).get("reward_components") or []
+                if isinstance(component, dict) and "name" in component and "task_score" in component
+            }
+            for sample in samples
+        ]
+        if samples and self._grading_policy and "emoji_reward" in self._grading_policy:
+            self._emoji_policy = (samples[0].metadata or {}).get("emoji_policy")
         try:
             super().record_group(samples, decision=decision, reason=reason)
         finally:
             self._grading_inputs = []
+            self._component_task_scores = []
+            self._emoji_policy = None
 
     def _annotate_grading(self, row):
         if row.get("kind") == "group" and self._grading_policy is not None and "grading_policy" not in row:
@@ -78,10 +98,20 @@ class GradingRecorder(inference_records.Recorder):
             # The pinned base protocol hashes the registry but not global grading
             # flags. Keep new-contract evidence separate without changing the
             # legacy recorder's manifest or default-off pooling identity.
-            row["input_key"] = grading_input_key(row["input_key"], self._grading_policy)
-            for response, selection in zip(row["responses"], self._grading_inputs, strict=True):
+            if "emoji_reward" in self._grading_policy:
+                row["emoji_policy"] = copy.deepcopy(self._emoji_policy)
+            row["input_key"] = grading_input_key(
+                row["input_key"], self._grading_policy, emoji_policy=self._emoji_policy
+            )
+            for response, selection, task_scores in zip(
+                row["responses"], self._grading_inputs, self._component_task_scores, strict=True
+            ):
                 if selection is not None:
                     response["grading"] = copy.deepcopy(selection)
+                if task_scores and isinstance(response.get("reward_components"), list):
+                    for component in response["reward_components"]:
+                        if isinstance(component, dict) and component.get("name") in task_scores:
+                            component["task_score"] = task_scores[component["name"]]
 
     def _enqueue(self, row):
         self._annotate_grading(row)

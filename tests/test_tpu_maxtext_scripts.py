@@ -94,6 +94,39 @@ def test_builder_accepts_explicit_local_files(monkeypatch, tmp_path, script, dat
     assert pq.read_table(next(out.glob("*.parquet"))).column("id").to_pylist() == ["a"]
 
 
+def test_tiny_tokenizer_builder_uses_template_from_pinned_tokenizer(monkeypatch, tmp_path):
+    backend = Tokenizer(
+        models.WordLevel({"[UNK]": 0, "[PAD]": 1, "[EOS]": 2, "question": 3, "answer": 4}, unk_token="[UNK]")
+    )
+    backend.pre_tokenizer = pre_tokenizers.WhitespaceSplit()
+    tokenizer = PreTrainedTokenizerFast(
+        tokenizer_object=backend, unk_token="[UNK]", pad_token="[PAD]", eos_token="[EOS]"
+    )
+    template = "{{ messages[0].content }} {% generation %}{{ messages[1].content }}{{ eos_token }}{% endgeneration %}"
+    tokenizer.chat_template = template
+
+    from_pretrained = PreTrainedTokenizerFast.from_pretrained
+
+    def load_pinned_tokenizer(name_or_path, *, revision):
+        assert name_or_path == "allenai/dolma2-tokenizer-olmo35"
+        assert revision == "8b9717061fae09d5be814373d189919a62a9a00d"
+        return tokenizer
+
+    messages = [{"role": "user", "content": "question"}, {"role": "assistant", "content": "answer"}]
+    rows = types.SimpleNamespace(shuffle=lambda **kwargs: [{"id": "test", "messages": messages}])
+    monkeypatch.setattr(datasets, "load_dataset", lambda *args, **kwargs: rows)
+    monkeypatch.setattr(PreTrainedTokenizerFast, "from_pretrained", load_pinned_tokenizer)
+    out = tmp_path / "rows.jsonl"
+    saved = tmp_path / "tokenizer"
+    monkeypatch.setattr(sys, "argv", ["tok_oi35.py", "1", str(out), str(saved)])
+    runpy.run_path(str(SCRIPTS / "olmo35/tok_oi35.py"), run_name="__main__")
+    assert from_pretrained(saved).chat_template == template
+    row = json.loads(out.read_text())
+    assert row["input_ids"] == [3, 4, 2]
+    assert row["labels"] == [-100, 4, 2]
+    assert row["dropped"] is False
+
+
 def executable(path, source):
     path.write_text(source)
     path.chmod(0o755)
@@ -405,12 +438,21 @@ def test_resize_refuses_existing_step(monkeypatch, tmp_path):
         runpy.run_path(str(SCRIPTS / "resize_vocab.py"), run_name="__main__")
 
 
+@pytest.mark.parametrize("unscanned", [False, True])
 @pytest.mark.parametrize(
     "kda_decay,router_dtype,sparse",
-    [(None, None, True), ("decay-fp32", None, False), ("fp32", "fp32", True), ("bf16-grid", "bf16", True)],
+    [
+        (None, None, False),
+        ("decay-fp32", None, False),
+        ("fp32", None, False),
+        ("bf16-grid", None, False),
+        (None, None, True),
+        ("fp32", "fp32", True),
+        ("bf16-grid", "bf16", True),
+    ],
 )
 def test_export_uses_sharded_reference_metadata_without_old_weights(
-    monkeypatch, tmp_path, kda_decay, router_dtype, sparse
+    monkeypatch, tmp_path, kda_decay, router_dtype, sparse, unscanned
 ):
     decay = {
         "A_log": np.array([1.234567], dtype=np.float32),
@@ -465,6 +507,12 @@ def test_export_uses_sharded_reference_metadata_without_old_weights(
             latent_up=linear,
             moe_block={"gate": {"kernel": gate}, "wi_0": experts, "wi_1": experts, "wo": experts},
         )
+    if unscanned:
+        decoder = params["decoder"]
+        decoder["layers_0"] = decoder["layers_0"]["layer_0"]
+        decoder["layers_1"] = copy.deepcopy(decoder["layers_0"])
+        decoder["layers_1"]["attn_in_norm"] = {"scale": np.full(2, 2.0, dtype=np.float32)}
+    num_layers = 2 if unscanned else 1
     checkpoint_stubs(monkeypatch, {"params": {"params": params}})
     ref = tmp_path / "ref"
     ref.mkdir()
@@ -491,6 +539,14 @@ def test_export_uses_sharded_reference_metadata_without_old_weights(
         shapes.update(
             {mlp + name + ".weight": (2, 2) for name in ("router.gate", "latent_down_proj", "latent_up_proj")}
         )
+    if unscanned:
+        shapes.update(
+            {
+                key.replace("layers.0.", "layers.1.", 1): shape
+                for key, shape in shapes.items()
+                if key.startswith("model.layers.0.")
+            }
+        )
     weight_map = {}
     for i, (key, shape) in enumerate(shapes.items()):
         name = f"model-{i}.safetensors"
@@ -501,10 +557,10 @@ def test_export_uses_sharded_reference_metadata_without_old_weights(
         json.dumps(
             {
                 "vocab_size": 1,
-                "num_hidden_layers": 1,
+                "num_hidden_layers": num_layers,
                 "num_attention_heads": 1,
                 "head_dim": 2,
-                "layer_types": ["linear_attention"],
+                "layer_types": ["linear_attention"] * num_layers,
             }
         )
     )
@@ -533,12 +589,32 @@ def test_export_uses_sharded_reference_metadata_without_old_weights(
         assert tensor.dtype == (torch.float32 if mode == "fp32" else torch.bfloat16)
         want = torch.from_numpy(value) if mode == "fp32" else on_grid(value)
         assert torch.equal(tensor.float().reshape(value.shape), want)
+    for layer in range(num_layers):
+        torch.testing.assert_close(
+            actual[f"model.layers.{layer}.pre_attention_layernorm.weight"],
+            torch.full((2,), layer + 1, dtype=torch.bfloat16),
+        )
     floating = {name for name, tensor in actual.items() if tensor.dtype == torch.float32}
-    if sparse:
-        router = actual[mlp + "router.gate.weight"]
-        assert router.dtype == (torch.float32 if router_dtype == "fp32" else torch.bfloat16)
-        assert (router.float() @ torch.ones(2)).argmax().item() == (0 if router_dtype == "fp32" else 1)
-    assert len(floating) == (5 if mode == "fp32" else 2) + (router_dtype == "fp32")
+    for layer in range(num_layers):
+        if sparse:
+            router = actual[f"model.layers.{layer}.mlp.router.gate.weight"]
+            assert router.dtype == (torch.float32 if router_dtype == "fp32" else torch.bfloat16)
+            assert (router.float() @ torch.ones(2)).argmax().item() == (0 if router_dtype == "fp32" else 1)
+    assert len(floating) == num_layers * ((5 if mode == "fp32" else 2) + (router_dtype == "fp32"))
+
+
+def test_export_refuses_unscanned_checkpoint_deeper_than_reference(monkeypatch, tmp_path):
+    layers = {f"layers_{i}": {"attn_in_norm": {"scale": np.ones(2, dtype=np.float32)}} for i in range(3)}
+    checkpoint_stubs(monkeypatch, {"params": {"params": {"decoder": layers}}})
+    ref = tmp_path / "ref"
+    ref.mkdir()
+    safetensors_torch.save_file({"model.norm.weight": torch.zeros(2)}, str(ref / "model.safetensors"))
+    (ref / "config.json").write_text(
+        json.dumps({"vocab_size": 1, "num_hidden_layers": 2, "num_attention_heads": 1, "head_dim": 2})
+    )
+    monkeypatch.setattr(sys, "argv", ["export", "source", str(ref), str(tmp_path / "out")])
+    with pytest.raises(AssertionError, match="checkpoint has 3 decoder layers, the reference config 2"):
+        runpy.run_path(str(SCRIPTS / "olmo35/export_maxtext_to_hf.py"), run_name="__main__")
 
 
 def test_export_refuses_existing_output(monkeypatch, tmp_path):

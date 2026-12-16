@@ -53,7 +53,8 @@ Both scripts use base64-encoding to safely pass configs/scripts through the shel
 - `mergekit_merge.sh`: Base64-encodes a YAML config, installs mergekit on Beaker, and runs `mergekit-yaml`
 - `direct_merge.sh`: Base64-encodes `open_instruct/merge_models.py`, sends it to Beaker, and runs it directly
 
-Both scripts copy tokenizer files and `chat_template.jinja` from the first model.
+Both scripts copy tokenizer files and `chat_template.jinja` from the first model. `direct_merge.sh` also copies the
+first model's top-level Python files, so checkpoints with local `auto_map` modules still load.
 
 ### Custom Transformers
 

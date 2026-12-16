@@ -5,7 +5,7 @@ from importlib import metadata, util
 from rdkit import Chem
 
 from open_instruct.code_utils.execution_client import livecodebench, verifier
-from open_instruct.miles.rewards import reasoning_gym, structured_outputs
+from open_instruct.miles.rewards import emoji_reward, reasoning_gym, structured_outputs
 
 
 def main():
@@ -13,6 +13,8 @@ def main():
     assert util.find_spec("code_execution_client") is None, "Use the client shipped in open-instruct"
     assert metadata.version("reasoning-gym") == "0.1.25"
     assert metadata.version("rdkit") == "2025.9.3"
+    assert metadata.version("emoji") == "2.15.0"
+    assert emoji_reward.sequences("👩🏽‍💻 ☀︎") == ["👩🏽‍💻"]
     assert Chem.MolFromSmiles("CCO") is not None
     gym = reasoning_gym.ReasoningGymVerifier()
     target = {"question": "What is 20 + 22?", "answer": "42", "metadata": {"source_dataset": "basic_arithmetic"}}
