@@ -5,12 +5,12 @@ top-k. That equals training-time EMo routing only when the eval pool covers all 
 builds the native OLMo-core LM three ways from the same weights and compares logits with the HF
 text export on the same inputs:
 
-  native_null   the export's config as stored (emo null): what the converter validated
-  native_emo512 EMo blocks copied from the training config, eval pool = all experts (512)
-  native_emocfg EMo blocks copied from the training config, eval pool as trained (diagnostic)
+  native_null      the export's config as stored (emo null): what the converter validated
+  native_emo<N>    EMo blocks copied from the training config, eval pool = all experts (num_experts)
+  native_emocfg    EMo blocks copied from the training config, eval pool as trained (diagnostic)
 
 Inputs: a real chat prompt, and random ids with EOS separators (several documents per row, so
-causal document pools are exercised). PASS = native_emo512 matches native_null under the
+causal document pools are exercised). PASS = native_emo<N> matches native_null under the
 converter's own tolerance (torch.testing.assert_close rtol=1e-4, atol=1e-4) on every input, i.e. the
 routing the export drops changes nothing at the eval pool; HF-vs-native_null on these inputs closes
 the chain (the converter already asserted it on its own random input). HF-vs-each and the as-trained
@@ -45,6 +45,34 @@ def routers(lm_cfg):
     for key, override in (lm_cfg.get("block_overrides") or {}).items():
         if isinstance(override, dict) and isinstance(override.get("routed_experts_router"), dict):
             yield key, override["routed_experts_router"]
+
+
+def infer_num_experts(lm_cfg, src_lm=None, default=512):
+    """Read the model's num_experts from its routed blocks, falling back to `default` if absent."""
+    counts = []
+    for cfg in (lm_cfg, src_lm):
+        if not isinstance(cfg, dict):
+            continue
+        for _, r in routers(cfg):
+            n = r.get("num_experts")
+            if n is not None:
+                counts.append(int(n))
+        if not counts:
+            blocks = [cfg.get("block")] + list((cfg.get("block_overrides") or {}).values())
+            for blk in blocks:
+                if isinstance(blk, dict):
+                    ff = blk.get("feed_forward_moe") or {}
+                    n = ff.get("num_experts")
+                    if n is not None:
+                        counts.append(int(n))
+        if counts:
+            break
+    if not counts:
+        return default
+    unique = sorted(set(counts))
+    if len(unique) != 1:
+        raise ValueError(f"inconsistent num_experts across routed blocks: {unique}")
+    return unique[0]
 
 
 def main():
@@ -112,9 +140,11 @@ def main():
     ok = True
     outs = {}
     pool_cfg = {k: (v or {}).get("eval_document_expert_pool") for k, v in src_emo.items()}
+    num_experts = infer_num_experts(lm_null, src_lm)
+    full_pool_label = f"native_emo{num_experts}"
     for label, lm_cfg in (
         ("native_null", lm_null),
-        ("native_emo512", with_emo(512)),
+        (full_pool_label, with_emo(num_experts)),
         ("native_emocfg", with_emo(None)),
     ):
         m = build(lm_cfg)
@@ -137,13 +167,13 @@ def main():
         del m
         torch.cuda.empty_cache()
     for k in inputs:
-        a, b = outs[("native_null", k)], outs[("native_emo512", k)]
+        a, b = outs[("native_null", k)], outs[(full_pool_label, k)]
         try:
             torch.testing.assert_close(a, b, rtol=1e-4, atol=1e-4)
             close = True
         except AssertionError:
             close = False
-        print(f"native_emo512 vs native_null {k:13s} max|d|={(a - b).abs().max().item():.3e} assert_close={close}")
+        print(f"{full_pool_label} vs native_null {k:13s} max|d|={(a - b).abs().max().item():.3e} assert_close={close}")
         ok &= close
     print("training eval pool per router config:", pool_cfg)
     print("EMO-LOGIT-CHECK", "PASS" if ok else "FAIL")

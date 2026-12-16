@@ -1,7 +1,7 @@
 """Build the fixed multimodal parity batch for MaxText <-> OLMo-core forward checks of the Small (A4B) mm SFT.
 
   build_parity_batch.py OUT_DIR [--image-config CFG.json] [--text-npz-dir DIR] [--seq-len 8192] [--image-rows 2]
-                        [--text-rows 2:2,7:2] [--max-crops 64]
+                        [--text-rows 2:2,7:2] [--max-crops 64] [--v8]
 
 Writes OUT_DIR/
   olmo_core_batch.pt   {"image": the OLMo-core MultimodalCollator batch of the image rows (exactly as the image loader
@@ -40,6 +40,11 @@ def main():
     ap.add_argument("--image-rows", type=int, default=2)
     ap.add_argument("--text-rows", default="2:2,7:2")
     ap.add_argument("--max-crops", type=int, default=64)
+    ap.add_argument(
+        "--v8",
+        action="store_true",
+        help="pass include_bidir_image_attention=True so maxtext_batch.npz carries image_span_ids and ssmax_positions",
+    )
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=False)
     from maxtext.utils.globals import MAXTEXT_PKG_DIR
@@ -80,6 +85,8 @@ def main():
                 n_patches_per_crop=729, patch_dim=588, pool_size=4, dtype_mm=np.float32,
                 reset_positions_on_segment=True, padding_input_token_id=pad_id, use_loss_weights=True,
                 include_router_token_mask=True)
+    if a.v8:
+        caps["include_bidir_image_attention"] = True
     parts = [mm.olmo_core_batch_to_maxtext_batch(img, **caps)] + [
         mm.olmo_core_batch_to_maxtext_batch(t, **caps) for t in text]
     mt = {k: np.concatenate([p[k] for p in parts], 0) for k in parts[0]}
@@ -88,7 +95,7 @@ def main():
     lw = mt["loss_weights"]
     meta = {
         "seq_len": a.seq_len, "max_crops": a.max_crops, "image_rows": a.image_rows, "text_rows": text_meta,
-        "padding_input_token_id": pad_id, "image_config": cfg_path,
+        "padding_input_token_id": pad_id, "image_config": cfg_path, "v8": a.v8,
         "image_crop_counts": img["image_crop_counts"].tolist() if "image_crop_counts" in img else None,
         "image_row_targets": [int((img["labels"][i] >= 0).sum()) for i in range(a.image_rows)],
         "image_row_loss_mass": [float(lw[i].sum()) for i in range(a.image_rows)],

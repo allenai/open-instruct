@@ -1,0 +1,52 @@
+# Pre-run 20-step gate on a v4 4x4x8 (32 hosts, 128 chips) for Olmo 3.5 Small v8 multimodal SFT starting from
+# v8 Hero mid-training checkpoint step 14105 (OCDBT+Zarr3):
+#   (1) step-1 CE within 1e-3 of a reference forward of the same batch, with EMo pool fixed at 256 = every expert
+#       (matching ../olmo35-small-mm-sft-8x8x8-gate and eval-mode routing);
+#   (2) batch hashes for steps 1-20 (SMALLMM-ROWS and MM-BATCH-HASH), step time, HBM, REQUIRED_RBF, MOE-DROPPED,
+#       and non-finite probes on v8 architecture (connector pre_norm, pre-norm splice, bidirectional image attention).
+# Inherits the 4x4x8 image-arm slice/data/sharding layout from ../olmo35-small-mm-sft-4x4x8-img (nameSuffix: -img4),
+# adding -v8-gate -> JobSet olmo35-small-mm-sft-img4-v8-gate, ConfigMaps olmo35-small-mm-sft-env-img4-v8-gate and
+# olmo35-small-mm-sft-launcher-img4-v8-gate. 20 steps, no checkpoint written (steps 2-20 train with the pool fixed).
+#   kubectl kustomize . | less
+#   kubectl --context gke_ai2-olmo_us-central2-b_gke-tpu-v4 apply -k .
+#   ../watch_jobset.sh olmo35-small-mm-sft-img4-v8-gate <RUN_NAME> 2
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../olmo35-small-mm-sft-4x4x8-img
+nameSuffix: -v8-gate
+configMapGenerator:
+- name: olmo35-small-mm-sft-env
+  behavior: merge
+  literals:
+  # Set a unique name before launching (train_mm_sft.sh refuses CHANGE_ME).
+  - RUN_NAME=CHANGE_ME
+  # Raw v8 Hero MT step 14105 checkpoint (OCDBT+Zarr3; loaded via checkpoint_storage_use_ocdbt/zarr3=true below).
+  - LOAD_PARAMETERS_PATH=gs://ai2-olmo-dev/olmo-3p5-maxtext/runs/olmo35-small-v8-mt256k-a3-emofixf-r9text-v4-8x8x48-hero/checkpoints/14105/items
+  # All v8 architecture flags (olmo_connector_pre_norm, olmo_splice_before_embedding_norm,
+  # olmo_bidirectional_image_attention) come from olmo35_small_v8_mm_sft_64k.yml.
+  - CONFIG=/deps/src/maxtext/configs/olmo/olmo35_small_v8_mm_sft_64k.yml
+  - STEPS=20
+  - CHECKPOINT_PERIOD=1000000
+  # Fix EMo pool to [256] (probs=[1.0] required by olmoe3.py when overriding the config's 3-choice probs) for exact
+  # step-1 CE gate parity, matching ../olmo35-small-mm-sft-8x8x8-gate.
+  - TRAIN_ARGS=olmo_vit_balance_crops=false log_nonfinite_probe=true emo_document_expert_pool_choices=[256] emo_document_expert_pool_probs=[1.0]
+  # Override train_mm_sft.sh's default checkpoint_storage_use_ocdbt/zarr3=false so v8 Hero MT step 14105 restores
+  # cleanly in OCDBT+Zarr3 format, and disable completion checkpointing for this 20-step throwaway gate.
+  - EXTRA_ARGS=log_period=1 jax_cache_dir=gs://ai2-olmo-dev/post-training/jax_cache enable_single_replica_ckpt_restoring=false checkpoint_storage_use_ocdbt=true checkpoint_storage_use_zarr3=true save_checkpoint_on_completion=false
+patches:
+- target:
+    kind: JobSet
+    name: olmo35-small-mm-sft
+  patch: |
+    - op: replace
+      path: /spec/replicatedJobs/0/template/spec/template/spec/containers/0/envFrom/0/configMapRef/name
+      value: olmo35-small-mm-sft-env-img4-v8-gate
+    - op: replace
+      path: /spec/replicatedJobs/0/template/spec/template/spec/volumes/0/configMap/name
+      value: olmo35-small-mm-sft-launcher-img4-v8-gate
+# Built by ../../image-olmo35-mm/build.sh small-v8 from RustinS/maxtext@5f0773d16 (rustins/v8-small-mm-sft) +
+# allenai/OLMo-core@35d273ae0 (rustins/v8-small-mm-sft), pinned in ../../image-olmo35-mm/maxtext_source.
+images:
+- name: us-docker.pkg.dev/ai2-olmo/olmo/maxtext
+  newTag: 5f0773d16d220385baf4901f51be32603a03d0c1-olmocore-35d273ae0

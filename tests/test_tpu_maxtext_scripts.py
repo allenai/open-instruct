@@ -799,3 +799,475 @@ def test_check_gates_needs_the_gpu_hashes(tmp_path):
     rc, summary = run_check_gates(tmp_path, "--reference-ce", "1.0910")
     assert rc == 1
     assert summary["step1_ce"]["pass"] and summary["batch_hashes"]["pass"]
+
+
+def _load_script_path(path):
+    spec = util.spec_from_file_location(f"tpu_test_{path.stem}", path)
+    assert spec is not None and spec.loader is not None
+    module = util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_make_oc_config_v8_flag_and_run9_default(monkeypatch, tmp_path):
+    module = load_script("olmo35-small-mm/make_oc_config.py")
+    small = {
+        "model": {
+            "_CLASS_": "olmo_core.nn.transformer.TransformerConfig",
+            "d_model": 1536,
+            "n_layers": 40,
+            "block": {
+                "use_cute_kernel": True,
+                "routed_experts_router": {"num_experts": 256, "emo": {"eval_document_expert_pool": 256}},
+            },
+            "block_overrides": {
+                "0": {"dense": True},
+                "23": {"routed_experts_router": {"num_experts": 256, "emo": {"eval_document_expert_pool": 256}}},
+            },
+        }
+    }
+    tiny_mm = {
+        "model": {
+            "lm": {
+                "_CLASS_": "olmo_core.nn.transformer.TransformerConfig",
+                "d_model": 1024,
+                "n_layers": 16,
+                "block": {
+                    "extra_new_field": 1,
+                    "routed_experts_router": {
+                        "num_experts": 512,
+                        "emo": {"eval_document_expert_pool": 512, "causal_pool": False},
+                    },
+                },
+                "block_overrides": {
+                    "0": {"dense": True, "tiny_only": 2},
+                    "7": {
+                        "attn_extra": 3,
+                        "routed_experts_router": {
+                            "num_experts": 512,
+                            "emo": {"eval_document_expert_pool": 512, "causal_pool": False},
+                        },
+                    },
+                },
+            },
+            "connector": {"output_dim": 1024},
+            "vision": {"image_num_layers": 25},
+        }
+    }
+    small_path = tmp_path / "small.json"
+    tiny_path = tmp_path / "tiny.json"
+    small_path.write_text(json.dumps(small))
+    tiny_path.write_text(json.dumps(tiny_mm))
+
+    out_r9 = tmp_path / "r9.json"
+    monkeypatch.setattr(sys, "argv", ["make_oc_config.py", str(small_path), str(tiny_path), str(out_r9)])
+    module.main()
+    r9 = json.loads(out_r9.read_text())
+    assert r9["model"]["connector"]["output_dim"] == 1536
+    assert "pre_norm" not in r9["model"]["connector"]
+    assert "splice_before_embedding_norm" not in r9["model"]
+    assert "bidirectional_image_attention" not in r9["model"]
+    assert "reuse_routing_in_recompute" not in r9["model"]["lm"]["block"]["routed_experts_router"]["emo"]
+    assert r9["model"]["lm"]["block"]["routed_experts_router"]["emo"]["causal_pool"] is True
+
+    out_v8 = tmp_path / "v8.json"
+    monkeypatch.setattr(
+        sys, "argv", ["make_oc_config.py", str(small_path), str(tiny_path), str(out_v8), "--v8", "--source", "step14105"]
+    )
+    module.main()
+    v8 = json.loads(out_v8.read_text())
+    assert v8["model"]["connector"]["pre_norm"] is True
+    assert v8["model"]["splice_before_embedding_norm"] is True
+    assert v8["model"]["bidirectional_image_attention"] is True
+    assert v8["model"]["lm"]["block"]["routed_experts_router"]["emo"]["reuse_routing_in_recompute"] is True
+    assert v8["model"]["lm"]["block_overrides"]["23"]["routed_experts_router"]["emo"]["reuse_routing_in_recompute"] is True
+    assert "routed_experts_router" not in v8["model"]["lm"]["block_overrides"]["0"]
+    assert "v8" in v8["tpu_export_note"] and "step14105" in v8["tpu_export_note"]
+
+
+def test_check_config_loads_zarr2_and_ocdbt_metadata(monkeypatch, tmp_path):
+    for mod_name in (
+        "maxtext",
+        "maxtext.models",
+        "maxtext.models.olmoe3_vision",
+        "olmo_core",
+        "olmo_core.nn",
+        "olmo_core.nn.maxtext",
+        "olmo_core.nn.maxtext.checkpoint",
+        "olmo_core.nn.maxtext.config",
+        "olmo_core.nn.maxtext.convert",
+        "olmo_core.nn.vision",
+    ):
+        monkeypatch.setitem(sys.modules, mod_name, types.ModuleType(mod_name))
+    sys.modules["maxtext.models"].olmoe3_vision = sys.modules["maxtext.models.olmoe3_vision"]
+    sys.modules["olmo_core.nn.maxtext.checkpoint"].unscan_params = lambda x, y: x
+    sys.modules["olmo_core.nn.maxtext.config"].get_maxtext_config = lambda x: x
+    sys.modules["olmo_core.nn.maxtext.convert"].maxtext_shapes = lambda x: {}
+    sys.modules["olmo_core.nn.maxtext.convert"].olmo_core_shapes = lambda x: {}
+    sys.modules["olmo_core.nn.vision"].MultimodalLMConfig = object
+
+    module = load_script("olmo35-small-mm/check_config.py")
+
+    # Non-OCDBT zarr v2 fast path
+    z2 = tmp_path / "z2"
+    (z2 / "params.params.decoder.logits_dense.kernel").mkdir(parents=True)
+    (z2 / "params.params.decoder.logits_dense.kernel/.zarray").write_text(
+        json.dumps({"dtype": "<f4", "shape": [16, 32], "chunks": [16, 32]})
+    )
+    shapes_z2 = module.load_checkpoint_shapes(str(z2))
+    assert list(shapes_z2) == ["decoder/logits_dense/kernel"]
+    assert shapes_z2["decoder/logits_dense/kernel"].shape == (16, 32)
+
+    # OCDBT+Zarr3 metadata fallback
+    ocdbt = tmp_path / "ocdbt"
+    ocdbt.mkdir()
+    (ocdbt / "manifest.ocdbt").write_bytes(b"")
+    (ocdbt / "_METADATA").write_text("{}")
+
+    leaf_a = types.SimpleNamespace(shape=(4, 8), dtype=np.dtype("float32"))
+    leaf_b = types.SimpleNamespace(shape=(8,), dtype=np.dtype("float32"))
+    meta_tree = {"params": {"params": {"decoder": {"w": leaf_a, "b": {"value": leaf_b}}}}}
+    seen = []
+
+    class FakeHandler:
+        def __init__(self, use_ocdbt=False, use_zarr3=False):
+            seen.append((use_ocdbt, use_zarr3))
+
+        def metadata(self, path):
+            return types.SimpleNamespace(tree=meta_tree)
+
+    monkeypatch.setitem(sys.modules, "etils", types.SimpleNamespace(epath=types.SimpleNamespace(Path=Path)))
+    monkeypatch.setitem(sys.modules, "etils.epath", types.SimpleNamespace(Path=Path))
+    monkeypatch.setitem(
+        sys.modules,
+        "orbax",
+        types.SimpleNamespace(checkpoint=types.SimpleNamespace(PyTreeCheckpointHandler=FakeHandler)),
+    )
+    monkeypatch.setitem(
+        sys.modules, "orbax.checkpoint", types.SimpleNamespace(PyTreeCheckpointHandler=FakeHandler)
+    )
+    shapes_oc = module.load_checkpoint_shapes(str(ocdbt))
+    assert seen == [(True, True)]
+    assert {k: v.shape for k, v in shapes_oc.items()} == {"decoder/w": (4, 8), "decoder/b": (8,)}
+
+
+def test_build_parity_batch_v8_flag(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_to_mt(batch, **caps):
+        calls.append(caps)
+        bsz = batch["input_ids"].shape[0]
+        seq = caps["max_target_length"]
+        out = {
+            "inputs": np.zeros((bsz, seq), dtype=np.int32),
+            "targets": np.zeros((bsz, seq), dtype=np.int32),
+            "loss_weights": np.ones((bsz, seq), dtype=np.float32),
+            "images": np.zeros((bsz, caps["max_crops_per_seq"], 4, 4), dtype=np.float32),
+            "pooled_patches_idx": np.full((bsz, seq), -1, dtype=np.int32),
+        }
+        if caps.get("include_bidir_image_attention"):
+            out["image_span_ids"] = np.zeros((bsz, seq), dtype=np.int32)
+            out["ssmax_positions"] = np.arange(seq, dtype=np.int32)[None, :].repeat(bsz, axis=0)
+        return out
+
+    class FakeTextRows:
+        def __init__(self, d):
+            pass
+
+        def row(self, r):
+            return np.ones(8, dtype=np.int32), np.ones(8, dtype=np.float32), np.array([4, 4]), "step00001.npz", r
+
+    def fake_prepacked(ids, lm, dl):
+        return {
+            "input_ids": ids[None, :],
+            "labels": ids[None, :],
+            "loss_masks": lm[None, :],
+            "router_token_mask": np.ones((1, len(ids)), dtype=bool),
+        }
+
+    def fake_loader(cfg_path, work_dir, num_workers):
+        batch = {
+            "input_ids": torch.zeros((1, 8), dtype=torch.long),
+            "labels": torch.zeros((1, 8), dtype=torch.long),
+            "loss_masks": torch.ones((1, 8), dtype=torch.float32),
+            "image_crop_counts": torch.tensor([0], dtype=torch.long),
+        }
+        return [batch], None
+
+    mm_stub = types.SimpleNamespace(
+        build_olmo_core_mixture_loader=fake_loader,
+        PrepackedTextRows=FakeTextRows,
+        prepacked_row_to_olmo_core_batch=fake_prepacked,
+        olmo_core_batch_to_maxtext_batch=fake_to_mt,
+    )
+    for mod_name in ("maxtext", "maxtext.input_pipeline", "maxtext.utils", "maxtext.utils.globals"):
+        monkeypatch.setitem(sys.modules, mod_name, types.ModuleType(mod_name))
+    sys.modules["maxtext.input_pipeline"].olmo_mm_data_processing = mm_stub
+    monkeypatch.setitem(sys.modules, "maxtext.input_pipeline.olmo_mm_data_processing", mm_stub)
+    sys.modules["maxtext.utils.globals"].MAXTEXT_PKG_DIR = str(tmp_path)
+
+    img_cfg = tmp_path / "img.json"
+    img_cfg.write_text(json.dumps({"data_loader": {}, "train_module": {"padding_input_token_id": 100257}}))
+    module = load_script("olmo35-small-mm/build_parity_batch.py")
+
+    out_r9 = tmp_path / "out_r9"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "build_parity_batch.py",
+            str(out_r9),
+            "--image-config",
+            str(img_cfg),
+            "--text-npz-dir",
+            str(tmp_path),
+            "--seq-len",
+            "8",
+            "--image-rows",
+            "1",
+            "--text-rows",
+            "0:2",
+            "--max-crops",
+            "2",
+        ],
+    )
+    module.main()
+    assert len(calls) == 2 and all("include_bidir_image_attention" not in c for c in calls)
+    npz_r9 = np.load(out_r9 / "maxtext_batch.npz")
+    assert "image_span_ids" not in npz_r9 and "ssmax_positions" not in npz_r9
+
+    calls.clear()
+    out_v8 = tmp_path / "out_v8"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "build_parity_batch.py",
+            str(out_v8),
+            "--image-config",
+            str(img_cfg),
+            "--text-npz-dir",
+            str(tmp_path),
+            "--seq-len",
+            "8",
+            "--image-rows",
+            "1",
+            "--text-rows",
+            "0:2",
+            "--max-crops",
+            "2",
+            "--v8",
+        ],
+    )
+    module.main()
+    assert len(calls) == 2 and all(c.get("include_bidir_image_attention") is True for c in calls)
+    npz_v8 = np.load(out_v8 / "maxtext_batch.npz")
+    assert npz_v8["image_span_ids"].shape == (2, 8)
+    assert npz_v8["ssmax_positions"].shape == (2, 8)
+
+
+def test_mt_forward_ce_cli_and_v8_resolution(tmp_path):
+    module = load_script("olmo35-small-mm/mt_forward_ce.py")
+    assert module.parse_args(["items", "b.npz", "out.json", "custom.yml", "a=1"]) == (
+        "items",
+        "b.npz",
+        "out.json",
+        "custom.yml",
+        False,
+        ["a=1"],
+    )
+    assert module.parse_args(["items", "b.npz", "out.json", "--config", "c.yml", "--v8", "a=1"]) == (
+        "items",
+        "b.npz",
+        "out.json",
+        "c.yml",
+        True,
+        ["a=1"],
+    )
+
+    pkg = tmp_path / "maxtext"
+    cfg_dir = pkg / "configs/olmo"
+    cfg_dir.mkdir(parents=True)
+    r9_cfg = cfg_dir / "olmo35_small_mm_sft_64k.yml"
+    r9_cfg.write_text("")
+
+    # Run-9 default
+    cfg, ov = module.resolve_config_and_overrides(None, False, {"inputs"}, str(pkg), ["x=1"])
+    assert cfg == str(r9_cfg) and ov == ["x=1"]
+
+    # v8 batch without v8 yaml on disk -> falls back to r9 yaml + v8 overrides
+    cfg, ov = module.resolve_config_and_overrides(None, False, {"inputs", "image_span_ids"}, str(pkg), ["x=1"])
+    assert cfg == str(r9_cfg)
+    assert ov == [*module.V8_CONFIG_OVERRIDES, "x=1"]
+
+    # v8 yaml present -> auto-selected when image_span_ids is in batch
+    v8_cfg = cfg_dir / "olmo35_small_v8_mm_sft_64k.yml"
+    v8_cfg.write_text("")
+    cfg, ov = module.resolve_config_and_overrides(None, False, {"inputs", "image_span_ids"}, str(pkg), ["x=1"])
+    assert cfg == str(v8_cfg) and ov == ["x=1"]
+
+    # Explicit --v8 + --config keeps explicit config and adds v8 overrides before user rest
+    cfg, ov = module.resolve_config_and_overrides("/tmp/custom.yml", True, {"inputs"}, str(pkg), ["x=1"])
+    assert cfg == "/tmp/custom.yml" and ov == [*module.V8_CONFIG_OVERRIDES, "x=1"]
+
+
+def test_oc_forward_ce_to_dev_and_force_dense_plan():
+    module = load_script("olmo35-small-mm/oc_forward_ce.py")
+
+    class FakeBlockMask:
+        def __init__(self, dev="cpu"):
+            self.dev = dev
+
+        def to(self, dev):
+            return FakeBlockMask(str(dev))
+
+    mod = torch.nn.Linear(2, 2)
+    moved = module.to_dev(
+        {"mask": FakeBlockMask("cpu"), "t": torch.zeros(2), "nested": [FakeBlockMask("cpu"), 7], "mod": mod},
+        torch.device("cpu"),
+    )
+    assert isinstance(moved["mask"], FakeBlockMask) and moved["mask"].dev == "cpu"
+    assert isinstance(moved["nested"][0], FakeBlockMask) and moved["nested"][0].dev == "cpu"
+    assert moved["nested"][1] == 7 and moved["mod"] is mod
+
+    class FakeModel:
+        def _resolve_attention_plan(self, **kw):
+            return (False, True, False, True)
+
+    m = FakeModel()
+    module.force_dense_attention_plan(m)
+    assert m._resolve_attention_plan() == (False, True, True, True)
+
+    # No-op on Run-9 models without _resolve_attention_plan
+    plain = types.SimpleNamespace()
+    module.force_dense_attention_plan(plain)
+    assert not hasattr(plain, "_resolve_attention_plan")
+
+
+def test_check_staged_zarr2_and_ocdbt(tmp_path):
+    module = load_script("olmo35-small-mm/check_staged.py")
+
+    # Zarr v2 pass & fail
+    z2 = tmp_path / "z2"
+    arr = z2 / "params.params.decoder.w"
+    arr.mkdir(parents=True)
+    (arr / ".zarray").write_text(json.dumps({"shape": [4], "chunks": [4]}))
+    (arr / "0").write_bytes(b"\x00" * 16)
+    with pytest.raises(SystemExit) as exc:
+        module.main([str(z2), "--expect", "1"])
+    assert exc.value.code == 0
+    with pytest.raises(SystemExit) as exc:
+        module.main([str(z2), "--expect", "2"])
+    assert exc.value.code == 1
+
+    # OCDBT+Zarr3 pass with --expect 860, fail on mismatch / missing commit_success / leftover .gstmp
+    ocdbt = tmp_path / "ocdbt"
+    ocdbt.mkdir()
+    (ocdbt / "commit_success.txt").write_text("")
+    (ocdbt / "manifest.ocdbt").write_bytes(b"")
+    tree_md = {f"('params', 'params', 'layer_{i}')": {} for i in range(860)}
+    tree_md["('opt_state', 'step')"] = {}
+    (ocdbt / "_METADATA").write_text(json.dumps({"tree_metadata": tree_md, "use_ocdbt": True, "use_zarr3": True}))
+    with pytest.raises(SystemExit) as exc:
+        module.main([str(ocdbt), "--expect", "860"])
+    assert exc.value.code == 0
+    with pytest.raises(SystemExit) as exc:
+        module.main([str(ocdbt), "--expect", "858"])
+    assert exc.value.code == 1
+    (ocdbt / "partial.gstmp").write_bytes(b"")
+    with pytest.raises(SystemExit) as exc:
+        module.main([str(ocdbt), "--expect", "860"])
+    assert exc.value.code == 1
+    (ocdbt / "partial.gstmp").unlink()
+    (ocdbt / "commit_success.txt").unlink()
+    with pytest.raises(SystemExit) as exc:
+        module.main([str(ocdbt), "--expect", "860"])
+    assert exc.value.code == 1
+
+
+def test_emo_logit_check_infers_num_experts(monkeypatch):
+    for mod_name in (
+        "olmo_core",
+        "olmo_core.nn",
+        "olmo_core.nn.transformer",
+        "olmoe3_transformers_plugin",
+        "olmoe3_transformers_plugin.convert_checkpoint",
+        "olmoe3_transformers_plugin.multimodal",
+    ):
+        monkeypatch.setitem(sys.modules, mod_name, types.ModuleType(mod_name))
+    sys.modules["olmo_core.nn.transformer"].TransformerConfig = object
+    sys.modules["olmoe3_transformers_plugin"].convert_checkpoint = sys.modules[
+        "olmoe3_transformers_plugin.convert_checkpoint"
+    ]
+    sys.modules["olmoe3_transformers_plugin.multimodal"].split_multimodal_state_dict = lambda x: (x, {}, {})
+
+    module = _load_script_path(SCRIPTS.parents[1] / "export/olmo35_mm/emo_logit_check.py")
+    small_lm = {
+        "block": {"routed_experts_router": {"num_experts": 256}},
+        "block_overrides": {"0": {}, "7": {"routed_experts_router": {"num_experts": 256}}},
+    }
+    assert module.infer_num_experts(small_lm) == 256
+    assert module.infer_num_experts({"block": {}}) == 512
+    assert module.infer_num_experts({"block": {}}, src_lm=small_lm) == 256
+    with pytest.raises(ValueError, match="inconsistent num_experts"):
+        module.infer_num_experts(
+            {
+                "block": {"routed_experts_router": {"num_experts": 256}},
+                "block_overrides": {"7": {"routed_experts_router": {"num_experts": 512}}},
+            }
+        )
+
+
+def test_small_mm_v8_gate_overlay_and_dry_run():
+    gate_dir = SCRIPTS / "k8s/olmo35-small-mm-sft-4x4x8-v8-gate"
+    base = small_literals()
+    img4 = small_literals("olmo35-small-mm-sft-4x4x8-img")
+    v8_gate = small_literals("olmo35-small-mm-sft-4x4x8-v8-gate")
+    merged = {**base, **img4, **v8_gate}
+
+    assert merged["RUN_NAME"] == "CHANGE_ME"
+    assert merged["CONFIG"] == "/deps/src/maxtext/configs/olmo/olmo35_small_v8_mm_sft_64k.yml"
+    assert (
+        merged["LOAD_PARAMETERS_PATH"]
+        == "gs://ai2-olmo-dev/olmo-3p5-maxtext/runs/olmo35-small-v8-mt256k-a3-emofixf-r9text-v4-8x8x48-hero/checkpoints/14105/items"
+    )
+    assert int(merged["STEPS"]) == 20 < int(merged["CHECKPOINT_PERIOD"])
+    assert {"olmo_vit_balance_crops=false", "log_nonfinite_probe=true", "emo_document_expert_pool_choices=[256]", "emo_document_expert_pool_probs=[1.0]"} <= set(
+        merged["TRAIN_ARGS"].split()
+    )
+    assert {
+        "enable_single_replica_ckpt_restoring=false",
+        "checkpoint_storage_use_ocdbt=true",
+        "checkpoint_storage_use_zarr3=true",
+        "save_checkpoint_on_completion=false",
+    } <= set(merged["EXTRA_ARGS"].split())
+
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("WANDB", "OLMO", "TRAIN"))}
+    env.update(merged)
+    env.update({"DRY_RUN": "1", "JOB_COMPLETION_INDEX": "0", "RUN_NAME": "test-v8-gate"})
+    result = subprocess.run(
+        ["bash", str(SMALL_RUN / "train_mm_sft.sh")], env=env, capture_output=True, text=True, timeout=15
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    line = next(line for line in result.stdout.splitlines() if line.startswith("DRY_RUN:"))
+    assert "/deps/src/maxtext/configs/olmo/olmo35_small_v8_mm_sft_64k.yml" in line
+    assert "steps=20 " in line
+    assert "emo_document_expert_pool_choices=[256] emo_document_expert_pool_probs=[1.0]" in line
+    assert line.rfind("checkpoint_storage_use_ocdbt=true") > line.rfind("checkpoint_storage_use_ocdbt=false")
+    assert line.rfind("checkpoint_storage_use_zarr3=true") > line.rfind("checkpoint_storage_use_zarr3=false")
+
+    if shutil.which("kubectl"):
+        rendered = subprocess.check_output(["kubectl", "kustomize", str(gate_dir)], text=True, timeout=15)
+        docs = list(yaml.safe_load_all(rendered))
+        env_cm = next(d for d in docs if d["kind"] == "ConfigMap" and "-env-" in d["metadata"]["name"])
+        launcher_cm = next(d for d in docs if d["kind"] == "ConfigMap" and "-launcher-" in d["metadata"]["name"])
+        jobset = next(d for d in docs if d["kind"] == "JobSet")
+        assert jobset["metadata"]["name"] == "olmo35-small-mm-sft-img4-v8-gate"
+        assert env_cm["metadata"]["name"] == "olmo35-small-mm-sft-env-img4-v8-gate"
+        assert launcher_cm["metadata"]["name"] == "olmo35-small-mm-sft-launcher-img4-v8-gate"
+        job_spec = jobset["spec"]["replicatedJobs"][0]["template"]["spec"]
+        assert job_spec["parallelism"] == 32 and job_spec["completions"] == 32
+        pod_spec = job_spec["template"]["spec"]
+        assert pod_spec["nodeSelector"]["cloud.google.com/gke-tpu-topology"] == "4x4x8"
+        assert pod_spec["containers"][0]["envFrom"][0]["configMapRef"]["name"] == env_cm["metadata"]["name"]
+        assert pod_spec["volumes"][0]["configMap"]["name"] == launcher_cm["metadata"]["name"]

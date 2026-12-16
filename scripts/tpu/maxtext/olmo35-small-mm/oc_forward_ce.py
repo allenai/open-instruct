@@ -72,7 +72,24 @@ def to_dev(x, dev):
         return {k: to_dev(v, dev) for k, v in x.items()}
     if isinstance(x, (list, tuple)):
         return type(x)(to_dev(v, dev) for v in x)
+    if not isinstance(x, torch.nn.Module) and callable(getattr(x, "to", None)):
+        return x.to(dev)
     return x
+
+
+def force_dense_attention_plan(model):
+    """In fp32 parity mode, keep hybrid multimodal masks on dense Torch SDPA instead of Triton FlexAttention."""
+    if not hasattr(model, "_resolve_attention_plan"):
+        return
+    orig_plan = model._resolve_attention_plan
+
+    def _dense_plan(*args, **kwargs):
+        use_flex_attn, hybrid_needs_mask, hybrid_use_dense, hybrid_bidir_image = orig_plan(*args, **kwargs)
+        if hybrid_needs_mask:
+            hybrid_use_dense = True
+        return False, hybrid_needs_mask, hybrid_use_dense, hybrid_bidir_image
+
+    model._resolve_attention_plan = _dense_plan
 
 
 def hook(dev):
@@ -175,6 +192,8 @@ def main():
         print(f"OCCE-DTYPE {a.mode}: {len(router)} router weights {'fp32' if a.mode.endswith('fp32') else 'bf16'}", flush=True)
     model.eval()
     model.requires_grad_(False)
+    if a.mode == "fp32":
+        force_dense_attention_plan(model)
     if a.offload:
         a.gpus = 1
         place_offload(model)
