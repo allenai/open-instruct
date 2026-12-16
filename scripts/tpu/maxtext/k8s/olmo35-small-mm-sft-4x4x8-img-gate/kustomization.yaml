@@ -1,0 +1,36 @@
+# Pre-run gate for the Small image arm on one v4-4x4x8 (../olmo35-small-mm-sft-4x4x8-img, H273's layout): 20 steps,
+# EMo pool fixed at the eval pool (256) so routing does not depend on the trainer's RNG, batch hashes for steps 1-20
+# (the Small config's olmo_mm_batch_hash_steps), REQUIRED_RBF / MOE-DROPPED / NONFINITE every step, no checkpoints.
+# Also the A/B check for a new trainer image: run it once on the old image and once on the new one (same RUN_NAME
+# stem, same base), then compare LOSS-PARTS and MM-BATCH-HASH per step; with every new option off they should match.
+#   set RUN_NAME and LOAD_PARAMETERS_PATH, then: kubectl --context gke_ai2-olmo_us-central2-b_gke-tpu-v4 apply -k .
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../olmo35-small-mm-sft-4x4x8-img
+nameSuffix: -gate
+configMapGenerator:
+- name: olmo35-small-mm-sft-env
+  behavior: merge
+  literals:
+  - RUN_NAME=CHANGE_ME
+  # H273's base: run9 step 4750.
+  - LOAD_PARAMETERS_PATH=gs://ai2-olmo-dev/olmo-3p5-maxtext/runs/olmo35-small-mt256k-run9-v4-8x8x48-hero/checkpoints/4750/items
+  - STEPS=20
+  - CHECKPOINT_PERIOD=1000000
+  - TRAIN_ARGS=olmo_vit_balance_crops=false log_nonfinite_probe=true emo_document_expert_pool_choices=[256] emo_document_expert_pool_probs=[1.0]
+  - EXTRA_ARGS=log_period=1 jax_cache_dir=gs://ai2-olmo-dev/post-training/jax_cache enable_single_replica_ckpt_restoring=false save_checkpoint_on_completion=false
+patches:
+- target:
+    kind: JobSet
+    name: olmo35-small-mm-sft
+  patch: |
+    - op: replace
+      path: /spec/replicatedJobs/0/template/spec/template/spec/containers/0/envFrom/0/configMapRef/name
+      value: olmo35-small-mm-sft-env-img4-gate
+    - op: replace
+      path: /spec/replicatedJobs/0/template/spec/template/spec/volumes/0/configMap/name
+      value: olmo35-small-mm-sft-launcher-img4-gate
+images:
+- name: us-docker.pkg.dev/ai2-olmo/olmo/maxtext
+  newTag: 674bb4e22889199686e7d3b6721a9c0567017c2a-olmocore-7074cf408
