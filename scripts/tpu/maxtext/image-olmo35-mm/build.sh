@@ -11,6 +11,9 @@
 #     gates e3543ef2: perf2 + olmo_mm_batch_hash_steps, for ../k8s/olmo35-mm-sft-4x4x8-gate (jasonr-olmo35-mmsft-gates)
 #     small e162d68a: gates + Small mm SFT config + prepacked text / image rows + keep_sources + producer loader, for
 #           ../k8s/olmo35-small-mm-sft-* (jasonr-small-mm-sft); OLMo-core 7074cf40 (#942 head + #964, same loader as fd9bba1ba)
+#     small-v4 2ad97d55: jasonr-small-mm-sft (674bb4e2, C18's hero code merged) + make_small_mm_image_config.py
+#           --mixture v4 (jasonr-small-mm-sft-v4); OLMo-core f94a7872 (jasonr/olmo35-mmsft-v4: stage-2 v4 loaders, data_root,
+#           pointing high-res, measured means), for the H306 v4 image-mix gate (ledger experiments/h306)
 # An existing tag is never rebuilt or overwritten: if the registry already has it, the script says so and exits 0. Only
 # the -olmocore- tag is pushed; the MaxText base it builds on stays local to the build.
 # BUILD_SERVICE_ACCOUNT optionally names the account to build as (a full projects/<project>/serviceAccounts/<email>
