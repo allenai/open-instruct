@@ -183,7 +183,9 @@ $F/identity/identity.jsonl 1.0"
              if [[ "$ARM" == c16vs4id ]]; then
                  OUT_ROOT=/weka/olmo-3p5-post-checkpoints/robertb/c16-vs4-id-gpu; DESC="ledger H307 c16-vs4-id01"; HOURS=48
                  SECRETS="${SECRETS_OVERRIDE:-robertb}"
-                 WORKSPACE="${WORKSPACE:-ai2/olmo-instruct}"; PRIORITY="${PRIORITY:-urgent}"
+                 HF_TOKEN_SECRET="${HF_TOKEN_SECRET:-HF_TOKEN}"
+                 WORKSPACE="${WORKSPACE:-ai2/olmo-rl}"; WORKSPACE_TOK="${WORKSPACE_TOK:-ai2/olmo-rl}"
+                 PRIORITY="${PRIORITY:-urgent}"
                  TRAIN_MIN_RUNTIME=8h; TRACKING="${TRACKING_OVERRIDE:-1}"; NO_WANDB_SECRET=0
                  LOCAL_CACHE="${LOCAL_CACHE:-1}"; DATA_WORKERS="${DATA_WORKERS:-16}"
              else
@@ -384,12 +386,11 @@ env = [
     {"name": "HF_HOME", "value": "/weka/oe-training-default/ai2-llm/checkpoints/abhishekr/c11/hf_cache/huggingface"},
     {"name": "HF_DATASETS_CACHE", "value": "/weka/oe-training-default/ai2-llm/checkpoints/abhishekr/c11/hf_cache/huggingface"},
     {"name": "HF_HUB_CACHE", "value": "/weka/oe-training-default/ai2-llm/checkpoints/abhishekr/c11/hf_cache/hub"},
-    $([[ "$ARM" == c16vs4id ]] && echo '{"name": "HF_HUB_OFFLINE", "value": "1"}, {"name": "TRANSFORMERS_OFFLINE", "value": "1"},' || true)
     {"name": "NCCL_DEBUG", "value": "ERROR"},
     {"name": "NCCL_SOCKET_IFNAME", "value": "ib"},
     {"name": "NCCL_IB_HCA", "value": "^=mlx5_bond_0"},
     $EXTRA_ENV
-    {"name": "HF_TOKEN", "secret": "${SECRETS}_HF_TOKEN"},
+    {"name": "HF_TOKEN", "secret": "${HF_TOKEN_SECRET:-${SECRETS}_HF_TOKEN}"},
     $([[ "${NO_WANDB_SECRET:-0}" == 1 ]] || echo "{\"name\": \"WANDB_API_KEY\", \"secret\": \"${SECRETS}_WANDB_API_KEY\"},")
     $([[ "${TRACKING:-0}" == 1 ]] && echo "{\"name\": \"WANDB_RUN_GROUP\", \"value\": \"$RUN_NAME\"}," || true)
     {"name": "BEAKER_TOKEN", "secret": "${SECRETS}_BEAKER_TOKEN"},
