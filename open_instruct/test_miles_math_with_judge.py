@@ -89,6 +89,61 @@ def test_symbolic_match_short_circuits_without_calling_judge(monkeypatch, bindin
     request.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "candidate,reference",
+    [
+        ("M", r"\(M\) for every prime divisor"),
+        ("M", r"\(N\) or \(M\)"),
+        ("4", r"4 \text{ if } x>0"),
+        ("4", r"5+\boxed{4}"),
+    ],
+)
+def test_partial_reference_match_reaches_judge(monkeypatch, binding, candidate, reference):
+    pytest.importorskip("math_verify")
+    request = Mock(return_value="Different. [[A!=B]]")
+    monkeypatch.setattr(general_judge, "_request", request)
+    reward, diag = _score(rf"\boxed{{{candidate}}}", target=reference)
+    assert reward == 0.0
+    assert diag["verdict"] == "judge_not_equal_forward"
+    request.assert_called_once()
+    assert reference in request.call_args.args[1]
+
+
+def test_nemotron_modulus_reference_reports_partial_library_match(monkeypatch, binding):
+    pytest.importorskip("math_verify")
+    reference = r"\( M \) is good if and only if every prime divisor of \( \phi(M) \) is also a divisor of \( M \)."
+    request = Mock(return_value="Different. [[A!=B]]")
+    monkeypatch.setattr(general_judge, "_request", request)
+    reward, diag = _score(r"\boxed{M}", target=reference)
+    assert reward == 0.0
+    assert diag["library_reward"] == 1.0
+    assert diag["verdict"] == "judge_not_equal_forward"
+    assert diag["judge_calls"] == 1
+    request.assert_called_once()
+    assert reference in request.call_args.args[1]
+
+
+@pytest.mark.parametrize(
+    "candidate,reference",
+    [
+        (r"\frac{1}{2}", "0.5"),
+        ("1/2", r"\(0.5\)"),
+        ("1/2", r"\frac{1}{2}"),
+        (r"\dfrac{2}{4}", r"\dfrac{1}{2}"),
+        ("-0.5", r"\tfrac{1}{-2}"),
+        ("x^2+1", r"\(x^2+1\)"),
+    ],
+)
+def test_whole_reference_matches_skip_judge(monkeypatch, binding, candidate, reference):
+    pytest.importorskip("math_verify")
+    request = Mock()
+    monkeypatch.setattr(general_judge, "_request", request)
+    reward, diag = _score(rf"\boxed{{{candidate}}}", target=reference)
+    assert reward == 1.0
+    assert diag["verdict"] == "symbolic_match"
+    request.assert_not_called()
+
+
 def test_real_symbolic_verifier_grades_only_extracted_box_on_conflict(monkeypatch, binding):
     """P1 regression: trailing unboxed prose cannot override the extracted \\boxed{...} answer."""
     pytest.importorskip("math_verify")

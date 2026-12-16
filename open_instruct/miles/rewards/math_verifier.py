@@ -248,6 +248,14 @@ class MathVerifier(ground_truth_utils.MathVerifier):
 class BoxedLatexMathVerifier(MathVerifier):
     """LaTeX-only symbolic verifier for pre-extracted \\boxed{...} candidates with judge fallback."""
 
+    # Math-Verify can extract a fragment even from a boxed reference. Only these
+    # single values are eligible without a literal match to the entire answer.
+    _SCALAR_REFERENCE = re.compile(
+        r"[A-Za-z]|[+-]?(?:"
+        r"[0-9]+(?:\.[0-9]+)?|\.[0-9]+|"
+        r"[0-9]+\s*/\s*[+-]?[0-9]+|\\[dt]?frac\{[+-]?[0-9]+\}\{[+-]?[0-9]+\})"
+    )
+
     def __call__(
         self,
         tokenized_prediction: list[int],
@@ -257,5 +265,12 @@ class BoxedLatexMathVerifier(MathVerifier):
         rollout_state: dict | None = None,
     ) -> ground_truth_utils.VerificationResult:
         diagnostics = {"symbolic_timeouts": 0}
-        value = score(prediction, label, diagnostics, latex_only=True)
-        return ground_truth_utils.VerificationResult(score=value, diagnostics=diagnostics)
+        library_reward = score(prediction, label, diagnostics, latex_only=True)
+        if library_reward:
+            reference = strip_outer_math_delimiters(label).strip()
+            candidate = prediction.removeprefix(r"\boxed{").removesuffix("}").strip()
+            if not self._SCALAR_REFERENCE.fullmatch(reference) and strip_outer_math_delimiters(candidate) != reference:
+                return ground_truth_utils.VerificationResult(
+                    score=0.0, diagnostics={**diagnostics, "library_reward": library_reward}
+                )
+        return ground_truth_utils.VerificationResult(score=library_reward, diagnostics=diagnostics)
