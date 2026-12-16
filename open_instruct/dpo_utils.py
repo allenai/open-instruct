@@ -597,9 +597,13 @@ def wpo_loss(
     pi_logratios = policy_chosen_logps - policy_rejected_logps
     ref_logratios = reference_chosen_logps - reference_rejected_logps
 
-    # compute average logps and use them to compute the weights
-    policy_chosen_logps_average = (policy_chosen_logps * chosen_loss_mask).sum(-1) / chosen_loss_mask.sum(-1)
-    policy_rejected_logps_average = (policy_rejected_logps * rejected_loss_mask).sum(-1) / rejected_loss_mask.sum(-1)
+    # policy_*_logps are summed over response tokens (see _get_batch_logps), so divide by
+    # the number of response tokens, counted with the same label shift, to get the
+    # per-token average used for the WPO weights.
+    chosen_lengths = chosen_loss_mask[:, 1:].sum(-1).clamp(min=1)
+    rejected_lengths = rejected_loss_mask[:, 1:].sum(-1).clamp(min=1)
+    policy_chosen_logps_average = policy_chosen_logps / chosen_lengths
+    policy_rejected_logps_average = policy_rejected_logps / rejected_lengths
     policy_weights = torch.clamp(torch.exp(policy_chosen_logps_average + policy_rejected_logps_average), max=1)
 
     logits = pi_logratios - ref_logratios

@@ -162,6 +162,32 @@ class TestWPOLoss(unittest.TestCase):
         self.assertEqual(rejected_rewards.shape, (1, 3))
 
 
+class TestWPOWeights(unittest.TestCase):
+    def test_weights_use_per_token_average_of_summed_logps(self):
+        # summed sequence logps, as returned by _get_batch_logps(average_log_prob=False)
+        policy_chosen = torch.tensor([-6.0, -2.0])
+        policy_rejected = torch.tensor([-9.0, -4.0])
+        ref_chosen = torch.tensor([-6.0, -2.0])
+        ref_rejected = torch.tensor([-9.0, -4.0])
+        # labels: first position is prompt, then 3 response tokens; rejected has 3 and 2 response tokens
+        chosen_mask = torch.tensor([[False, True, True, True, False], [False, True, True, True, False]])
+        rejected_mask = torch.tensor([[False, True, True, True, False], [False, True, True, False, False]])
+
+        losses, _, _ = dpo_utils.wpo_loss(
+            policy_chosen,
+            policy_rejected,
+            ref_chosen,
+            ref_rejected,
+            beta=0.1,
+            chosen_loss_mask=chosen_mask,
+            rejected_loss_mask=rejected_mask,
+        )
+
+        weights = torch.exp(torch.tensor([-6.0 / 3 - 9.0 / 3, -2.0 / 3 - 4.0 / 2]))
+        expected = -torch.nn.functional.logsigmoid(torch.zeros(2)) * weights
+        torch.testing.assert_close(losses, expected)
+
+
 class TestComputeReferenceCacheHash(unittest.TestCase):
     """Tests for compute_reference_cache_hash function."""
 
