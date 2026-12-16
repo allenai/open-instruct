@@ -143,13 +143,13 @@ $F/identity/identity.jsonl 1.0"
          LR=2e-4; EXTRA_ARGS="--extra_numpy_dirs /weka/olmo-3p5-post-checkpoints/abhishekr/h182/replay-b1c12r"
          OUT_ROOT=/weka/olmo-3p5-post-checkpoints/abhishekr/c12rf-gpu; DESC="ledger H210 c12rf"
          STEPS="${S_R:?S_R=<steps from H210 R4 prime>}"; EPOCHS=2; CKPT=$((STEPS / 2)); HOURS=48 ;;
-    c16n|c16vs4) # ledger H275 (c16-noag-half): C16 (ledger H257's frozen manifest; cache 3b590b5f7b-6068a350-rowaligned, built
-         # for H260 with this tokenizer revision and template) on noag at H182's half-epoch budget (S_R=18410, as H220's nh),
-         # rfn's base, HF reference, LR, replay dir and tokenizer; W&B off (chrisg runs, as H260); chrisg secrets.
+    c16n|c16vs4|c16vs4id) # ledger H275 (c16-noag-half) and H307 (c16-vs4-id01): C16 (ledger H257's frozen manifest)
+         # on noag at H182's half-epoch budget (S_R=18410, as H220's nh), rfn's base, HF reference, LR, replay dir and
+         # tokenizer.
          B=/weka/olmo-3p5-post-checkpoints/bases; H=/weka/olmo-3p5-post-checkpoints/abhishekr/tpu-posttrain/hf
          MODEL=$B/olmo35-small-mm-ckpt2-256k-noagentic/step21159-lm-olmocore/model_and_optim
          HF_REF=$H/olmo35-small-mm-ckpt2-256k-noagentic-step21159-base-h149-c12seed
-         [[ "$SEED" == 34521 ]] || { echo "c16n runs seed 34521 only" >&2; exit 1; }
+         [[ "$SEED" == 34521 ]] || { echo "$ARM runs seed 34521 only" >&2; exit 1; }
          F=/weka/oe-training-default/ai2-llm/checkpoints/abhishekr/c12/rf
          MIXER="/weka/olmo-3p5-post-checkpoints/chrisg/h257/c16/c16-dolci-2cb5a8ad.parquet 1.0 \
 $F/filtered/00001-nemotron-tool-oi-en-bd-825bdb83-c12a3-be9ec34a.parquet 0.862426 \
@@ -159,20 +159,38 @@ $F/identity/identity.jsonl 1.0"
          CACHE="${C16_CACHE:-3b590b5f7b-6068a350-rowaligned}"; TOKREV=03c29652a9d74902fe9d39bc0ad211748c7e7ae6
          LR=2e-4; EXTRA_ARGS="--extra_numpy_dirs /weka/olmo-3p5-post-checkpoints/abhishekr/h182/replay-b1c12r"
          OUT_ROOT=/weka/olmo-3p5-post-checkpoints/chrisg/c16-noag-gpu; DESC="ledger H275 c16-noag-half"; SECRETS=chrisg; TRACKING=0
-         STEPS="${S_R:?S_R=<steps>; 18410 for H275}"; EPOCHS=1; CKPT=$(((STEPS + 1) / 2)); HOURS=24
-         if [[ "$ARM" == c16vs4 ]]; then
+         STEPS="${S_R:?S_R=<steps>; 18410 for H275/H307}"; EPOCHS=1; CKPT=$(((STEPS + 1) / 2)); HOURS=24
+         if [[ "$ARM" == c16vs4 || "$ARM" == c16vs4id ]]; then
              # c16-vs4: c16n's recipe with the swapped Dolci parquet and a sixth source (new sources, weight 1.0).
              C16_DOLCI=/weka/olmo-3p5-post-checkpoints/chrisg/h257/c16/c16-dolci-2cb5a8ad.parquet
-             VD="${VS4_DOLCI_PARQUET:?VS4_DOLCI_PARQUET=<swapped Dolci parquet>}"
-             VN="${VS4_NEW_PARQUET:?VS4_NEW_PARQUET=<new-sources parquet>}"
+             if [[ "$ARM" == c16vs4id ]]; then
+                 VD="${VS4_DOLCI_PARQUET:-/weka/olmo-3p5-post-checkpoints/chrisg/h275/vs4/c16-dolci-vs4.parquet}"
+                 VN="${VS4_NEW_PARQUET:-/weka/olmo-3p5-post-checkpoints/chrisg/h275/vs4/vs4-new-sources.parquet}"
+                 VI="${ID_THINK_PARQUET:-/weka/olmo-3p5-post-checkpoints/robertb/datasets/identity-sft-v1/identity-thinking-sft-v1.parquet}"
+                 ID_THINK_SHA256="${ID_THINK_SHA256:-239e31cf367f8dd0e14acf6a206a299ef136984c0783c769581c3406bd10cbb7}"
+             else
+                 VD="${VS4_DOLCI_PARQUET:?VS4_DOLCI_PARQUET=<swapped Dolci parquet>}"
+                 VN="${VS4_NEW_PARQUET:?VS4_NEW_PARQUET=<new-sources parquet>}"
+             fi
              MIXER="${MIXER/$C16_DOLCI/$VD}"
              [[ "$MIXER" == "$VD 1.0 "* ]] || { echo "Dolci parquet not replaced in MIXER" >&2; exit 1; }
              MIXER="$MIXER $VN 1.0"
+             if [[ "$ARM" == c16vs4id ]]; then
+                 MIXER="$MIXER $VI 1.0"
+             fi
              CACHE="${VS4_CACHE:-}"
              if [[ "$MODE" != tokenize && -z "$CACHE" ]]; then echo "VS4_CACHE=<name printed by the tokenize job> is required" >&2; exit 1; fi
-             OUT_ROOT=/weka/olmo-3p5-post-checkpoints/chrisg/c16-vs4-gpu; DESC="ledger H275 c16-vs4"; HOURS=48
-             WORKSPACE="${WORKSPACE:-ai2/oe-olmo3p5-eval}"; PRIORITY="${PRIORITY:-urgent}"
-             TRAIN_MIN_RUNTIME=8h; NO_WANDB_SECRET=1
+             if [[ "$ARM" == c16vs4id ]]; then
+                 OUT_ROOT=/weka/olmo-3p5-post-checkpoints/robertb/c16-vs4-id-gpu; DESC="ledger H307 c16-vs4-id01"; HOURS=48
+                 SECRETS="${SECRETS_OVERRIDE:-robertb}"
+                 WORKSPACE="${WORKSPACE:-ai2/olmo-instruct}"; PRIORITY="${PRIORITY:-urgent}"
+                 TRAIN_MIN_RUNTIME=8h; TRACKING="${TRACKING_OVERRIDE:-1}"; NO_WANDB_SECRET=0
+                 LOCAL_CACHE="${LOCAL_CACHE:-1}"; DATA_WORKERS="${DATA_WORKERS:-16}"
+             else
+                 OUT_ROOT=/weka/olmo-3p5-post-checkpoints/chrisg/c16-vs4-gpu; DESC="ledger H275 c16-vs4"; HOURS=48
+                 WORKSPACE="${WORKSPACE:-ai2/oe-olmo3p5-eval}"; PRIORITY="${PRIORITY:-urgent}"
+                 TRAIN_MIN_RUNTIME=8h; NO_WANDB_SECRET=1
+             fi
          fi ;;
     hero) STEPS=$((2 * EPOCH_STEPS)); EPOCHS=2; CKPT=$EPOCH_STEPS; HOURS=40 ;;
     ctrl) STEPS=16303; EPOCHS=1; CKPT=8152; HOURS=12 ;;
@@ -188,6 +206,7 @@ RUN_NAME="h161gpu-${ARM}-s${SEED}"
 [[ "$ARM" == rfn ]] && RUN_NAME="c12rf-noag-s${SEED}"
 [[ "$ARM" == c16n ]] && RUN_NAME="c16-noag-half-s${SEED}"
 [[ "$ARM" == c16vs4 ]] && RUN_NAME="c16-vs4-half-s${SEED}"
+[[ "$ARM" == c16vs4id ]] && RUN_NAME="H307-c16-vs4-id01-s${SEED}"
 case "$MODE" in
     smoke) STEPS=30; CKPT=1000000; SAVE_EVERY=1024; HOURS=1; RUN_NAME="${RUN_NAME}-smoke"
            MIN_RUNTIME="${MIN_RUNTIME:-10m}"; ENTRY=/tmp/h161_smoke_wrap.py; AUTO_RESUME="${AUTO_RESUME:-0}" ;;
@@ -233,7 +252,7 @@ WAIT="$PATCH
 for i in \$(seq 1 ${WAIT_FOR_BASE:-0}); do [ -f $BASE_RECEIPT ] && break; sleep 60; done
 [ -f $BASE_RECEIPT ] || { echo H161-NO-BASE $BASE_RECEIPT; exit 3; }
 sha256sum $BASE_RECEIPT"
-if [[ "$ARM" == c16vs4 && "$MODE" != tokenize ]]; then
+if [[ ("$ARM" == c16vs4 || "$ARM" == c16vs4id) && "$MODE" != tokenize ]]; then
     # The trainer tokenizes on the GPU nodes if its cache is missing; fail first instead.
     NC=/weka/oe-adapt-default/allennlp/deletable_open_instruct_dataset_cache/numpy_sft/$CACHE
     WAIT="$WAIT
@@ -321,11 +340,13 @@ elif [[ "$MODE" == tokenize ]]; then
 "
     fi
     SHACHK=""
-    if [[ "$ARM" == c16vs4 ]]; then
+    if [[ "$ARM" == c16vs4 || "$ARM" == c16vs4id ]]; then
         [[ -z "${VS4_DOLCI_SHA256:-}" ]] || SHACHK="$SHACHK
 echo '$VS4_DOLCI_SHA256  $VD' | sha256sum -c - || { echo H161-SHA-MISMATCH dolci; exit 4; }"
         [[ -z "${VS4_NEW_SHA256:-}" ]] || SHACHK="$SHACHK
 echo '$VS4_NEW_SHA256  $VN' | sha256sum -c - || { echo H161-SHA-MISMATCH new; exit 4; }"
+        [[ "$ARM" != c16vs4id || -z "${ID_THINK_SHA256:-}" ]] || SHACHK="$SHACHK
+echo '$ID_THINK_SHA256  $VI' | sha256sum -c - || { echo H161-SHA-MISMATCH id_think; exit 4; }"
     fi
     CMD="${PIN}F=open_instruct/numpy_dataset_conversion.py$SHACHK
 sed -i 's/train_dataset_iter = train_dataset.select(range(min(start_idx, total_samples), total_samples))/train_dataset_iter = train_dataset.select(range(min(start_idx, total_samples), total_samples)) if start_idx < total_samples else train_dataset.select([])/' \$F
@@ -369,6 +390,7 @@ env = [
     $EXTRA_ENV
     {"name": "HF_TOKEN", "secret": "${SECRETS}_HF_TOKEN"},
     $([[ "${NO_WANDB_SECRET:-0}" == 1 ]] || echo "{\"name\": \"WANDB_API_KEY\", \"secret\": \"${SECRETS}_WANDB_API_KEY\"},")
+    $([[ "${TRACKING:-0}" == 1 ]] && echo "{\"name\": \"WANDB_RUN_GROUP\", \"value\": \"$RUN_NAME\"}," || true)
     {"name": "BEAKER_TOKEN", "secret": "${SECRETS}_BEAKER_TOKEN"},
 ]
 if "$CACHE":
