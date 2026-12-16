@@ -10,18 +10,24 @@
 #     --output gs://.../runs --name c18-text-s0 --chips 3072 \
 #     --mesh "ici_data_parallelism=24 ici_fsdp_parallelism=4 ici_expert_parallelism=32"
 #
-# --stream  a prepacked stream: <stream>/MANIFEST.json ("files", "rows", "epochs": {"E1": files, ...}) and
-#           <stream>/steps/step00001.npz ... (input_ids and label_mask [rows, 65536], doc_lens), read row by row in
-#           file order. gs:// or a local path. prepare.py, beside this script, makes one from chat parquet.
+# --stream  a prepacked stream: <stream>/MANIFEST.json ("files", "rows", "epochs": {"E1": files, ...}, and
+#           "sequence_length", 65,536 if absent) and <stream>/steps/step00001.npz ... (input_ids and label_mask
+#           [rows, sequence_length], doc_lens), read row by row in file order. gs:// or a local path. prepare.py,
+#           beside this script, makes one from chat parquet. The trainer's max_target_length is the stream's
+#           sequence_length.
 # --epochs  how much of the stream to train, in epochs of it (default: all of it). Steps = floor(epochs x rows per
 #           epoch / --rows); the LR schedule spans exactly those steps (3% warmup, one step at peak, then linear to 0).
-# --rows    sequences of 65,536 tokens per step (default 96, C18's). --lr defaults to 1.8e-4 x sqrt(rows / 96):
+# --rows    sequences per step (default 96, C18's). --lr defaults to 1.8e-4 x sqrt(rows / 96):
 #           1.8e-4 at 96 rows (C18) and 7.3e-5 at 16 rows (the 512-chip runs); other values are that rule, not a
 #           measured optimum.
 # --chips   chips in the slice; per_device_batch_size = rows / chips.
 # --mesh    MaxText ici_* axes. On v4 (32 GiB of HBM) a 64K row needs 32 chips (expert 32) with this config's
 #           zero-drop MoE buffer (ragged_buffer_factor 14); the C18 mesh on 3,072 chips is data 24 x fsdp 4 x expert 32,
 #           and 512 chips run data 4 x fsdp 4 x expert 32 at 16 rows. Chips with more HBM can split rows fewer ways.
+# --config  the MaxText config, a path under /deps/src/maxtext/configs or absolute (default
+#           olmo/olmo35_small_mm_sft_64k.yml, C18's). olmo/olmo35_tiny_mm_sft_64k.yml trains Olmo 3.5 Tiny; this
+#           script's recipe (schedule, skip guard, remat) is C18's either way, and --lr has no Tiny default, so pass
+#           it.
 # --extra   further MaxText overrides, last on the command line (e.g. ragged_buffer_factor=..., remat_policy=...).
 # --checkpoint-period  steps between checkpoints (default 500).
 # --dry-run print the settings and the command, then exit without touching TPUs.
@@ -44,6 +50,7 @@ usage() {
 }
 
 STREAM="" EPOCHS="" BASE="" OUTPUT="" NAME="" ROWS=96 CHIPS="" MESH="" LR="" EXTRA="" CHECKPOINT_PERIOD=500
+CONFIG=olmo/olmo35_small_mm_sft_64k.yml
 DRY_RUN="${DRY_RUN:-}" V4_FLAGS=1
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -57,6 +64,7 @@ while [[ $# -gt 0 ]]; do
     --mesh) MESH="$2"; shift 2 ;;
     --lr) LR="$2"; shift 2 ;;
     --extra) EXTRA="$2"; shift 2 ;;
+    --config) CONFIG="$2"; shift 2 ;;
     --checkpoint-period) CHECKPOINT_PERIOD="$2"; shift 2 ;;
     --no-v4-flags) V4_FLAGS=""; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
@@ -88,7 +96,7 @@ for v in STREAM BASE OUTPUT; do
 done
 
 # The schedule, from the stream's MANIFEST.json: steps, LR, warmup and decay fractions, the skip-guard cap.
-read -r STEPS PDBS LR WARMUP DECAY MAX_SKIPS TEXT_ROWS STREAM_EPOCHS < <(
+read -r STEPS PDBS LR WARMUP DECAY MAX_SKIPS TEXT_ROWS STREAM_EPOCHS SEQ_LEN < <(
   python3 - "$STREAM/MANIFEST.json" "$EPOCHS" "$ROWS" "$CHIPS" "$LR" <<'PY'
 import json, math, sys
 from fractions import Fraction
@@ -101,6 +109,9 @@ if path.startswith("gs://"):
 else:
   manifest = json.loads(open(path).read())
 files, total = int(manifest["files"]), int(manifest["rows"])
+seq_len = int(manifest.get("sequence_length", 65536))
+if seq_len <= 0:
+  sys.exit(f"MANIFEST.json: sequence_length must be positive, got {seq_len}")
 if files <= 0 or total <= 0:
   sys.exit(f"MANIFEST.json: files and rows must be positive, got files={files} rows={total}")
 per_epoch = sorted(set(int(v) for v in manifest["epochs"].values()))
@@ -124,7 +135,7 @@ warmup = int(steps * 0.03)
 # int(steps * f) == warmup despite float rounding; decay covers the rest but one step at peak, as C18's schedule did.
 warmup_frac = (warmup + 0.5) / steps
 print(steps, float(pdbs), repr(lr), repr(warmup_frac), repr(1 - warmup_frac), max(1, round(steps / 100)),
-      steps * rows, n_epochs)
+      steps * rows, n_epochs, seq_len)
 PY
 )
 
@@ -147,15 +158,18 @@ if [[ "${LIBTPU_INIT_ARGS:-}" == *xla_tpu_enable_async_ragged_all_to_all* ]]; th
   exit 1
 fi
 
-CONFIG=/deps/src/maxtext/configs/olmo/olmo35_small_mm_sft_64k.yml
+if [[ "$CONFIG" != /* ]]; then
+  CONFIG="/deps/src/maxtext/configs/$CONFIG"
+fi
 HOST="${JOB_COMPLETION_INDEX:-${TPU_WORKER_ID:-$(hostname)}}"
 LOG=/tmp/train.log
 cat <<INFO
-=== Olmo 3.5 Small text SFT (C18 recipe), host $HOST ===
+=== Olmo 3.5 text SFT (C18 recipe), host $HOST ===
+  config     : $CONFIG
   run        : $OUTPUT/$NAME (checkpoint every $CHECKPOINT_PERIOD steps)
   base       : $BASE
   stream     : $STREAM ($EPOCHS${EPOCHS:+ of }$STREAM_EPOCHS epochs)
-  schedule   : $STEPS steps x $ROWS rows x 65,536 tokens; LR $LR, warmup fraction $WARMUP, linear to 0
+  schedule   : $STEPS steps x $ROWS rows x $SEQ_LEN tokens; LR $LR, warmup fraction $WARMUP, linear to 0
   slice      : $CHIPS chips, per_device_batch_size $PDBS, $MESH
   extra      : ${EXTRA:-<none>}
   libtpu     : ${LIBTPU_INIT_ARGS:-<unset>}; TPU_MEGACORE ${TPU_MEGACORE:-<unset>}
@@ -174,7 +188,7 @@ cmd=(python3 -m maxtext.trainers.pre_train.train "$CONFIG"
   steps="$STEPS" learning_rate_schedule_steps="$STEPS" learning_rate="$LR"
   lr_schedule_type=wsd wsd_decay_style=linear learning_rate_final_fraction=0.0
   warmup_steps_fraction="$WARMUP" wsd_decay_steps_fraction="$DECAY"
-  per_device_batch_size="$PDBS" $MESH
+  per_device_batch_size="$PDBS" max_target_length="$SEQ_LEN" $MESH
   checkpoint_period="$CHECKPOINT_PERIOD" checkpoint_storage_use_ocdbt=false checkpoint_storage_use_zarr3=false
   remat_policy=full skip_guard=true skip_guard_cap_counts_spikes=false skip_guard_max_skips="$MAX_SKIPS"
   abort_on_nan_loss=false abort_on_inf_loss=false olmo_mm_text_replay_eos_mask=true

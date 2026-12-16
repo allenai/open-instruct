@@ -1030,3 +1030,188 @@ def test_prepare_refuses_bad_inputs(prepare, tmp_path, case, message):
         fcntl.flock(held, fcntl.LOCK_EX)
     with pytest.raises(SystemExit, match=message):
         prepare.main(args)
+
+
+def test_prepare_final_turn_only_masks_history_and_keeps_tokens(prepare, tmp_path):
+    prepare.init(tmp_path / "tokenizer")
+    turns = [
+        {"role": "user", "content": "w1"},
+        {"role": "assistant", "content": "w2 w3"},
+        {"role": "user", "content": "w4"},
+        {"role": "assistant", "content": "w5"},
+    ]
+    default = prepare.render_counted(turns)
+    final = prepare.render_counted(turns, final_turn_only=True)
+    assert default[0].tolist() == final[0].tolist() and default[2] == final[2]  # same tokens, same length
+    text = prepare.TOKENIZER.convert_ids_to_tokens(final[0].tolist())
+    assert [t for t, keep in zip(text, final[1]) if keep] == ["w5", "<|endoftext|>"]
+    assert [t for t, keep in zip(text, default[1]) if keep] == ["w2", "w3", "<|endoftext|>", "w5", "<|endoftext|>"]
+    assert (default[3], final[3]) == (0, 1)
+    # A history turn the cap cut off is not counted as masked.
+    prepare.SEQ = 4
+    assert prepare.render_counted(turns, final_turn_only=True)[3] == 0
+    prepare.SEQ = prepare.C18_SEQ
+
+
+def test_prepare_seq_len_final_turn_only_subset_and_pack_seed(prepare, tmp_path):
+    rnd = random.Random(1)
+
+    def chat(i, source):
+        turns = [("user", 3), ("assistant", rnd.randint(1, 900)), ("user", 2), ("assistant", rnd.randint(1, 900))]
+        return {"id": str(i), "source": source, "messages": [{"role": r, "content": words(rnd, n)} for r, n in turns]}
+
+    write_chats(tmp_path / "d" / "a.parquet", [chat(i, "Wildchat" if i % 3 else "other") for i in range(60)])
+    long = [{"role": "document", "content": words(rnd, 100_000)}]  # cut at 65,536 by C18, whole at 131,072
+    write_chats(tmp_path / "d" / "b.parquet", [{"id": "r", "source": "replay", "messages": long}])
+    tok = [
+        "--tokenizer",
+        str(tmp_path / "tokenizer"),
+        "--workers",
+        "1",
+        "--epochs",
+        "1",
+        "--data",
+        str(tmp_path / "d"),
+    ]
+
+    def build(name, *extra):
+        prepare.main([*tok, "--output", str(tmp_path / name), *extra])
+        return json.loads((tmp_path / name / "MANIFEST.json").read_text())
+
+    c18 = build("c18")
+    new = build("new", "--seq-len", "131072", "--final-turn-only-sources", "Wildchat", "--subset-rows", "16")
+    other = build(
+        "other",
+        "--seq-len",
+        "131072",
+        "--final-turn-only-sources",
+        "Wildchat",
+        "--subset-rows",
+        "16",
+        "--pack-seed",
+        "1",
+    )
+    assert "sequence_length" in c18 and c18["sequence_length"] == 65_536 and "subset" not in c18
+    assert "final_turn_only_sources" not in c18 and "pack_seed" not in c18
+    assert new["sequence_length"] == 131_072 and new["final_turn_only_sources"] == ["Wildchat"]
+    assert new["final_turn_only_rows_rendered"] == {"Wildchat": 40}
+    assert new["history_turns_masked_per_epoch"] == 40 == other["history_turns_masked_per_epoch"]
+
+    def documents(name):
+        out = []
+        for step in sorted((tmp_path / name / "steps").glob("*.npz")):
+            with np.load(step) as z:
+                ids, mask, flat, offsets = (z[f] for f in z.files)
+            for r in range(len(offsets) - 1):
+                pos = 0
+                for n in flat[offsets[r] : offsets[r + 1]]:
+                    out.append((ids[r, pos : pos + n].tobytes(), mask[r, pos : pos + n].tobytes()))
+                    pos += n
+        return out
+
+    with np.load(tmp_path / "new" / "steps" / "step00001.npz") as z:
+        assert z["input_ids"].shape == (16, 131_072)
+    # The subset is the documents of C18's first 16 rows at 65,536: here all 61, which fit in one file.
+    assert new["subset"]["documents"] == new["documents_per_epoch"] == c18["documents_per_epoch"] == 61
+    assert new["subset"]["nonpadding_at_subset_seq"] == c18["nonpadding_per_epoch"]
+    assert new["nonpadding_per_epoch"] == c18["nonpadding_per_epoch"] + (100_001 - 65_536)
+    # The replay document trains its extra tokens; chat history in Wildchat rows stops training.
+    assert new["supervised_per_epoch"] < c18["supervised_per_epoch"] + (100_001 - 65_536)
+    tokens = lambda docs: sorted(t for t, _ in docs)  # noqa: E731
+    by_ids = lambda docs: {t: m for t, m in docs}  # noqa: E731
+    assert tokens(documents("new")) == tokens(documents("other"))
+    assert documents("new") != documents("other")  # same documents, other rows and order
+    # Same token ids as C18's render except the document C18 cut; labels differ only by masked history.
+    c18_ids = by_ids(documents("c18"))
+    new_ids = by_ids(documents("new"))
+    assert len(set(c18_ids) & set(new_ids)) == 60
+    for ids in set(c18_ids) & set(new_ids):
+        a, b = np.frombuffer(c18_ids[ids], bool), np.frombuffer(new_ids[ids], bool)
+        assert not (b & ~a).any()  # final-turn-only trains a subset of what C18 trained
+
+
+def test_prepare_subset_takes_the_first_rows_of_c18s_epoch_one():
+    module = load_script(SMALL_PREPARE)
+    docs = [module.Doc(0, i, (i * 7919) % 30011 + 1, 0) for i in range(2000)]
+    bins = module.layout(docs, seed=0)
+    kept, keep, cut = module.subset(docs, 100, 65_536)
+    assert keep == sorted(i for b in bins[:100] for i in b) and kept == [docs[i] for i in keep]
+    assert cut == sum(docs[i].length for i in keep)
+    # Lengths over the subset's row are cut to it before the layout, as C18's render cut them.
+    longer = [module.Doc(0, i, d.length * 4, 0) for i, d in enumerate(docs)]
+    module.SEQ = 4 * 65_536
+    try:
+        assert (
+            module.subset(longer, 100, 65_536)[1]
+            == module.subset([module.Doc(0, i, min(d.length, 65_536), 0) for i, d in enumerate(longer)], 100, 65_536)[
+                1
+            ]
+        )
+    finally:
+        module.SEQ = module.C18_SEQ
+    with pytest.raises(SystemExit, match="has only 480 rows"):
+        module.subset(docs, 481, 65_536)
+
+
+@pytest.mark.parametrize(
+    "extra,message",
+    [
+        (("--final-turn-only-sources", "Nope"), "no row has source Nope"),
+        (("--subset-rows", "1", "--subset-seq", "70000"), "--subset-seq between 1 and --seq-len"),
+        (("--seq-len", "0"), "--seq-len must be positive"),
+    ],
+)
+def test_prepare_refuses_bad_new_options(prepare, tmp_path, extra, message):
+    chat = {
+        "id": "0",
+        "source": "s",
+        "messages": [{"role": "user", "content": "w1"}, {"role": "assistant", "content": "w2"}],
+    }
+    write_chats(tmp_path / "a" / "x.parquet", [chat] * 20)
+    args = ["--data", str(tmp_path / "a"), "--epochs", "1", "--tokenizer", str(tmp_path / "tokenizer")]
+    with pytest.raises(SystemExit, match=message):
+        prepare.main([*args, "--output", str(tmp_path / "o"), "--workers", "1", *extra])
+    assert not (tmp_path / "o").exists()
+
+
+def test_prepare_reuses_a_render_only_under_the_same_settings(prepare, tmp_path):
+    chat = {
+        "id": "0",
+        "source": "s",
+        "messages": [{"role": "user", "content": "w1"}, {"role": "assistant", "content": "w2"}],
+    }
+    write_chats(tmp_path / "a" / "x.parquet", [chat] * 20)
+    args = ["--data", str(tmp_path / "a"), "--epochs", "1", "--tokenizer", str(tmp_path / "tokenizer")]
+    args += ["--output", str(tmp_path / "o"), "--workers", "1"]
+    prepare.main(args)
+    (tmp_path / "o" / "MANIFEST.json").unlink()
+    with pytest.raises(SystemExit, match="rendered with --seq-len 65536 and --final-turn-only-sources"):
+        prepare.main([*args, "--final-turn-only-sources", "s"])
+
+
+def test_one_command_takes_tiny_config_and_stream_sequence_length(tmp_path):
+    manifest = {"files": 16, "rows": 256, "epochs": {"E1": 16}, "sequence_length": 131072}
+    result = run_small_one_command(
+        tmp_path,
+        "--rows",
+        "8",
+        "--chips",
+        "128",
+        "--lr",
+        "2e-4",
+        "--config",
+        "olmo/olmo35_tiny_mm_sft_64k.yml",
+        manifest=manifest,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    args = dry_run_args(result.stdout)
+    assert (
+        args["max_target_length"] == "131072" and args["steps"] == "32" and args["per_device_batch_size"] == "0.0625"
+    )
+    assert "/deps/src/maxtext/configs/olmo/olmo35_tiny_mm_sft_64k.yml" in result.stdout
+    assert "32 steps x 8 rows x 131072 tokens" in result.stdout
+    # Without the key, C18's length; the default config is C18's.
+    (tmp_path / "s").mkdir()
+    small = run_small_one_command(tmp_path / "s")
+    assert dry_run_args(small.stdout)["max_target_length"] == "65536"
+    assert "/deps/src/maxtext/configs/olmo/olmo35_small_mm_sft_64k.yml" in small.stdout
