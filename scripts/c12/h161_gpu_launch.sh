@@ -224,7 +224,7 @@ OUTPUT_DIR="$OUT_ROOT/$RUN_NAME"
 DUMP_DIR="$OUTPUT_DIR/step1"
 
 LCD_ARG=/weka/oe-adapt-default/allennlp/deletable_open_instruct_dataset_cache
-[[ "${LOCAL_CACHE:-0}" == 1 ]] && LCD_ARG='$LCD'
+[[ "${LOCAL_CACHE:-0}" == 1 && "$MODE" != tokenize ]] && LCD_ARG='$LCD'
 ARGS="--model_name_or_path $MODEL --config_name scripts/train/debug/kda_hero_small_sft.json \
 --tokenizer_name_or_path allenai/dolma2-tokenizer-olmo35 --tokenizer_revision $TOKREV \
 --chat_template_name olmo35 --reserved_slot_tokens '<think>' '</think>' \
