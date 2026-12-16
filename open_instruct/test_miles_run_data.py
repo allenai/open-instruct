@@ -208,6 +208,12 @@ def test_prepared_cleaned_gsm8k_resumes_without_changing_dataset(environment, mo
     [
         ("</think><answer>144</answer>", 1.0),
         ("<answer> 144.0 </answer>", 1.0),
+        ("<answer>1.44e2</answer>", 1.0),
+        ("<answer>1,44</answer>", 0.0),
+        ("<answer>144</answer><answer>145</answer>", 0.0),
+        ("<answer>145</answer><answer>144</answer>", 0.0),
+        ("<answer>144</answer></think><answer>145</answer>", 0.0),
+        ("<answer>145</answer></think><answer>144</answer>", 1.0),
         ("<answer>1440", 0.0),
         ("Result 144</answer>", 0.0),
         ("<answer>144.00000000000001</answer>", 0.0),
@@ -217,6 +223,11 @@ def test_prepared_cleaned_gsm8k_resumes_without_changing_dataset(environment, mo
 def test_multiplication_requires_a_complete_exact_answer(prediction, expected):
     verifier = run_data.MultiplicationVerifier()
     assert asyncio.run(verifier.async_call([], prediction, "144")).score == expected
+
+
+def test_multiplication_accepts_thousands_separators():
+    verifier = run_data.MultiplicationVerifier()
+    assert asyncio.run(verifier.async_call([], "<answer>1,440</answer>", "1440")).score == 1.0
 
 
 def test_generated_multiplication_is_reproducible_and_preserves_reward_weights(environment, tmp_path):
