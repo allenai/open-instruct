@@ -144,3 +144,43 @@ def test_language_verdicts_do_not_depend_on_the_random_state():
     verdicts = {instructions._detect_language(text) for _ in range(20)}
     assert len(verdicts) == 1
     assert instructions.langdetect.DetectorFactory.seed == 0
+
+
+@pytest.mark.parametrize(
+    "letter,frequency,relation,answer,expected",
+    [
+        ("#", 4, "at least", "the quick brown fox jumps over the lazy dog. " * 8, False),
+        ("#", 4, "at least", "### only three", False),
+        ("#", 4, "at least", "#one #two #three #four", True),
+        ("!", 6, "at least", "no exclamation marks here", False),
+        ("!", 6, "at least", "a!b!c!d!e!f!", True),
+        ("#", 2, "less than", "one # here", True),
+        ("#", 2, "less than", "two ## here", False),
+        ("A", 2, "at least", "aA", True),
+        ("1", 2, "at least", "101", True),
+        ("İ", 1, "at least", "İSTANBUL", True),
+    ],
+)
+def test_letter_frequency_accepts_any_single_character(letter, frequency, relation, answer, expected):
+    checker = instructions.LetterFrequencyChecker("keywords:letter_frequency")
+    with patch.object(instructions.random, "choice", side_effect=AssertionError("Explicit letter must not draw")):
+        checker.build_description(letter=letter, let_frequency=frequency, let_relation=relation)
+        assert checker.get_instruction_args()["letter"] == letter.lower()
+        assert checker.check_following(answer) is expected
+
+
+@pytest.mark.parametrize("letter", ["", "aa", " A "])
+def test_letter_frequency_rejects_invalid_explicit_letter(letter):
+    checker = instructions.LetterFrequencyChecker("keywords:letter_frequency")
+    with (
+        patch.object(instructions.random, "choice", side_effect=AssertionError("Invalid letter must not draw")),
+        pytest.raises(ValueError, match="single character"),
+    ):
+        checker.build_description(letter=letter, let_frequency=1, let_relation="at least")
+
+
+def test_letter_frequency_none_draws_random_letter():
+    checker = instructions.LetterFrequencyChecker("keywords:letter_frequency")
+    checker.build_description(letter=None, let_frequency=2, let_relation="at least")
+    drawn = checker.get_instruction_args()["letter"]
+    assert len(drawn) == 1 and drawn.isascii() and drawn.islower()
