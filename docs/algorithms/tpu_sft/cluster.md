@@ -20,6 +20,13 @@ Ai2's `gke-tpu-v4` cluster, for anyone launching post-training there. The entry 
   `CLOUDSDK_CORE_ACCOUNT` to it in every process, background watchers included. Move
   `~/.kube/gke_gcloud_auth_plugin_cache` aside when switching identity, or kubectl keeps the cached one. People log in
   with their own account.
+- **Label each JobSet with the person it is for.** Set `allenai.org/launched-by` in `metadata.labels` to their
+  email before `@allenai.org` (`chrisg`). Agents must set it: the cluster's audit log records only the shared service
+  account for their launches, so the label is the only record of whose run it is. People launching with their own
+  login are already named in the audit log and may leave it unset. The overlays in `scripts/tpu/maxtext/k8s/` ship it
+  as `CHANGE_ME`. For a JobSet made another way, such as with `xpk`, add it afterwards:
+  `kubectl -n olmo label jobset <name> allenai.org/launched-by=<alias>`. A missing label never stops a job; the
+  cluster only warns at creation.
 - **Agents.** Claude Code and Codex in this repo load a summary of this guide's rules from the
   [`tpu` skill](https://github.com/allenai/open-instruct/blob/main/.claude/skills/tpu/SKILL.md). Update it when you change
   a rule here.

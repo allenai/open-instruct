@@ -55,6 +55,11 @@ Rules an agent follows:
 - **Stagger big-slice launches.** Two slices loading at once hit the GCS egress quota.
 - **Keep one slice shape per experiment.** The data order depends on the host count, so arms and their control share
   a shape.
+- **Label every JobSet with the person it is for:** `allenai.org/launched-by: <alias>`, where the alias is their
+  email before `@allenai.org` (`chrisg`). Agents launch as the shared service account, so this label is the only record
+  of who a run belongs to. Set it in the overlay's `jobset.yaml` (it ships as `CHANGE_ME`), in an `xpk` or hand-written
+  JobSet, or with `kubectl -n olmo label jobset <name> allenai.org/launched-by=<alias>` right after creating one.
+  Ask the person for their alias if you don't know it (`cluster.md`: Before you start).
 - **Set `CLOUDSDK_CORE_ACCOUNT`** to the agent service account in every process that calls kubectl or gcloud,
   background watchers included. The user login lapses daily and kubectl then fails silently.
 - **Kill processes by PID, not `pkill -f`,** inside `bash -c`.

@@ -41,6 +41,9 @@ xpk workload create --cluster <cluster> --tpu-type <type> --workload c18-text-s0
   --command "curl -fsSL -o /tmp/train.sh https://raw.githubusercontent.com/allenai/open-instruct/<commit>/scripts/tpu/maxtext/olmo35-small-sft/train.sh && bash /tmp/train.sh <the flags above>"
 ```
 
+An agent launching this then labels the JobSet with the person it is for
+(`kubectl -n olmo label jobset c18-text-s0 allenai.org/launched-by=<alias>`; [cluster](tpu_sft/cluster.md)).
+
 - **What you choose.**
   - `--epochs` sets the steps: floor(epochs × rows per epoch ÷ `--rows`), 11,046 for the command above. The LR
     schedule spans exactly those steps: 3% warmup, then linear to 0.
