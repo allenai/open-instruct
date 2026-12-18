@@ -14,6 +14,10 @@
 #     small-v4 2ad97d55: jasonr-small-mm-sft (674bb4e2, C18's hero code merged) + make_small_mm_image_config.py
 #           --mixture v4 (jasonr-small-mm-sft-v4); OLMo-core f94a7872 (jasonr/olmo35-mmsft-v4: stage-2 v4 loaders, data_root,
 #           pointing high-res, measured means), for the H306 v4 image-mix gate (ledger experiments/h306)
+#     small-v4-bidir 83ac1850: small-v4 + bidirectional attention within image spans (olmo_bidirectional_image_attention,
+#           default off; jasonr-small-mm-sft-v4-bidir); OLMo-core f94a7872 as small-v4; for H308 (ledger experiments/h308)
+#     small-v4-hires 2ad97d55: small-v4's MaxText; OLMo-core 4bdc7902 (jasonr/mmsft-v4-hires: p_high_res on the OCR loaders,
+#           the 'hires' variant), for H309 (ledger experiments/h309)
 # An existing tag is never rebuilt or overwritten: if the registry already has it, the script says so and exits 0. Only
 # the -olmocore- tag is pushed; the MaxText base it builds on stays local to the build.
 # BUILD_SERVICE_ACCOUNT optionally names the account to build as (a full projects/<project>/serviceAccounts/<email>
