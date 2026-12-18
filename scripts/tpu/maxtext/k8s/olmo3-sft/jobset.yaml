@@ -9,6 +9,9 @@ metadata:
   namespace: olmo
   labels:
     kueue.x-k8s.io/queue-name: post-training
+    # Alias of the person this job is for (the part of their email before @allenai.org). Agents must set it; see
+    # docs/algorithms/tpu_sft/cluster.md.
+    allenai.org/launched-by: CHANGE_ME
   annotations:
     # Each replicated job (one per slice) gets a node pool, i.e. a slice, to itself.
     alpha.jobset.sigs.k8s.io/exclusive-topology: cloud.google.com/gke-nodepool

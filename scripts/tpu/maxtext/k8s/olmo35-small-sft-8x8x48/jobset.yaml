@@ -9,6 +9,9 @@ metadata:
   namespace: olmo
   labels:
     kueue.x-k8s.io/queue-name: post-training
+    # Alias of the person this job is for (the part of their email before @allenai.org). Agents must set it; see
+    # docs/algorithms/tpu_sft/cluster.md.
+    allenai.org/launched-by: CHANGE_ME
     # Re-check both labels with the slice's owner at hand-over.
     kueue.x-k8s.io/priority-class: post-training-borrowed-v4
 spec:
