@@ -439,8 +439,21 @@ def test_resize_refuses_existing_step(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("unscanned", [False, True])
-@pytest.mark.parametrize("kda_decay", [None, "decay-fp32", "fp32", "bf16-grid"])
-def test_export_uses_sharded_reference_metadata_without_old_weights(monkeypatch, tmp_path, kda_decay, unscanned):
+@pytest.mark.parametrize(
+    "kda_decay,router_dtype,sparse",
+    [
+        (None, None, False),
+        ("decay-fp32", None, False),
+        ("fp32", None, False),
+        ("bf16-grid", None, False),
+        (None, None, True),
+        ("fp32", "fp32", True),
+        ("bf16-grid", "bf16", True),
+    ],
+)
+def test_export_uses_sharded_reference_metadata_without_old_weights(
+    monkeypatch, tmp_path, kda_decay, router_dtype, sparse, unscanned
+):
     decay = {
         "A_log": np.array([1.234567], dtype=np.float32),
         "dt_bias": np.array([0.1234567, -0.2345678], dtype=np.float32),
@@ -485,6 +498,15 @@ def test_export_uses_sharded_reference_metadata_without_old_weights(monkeypatch,
             },
         },
     }
+    # The two experts switch rank if the gate is rounded to BF16 before computing logits.
+    gate = np.array([[0.0248, 0.02485], [0.02491, 0.02485]], dtype=np.float32)
+    if sparse:
+        experts = np.ones((2, 2, 2), dtype=np.float32)
+        params["decoder"]["layers_0"]["layer_0"].update(
+            latent_down=linear,
+            latent_up=linear,
+            moe_block={"gate": {"kernel": gate}, "wi_0": experts, "wi_1": experts, "wo": experts},
+        )
     if unscanned:
         decoder = params["decoder"]
         decoder["layers_0"] = decoder["layers_0"]["layer_0"]
@@ -509,8 +531,14 @@ def test_export_uses_sharded_reference_metadata_without_old_weights(monkeypatch,
         **{f"model.layers.0.self_attn.{kind}_conv1d.weight": (2, 1, 4) for kind in "qkv"},
         "model.layers.0.self_attn.g_proj_2.bias": (2,),
         "model.layers.0.self_attn.o_norm.weight": (2,),
-        **{f"model.layers.0.mlp.{name}_proj.weight": (2, 2) for name in ("gate", "up", "down")},
     }
+    mlp = "model.layers.0.mlp."
+    for prefix in ["shared_expert.", "experts.0.", "experts.1."] if sparse else [""]:
+        shapes.update({mlp + prefix + name + "_proj.weight": (2, 2) for name in ("gate", "up", "down")})
+    if sparse:
+        shapes.update(
+            {mlp + name + ".weight": (2, 2) for name in ("router.gate", "latent_down_proj", "latent_up_proj")}
+        )
     if unscanned:
         shapes.update(
             {
@@ -540,6 +568,8 @@ def test_export_uses_sharded_reference_metadata_without_old_weights(monkeypatch,
     (ref / "chat_templates/default.jinja").write_text("template")
     out = tmp_path / "out"
     option = [] if kda_decay is None else ["--kda-decay", kda_decay]
+    if router_dtype is not None:
+        option += ["--router-dtype", router_dtype]
     monkeypatch.setattr(sys, "argv", ["export", "source", str(ref), str(out), *option])
     runpy.run_path(str(SCRIPTS / "olmo35/export_maxtext_to_hf.py"), run_name="__main__")
     assert sorted(path.name for path in out.glob("*.safetensors")) == ["model.safetensors"]
@@ -565,7 +595,12 @@ def test_export_uses_sharded_reference_metadata_without_old_weights(monkeypatch,
             torch.full((2,), layer + 1, dtype=torch.bfloat16),
         )
     floating = {name for name, tensor in actual.items() if tensor.dtype == torch.float32}
-    assert len(floating) == num_layers * (5 if mode == "fp32" else 2)
+    for layer in range(num_layers):
+        if sparse:
+            router = actual[f"model.layers.{layer}.mlp.router.gate.weight"]
+            assert router.dtype == (torch.float32 if router_dtype == "fp32" else torch.bfloat16)
+            assert (router.float() @ torch.ones(2)).argmax().item() == (0 if router_dtype == "fp32" else 1)
+    assert len(floating) == num_layers * ((5 if mode == "fp32" else 2) + (router_dtype == "fp32"))
 
 
 def test_export_refuses_unscanned_checkpoint_deeper_than_reference(monkeypatch, tmp_path):
