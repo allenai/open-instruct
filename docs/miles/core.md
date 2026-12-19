@@ -409,3 +409,46 @@ that bypass candidate validation remain unsupported. The existing PPO+TIS
 baseline and score-centering+TIS use different policy objectives; that comparison
 does not isolate centering from removal of PPO clipping. Numerical tests and
 startup checks do not establish task learning.
+
+## REINFORCE-K
+
+Select the optional REINFORCE-K objective (unclipped token-level importance
+sampling against rollout log-probabilities plus a sampled-token reverse-KL
+quadratic pullback; [arXiv:2612.27713](https://arxiv.org/abs/2612.27713))
+through `[miles]`:
+
+```toml
+[miles]
+loss_type = "custom_loss"
+custom_loss_function_path = "open_instruct.miles.losses.reinforce_k.policy_loss"
+
+[miles.train_env_vars]
+OI_MILES_REINFORCE_K_BETA = "1e-3"
+```
+
+Use `advantage_estimator="grpo"` and omit `use_tis` and
+`async.off_policy_correction="tis"`: the structured compiler leaves `use_tis`
+off when REINFORCE-K is selected, and preflight rejects conflicting `use_tis`,
+`use_rollout_logprobs`, `custom_tis_function_path`, `use_opsm`, `use_opd`,
+`true_on_policy_mode`, and `multi_lora`. Async `refresh` accepts REINFORCE-K
+alongside `use_tis=true` and `score_centering_is=tis/mis`, keeping its
+policy-lag, routing-replay, and unfiltered-sampling requirements intact.
+
+Environment hyperparameters (prefer `[miles.train_env_vars]` so CPU preflight
+validates them before launch):
+
+- `OI_MILES_REINFORCE_K_BETA` (default `1e-3`, finite `>= 0`): reverse-KL
+  pullback coefficient `beta` on `0.5 * (log(pi_theta / mu))^2`.
+- `OI_MILES_REINFORCE_K_MAX_LOG_RATIO` (default `20.0`, finite `> 0`): fp32
+  overflow guard applied only to `exp(log_w)` (matching MILES's
+  `_LOG_RATIO_EXP_CLAMP`).
+- `OI_MILES_REINFORCE_K_MAX_WEIGHT` (unset by default, finite `> 0`): optional
+  upper cap on the importance weight for ablations; unset keeps IS strictly
+  unclipped per the paper.
+
+The loss logs `rk_kl_loss`, `rk_penalty_loss`, `rk_weight_mean`,
+`rk_weight_sq_mean`, `rk_weight_abs_dev`, tail fractions
+(`rk_weight_frac_gt_{2,5,20}`, `rk_weight_frac_lt_0p5`),
+`rk_log_w_clamped_frac`, `rk_invalid_frac`, `rk_approx_kl`, and
+`rk_bernoulli_kl` alongside standard `train_rollout_kl` and
+`train_rollout_logprob_abs_diff*` metrics.
