@@ -167,34 +167,38 @@ def concatenated_inputs(
     batch: dict[str, list | torch.Tensor], tag: str = "concatenated_"
 ) -> tuple[dict[str, torch.Tensor], int]:
     chosen_features, rejected_features = _split_prefixed_batch(batch)
+    chosen_length = int(chosen_features["cu_seq_lens_k"][-1].item())
 
-    ret = {f"{tag}input_ids": torch.cat([chosen_features["input_ids"], rejected_features["input_ids"]], dim=-1)}
+    def concatenate_tokens(chosen: torch.Tensor, rejected: torch.Tensor) -> torch.Tensor:
+        # Move chosen padding to the end so it cannot attend with a rejected sequence.
+        return torch.cat([chosen[..., :chosen_length], rejected, chosen[..., chosen_length:]], dim=-1)
+
+    ret = {f"{tag}input_ids": concatenate_tokens(chosen_features["input_ids"], rejected_features["input_ids"])}
     if "labels" in chosen_features:
-        ret[f"{tag}labels"] = torch.cat([chosen_features["labels"], rejected_features["labels"]], dim=-1)
+        ret[f"{tag}labels"] = concatenate_tokens(chosen_features["labels"], rejected_features["labels"])
 
     if "cu_seq_lens_q" in chosen_features:
         # Skip rejected's leading 0 to avoid a duplicate boundary, and offset by chosen length.
-        chosen_input_len = chosen_features["input_ids"].shape[-1]
         ret[f"{tag}cu_seq_lens_q"] = torch.cat(
-            [chosen_features["cu_seq_lens_q"], rejected_features["cu_seq_lens_q"][1:] + chosen_input_len]
+            [chosen_features["cu_seq_lens_q"], rejected_features["cu_seq_lens_q"][1:] + chosen_length]
         )
         ret[f"{tag}cu_seq_lens_k"] = torch.cat(
-            [chosen_features["cu_seq_lens_k"], rejected_features["cu_seq_lens_k"][1:] + chosen_input_len]
+            [chosen_features["cu_seq_lens_k"], rejected_features["cu_seq_lens_k"][1:] + chosen_length]
         )
         ret[f"{tag}max_length_q"] = max(chosen_features["max_length_q"], rejected_features["max_length_q"])
         ret[f"{tag}max_length_k"] = max(chosen_features["max_length_k"], rejected_features["max_length_k"])
 
     if "position_ids" in chosen_features:
-        ret[f"{tag}position_ids"] = torch.cat(
-            [chosen_features["position_ids"], rejected_features["position_ids"]], dim=-1
+        ret[f"{tag}position_ids"] = concatenate_tokens(
+            chosen_features["position_ids"], rejected_features["position_ids"]
         )
 
     if "seq_idx" in chosen_features:
         # cu_seq_lens has num_seqs + 1 elements (includes leading 0), so subtract 1.
         chosen_num_seqs = len(chosen_features["cu_seq_lens_k"]) - 1
-        ret[f"{tag}seq_idx"] = torch.cat(
-            [chosen_features["seq_idx"], rejected_features["seq_idx"] + chosen_num_seqs], dim=-1
-        )
+        rejected_seq_idx = rejected_features["seq_idx"]
+        shifted_seq_idx = torch.where(rejected_seq_idx >= 0, rejected_seq_idx + chosen_num_seqs, rejected_seq_idx)
+        ret[f"{tag}seq_idx"] = concatenate_tokens(chosen_features["seq_idx"], shifted_seq_idx)
 
     return ret, len(chosen_features["cu_seq_lens_k"]) - 1
 
