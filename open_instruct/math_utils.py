@@ -43,12 +43,11 @@ def remove_boxed(s: str) -> str:
         assert s[: len(left)] == left
         return s[len(left) :]
 
-    left = "\\boxed{"
+    for left in ("\\boxed{", "\\fbox{"):
+        if s.startswith(left) and s.endswith("}"):
+            return s[len(left) : -1]
 
-    assert s[: len(left)] == left
-    assert s[-1] == "}"
-
-    return s[len(left) : -1]
+    raise AssertionError(f"Expected boxed string starting with '\\boxed{{' or '\\fbox{{', got: {s!r}")
 
 
 def get_unnormalized_answer(text: str) -> str:
@@ -219,6 +218,8 @@ def fix_fracs(string):
         substrs = substrs[1:]
         for substr in substrs:
             new_str += "\\frac"
+            if not substr:
+                return string
             if substr[0] == "{":
                 new_str += substr
             else:
@@ -255,7 +256,7 @@ def fix_a_slash_b(string):
         assert string == f"{a}/{b}"
         new_string = "\\frac{" + str(a) + "}{" + str(b) + "}"
         return new_string
-    except AssertionError:
+    except (AssertionError, ValueError):
         return string
 
 
@@ -275,7 +276,9 @@ def fix_sqrt(string):
     splits = string.split("\\sqrt")
     new_string = splits[0]
     for split in splits[1:]:
-        if split[0] != "{":
+        if not split:
+            new_substr = "\\sqrt"
+        elif split[0] != "{":
             a = split[0]
             new_substr = "\\sqrt{" + a + "}" + split[1:]
         else:
