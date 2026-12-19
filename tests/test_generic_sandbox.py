@@ -302,6 +302,21 @@ class TestStrReplaceEditor(unittest.TestCase):
 
         self.assertIn("has been edited", result.result)
 
+    def test_insert_after_last_line(self):
+        for text in ("first", "first\n"):
+            with self.subTest(text=text):
+                env = _make_env()
+                path = "/testbed/append.txt"
+                _step(env, "str_replace_editor", {"command": "create", "path": path, "file_text": text})
+                _step(
+                    env,
+                    "str_replace_editor",
+                    {"command": "insert", "path": path, "insert_line": 1, "new_str": "second"},
+                )
+                view = _step(env, "str_replace_editor", {"command": "view", "path": path})
+                self.assertIn("1\tfirst\n", view.result)
+                self.assertIn("2\tsecond", view.result)
+
     def test_insert_missing_params(self):
         env = _make_env()
         _step(env, "str_replace_editor", {

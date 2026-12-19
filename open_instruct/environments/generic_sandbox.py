@@ -321,6 +321,8 @@ class GenericSandboxEnv(RLEnvironment):
 
         lines = content.splitlines(keepends=True)
         idx = max(0, min(insert_line, len(lines)))
+        if idx and not lines[idx - 1].endswith(("\n", "\r")):
+            lines[idx - 1] += "\n"
         insert_text = new_str if new_str.endswith("\n") else new_str + "\n"
         insert_lines = insert_text.splitlines(keepends=True)
         new_lines = lines[:idx] + insert_lines + lines[idx:]
