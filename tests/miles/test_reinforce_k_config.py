@@ -75,6 +75,15 @@ def test_reinforce_k_config_rejects_incompatible_options():
     with pytest.raises(InputError, match=rk_config.ENV_MAX_LOG_RATIO):
         run_spec.RunSpec.from_dict(with_bad_max_log).compile().validate()
 
+    with_huge_max_log = copy.deepcopy(base)
+    with_huge_max_log["miles"]["train_env_vars"][rk_config.ENV_MAX_LOG_RATIO] = "41"
+    with pytest.raises(InputError, match=rk_config.ENV_MAX_LOG_RATIO):
+        run_spec.RunSpec.from_dict(with_huge_max_log).compile().validate()
+
+    with_boundary_max_log = copy.deepcopy(base)
+    with_boundary_max_log["miles"]["train_env_vars"][rk_config.ENV_MAX_LOG_RATIO] = "40"
+    run_spec.RunSpec.from_dict(with_boundary_max_log).compile().validate()
+
     with_bad_max_weight = copy.deepcopy(base)
     with_bad_max_weight["miles"]["train_env_vars"][rk_config.ENV_MAX_WEIGHT] = "nan"
     with pytest.raises(InputError, match=rk_config.ENV_MAX_WEIGHT):

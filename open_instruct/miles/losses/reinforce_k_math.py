@@ -35,8 +35,11 @@ class Settings:
 
         if not (math.isfinite(beta) and beta >= 0.0):
             raise ValueError(f"{rk_config.ENV_BETA} must be finite and >= 0; got {beta_raw!r}")
-        if not (math.isfinite(max_log_ratio) and max_log_ratio > 0.0):
-            raise ValueError(f"{rk_config.ENV_MAX_LOG_RATIO} must be finite and > 0; got {max_log_raw!r}")
+        if not (math.isfinite(max_log_ratio) and 0.0 < max_log_ratio <= rk_config.MAX_SAFE_LOG_RATIO):
+            raise ValueError(
+                f"{rk_config.ENV_MAX_LOG_RATIO} must be finite in (0, {rk_config.MAX_SAFE_LOG_RATIO:g}]; "
+                f"got {max_log_raw!r}"
+            )
         if max_weight is not None and not (math.isfinite(max_weight) and max_weight > 0.0):
             raise ValueError(f"{rk_config.ENV_MAX_WEIGHT} must be finite and > 0; got {max_weight_raw!r}")
         return cls(beta=beta, max_log_ratio=max_log_ratio, max_weight=max_weight)
@@ -65,7 +68,6 @@ def reinforce_k_token_terms(
     advantages: torch.Tensor,
     active_tokens: torch.Tensor,
     *,
-    beta: float = rk_config.DEFAULT_BETA,
     max_log_ratio: float = rk_config.DEFAULT_MAX_LOG_RATIO,
     max_weight: float | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, dict[str, torch.Tensor]]:
@@ -86,7 +88,13 @@ def reinforce_k_token_terms(
     clamped_log_w = safe_log_w.clamp(min=-max_log_ratio, max=max_log_ratio)
     weights = torch.where(valid, clamped_log_w.exp(), zeros)
 
-    effective_weights = weights.clamp(max=max_weight) if max_weight is not None else weights
+    if max_weight is not None:
+        # TIS-style truncated surrogate: preserves exact scalar value -A * min(w, max_weight)
+        # and gives capped policy gradient -A * min(w, max_weight) * grad(log_p) above the cap.
+        capped_w = weights.detach().clamp(max=max_weight)
+        effective_weights = capped_w * safe_log_w + (capped_w - capped_w * safe_log_w).detach()
+    else:
+        effective_weights = weights
 
     pg_per_token = -safe_adv * effective_weights
     rk_kl_per_token = 0.5 * safe_log_w.square()
@@ -110,7 +118,7 @@ def reinforce_k_token_terms(
             "rk_bernoulli_kl": torch.where(
                 valid, bernoulli_rollout_kl(rollout_log_probs.detach(), log_probs.detach()), zeros
             ),
-            "abs_diff": abs_diff,
-            "beta_scaled_rk_kl": (beta * rk_kl_per_token.detach()),
+            "_abs_diff": abs_diff,
+            "_valid": valid,
         }
     return pg_per_token, rk_kl_per_token, diagnostics

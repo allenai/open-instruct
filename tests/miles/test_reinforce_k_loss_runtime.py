@@ -29,7 +29,7 @@ def test_reinforce_k_token_terms_match_algorithm1_and_gradients():
     mask = torch.tensor([True, True, True, True, False, True])
     beta = 1e-3
 
-    pg, kl, diag = reinforce_k_math.reinforce_k_token_terms(logp, logq, adv, mask, beta=beta)
+    pg, kl, diag = reinforce_k_math.reinforce_k_token_terms(logp, logq, adv, mask)
     loss = (pg.sum() + beta * kl.sum()) / mask.float().sum()
     loss.backward()
 
@@ -50,7 +50,7 @@ def test_reinforce_k_nonfinite_safety_and_overflow_guard():
     adv = torch.tensor([0.5, 1.0, -1.0, 0.2, 1.0], dtype=torch.float32)
     mask = torch.tensor([True, False, True, False, True])
 
-    pg, kl, diag = reinforce_k_math.reinforce_k_token_terms(logp, logq, adv, mask, beta=1e-3, max_log_ratio=20.0)
+    pg, kl, diag = reinforce_k_math.reinforce_k_token_terms(logp, logq, adv, mask, max_log_ratio=20.0)
     loss = (pg + 1e-3 * kl).sum()
     loss.backward()
 
@@ -62,6 +62,72 @@ def test_reinforce_k_nonfinite_safety_and_overflow_guard():
     assert diag["rk_invalid_frac"].tolist() == [0.0, 0.0, 1.0, 0.0, 0.0]
     assert diag["rk_log_w_clamped_frac"].tolist() == [0.0, 0.0, 0.0, 0.0, 1.0]
     assert logp.grad[4].item() == pytest.approx(1e-3 * 25.0)
+
+
+def test_reinforce_k_max_weight_preserves_truncated_gradient_and_settings_bound():
+    logp = torch.tensor([-0.2, -0.2], dtype=torch.float32, requires_grad=True)
+    logq = torch.tensor([-2.2, -0.3], dtype=torch.float32)  # exp(2.0) > 3.0, exp(0.1) < 3.0
+    adv = torch.tensor([1.0, 1.0], dtype=torch.float32)
+    mask = torch.tensor([True, True])
+
+    pg, _, _ = reinforce_k_math.reinforce_k_token_terms(logp, logq, adv, mask, max_weight=3.0)
+    pg.sum().backward()
+    assert pg[0].item() == pytest.approx(-3.0)
+    assert logp.grad[0].item() == pytest.approx(-3.0)
+    assert logp.grad[1].item() == pytest.approx(-math.exp(0.1), rel=1e-5)
+
+    assert reinforce_k_math.Settings.from_environment({rk_config.ENV_MAX_LOG_RATIO: "40"}).max_log_ratio == 40.0
+    with pytest.raises(ValueError, match=rk_config.ENV_MAX_LOG_RATIO):
+        reinforce_k_math.Settings.from_environment({rk_config.ENV_MAX_LOG_RATIO: "41"})
+
+
+def test_reinforce_k_reference_kl_extreme_ratio_has_finite_gradients(monkeypatch):
+    trivial = GroupInfo(rank=0, size=1, group=None)
+    state = parallel.ParallelState(
+        intra_dp=trivial,
+        intra_dp_cp=trivial,
+        cp=trivial,
+        tp=trivial,
+        pp=trivial,
+        ep=trivial,
+        etp=trivial,
+        indep_dp=trivial,
+    )
+    monkeypatch.setattr(parallel, "_parallel_state", state)
+    monkeypatch.setenv(rk_config.ENV_BETA, "1e-3")
+
+    initial, samples = fixture_data()
+    batch = batch_for(samples, list(range(len(samples))))
+    # Force an extreme policy-vs-reference log-ratio (log_p ~ -100 vs ref = -1) on both active and masked tokens.
+    extreme_logits = initial.clone()
+    extreme_logits[..., :] = 0.0
+    for idx, sample in enumerate(samples):
+        start, end = sample["total"] - sample["response"] - 1, sample["total"] - 1
+        tokens = batch["unconcat_tokens"][idx][sample["total"] - sample["response"] : sample["total"]]
+        extreme_logits[idx, start:end].scatter_(-1, tokens.unsqueeze(-1), -100.0)
+    batch["ref_log_probs"] = [torch.full_like(lp, -1.0) for lp in batch["rollout_log_probs"]]
+
+    args = loss_args(True)
+    args.qkv_format = "bshd"
+    args.use_tis = False
+    args.use_rollout_logprobs = False
+    args.use_kl_loss = True
+    args.kl_loss_coef = 0.1
+    args.kl_loss_type = "k3"
+    args.use_unbiased_kl = True
+    args.loss_type = "custom_loss"
+    args.custom_loss_function_path = rk_config.LOSS_FUNCTION_PATH
+    reducer = context_parallel.get_sum_of_sample_mean(
+        batch["total_lengths"], batch["response_lengths"], batch["loss_masks"], True, "bshd", batch["max_seq_lens"]
+    )
+
+    logits = extreme_logits.requires_grad_()
+    loss, metrics = losses.get_loss_function(args)(args, batch, logits, reducer)
+    loss.backward()
+
+    assert torch.isfinite(loss)
+    assert torch.isfinite(logits.grad).all()
+    assert "kl_loss" in metrics and torch.isfinite(metrics["kl_loss"])
 
 
 def test_bernoulli_rollout_kl_matches_exact_formula():

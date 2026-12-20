@@ -13,6 +13,8 @@ ENV_MAX_WEIGHT = "OI_MILES_REINFORCE_K_MAX_WEIGHT"
 
 DEFAULT_BETA = 1e-3
 DEFAULT_MAX_LOG_RATIO = 20.0
+# Upper bound ensuring exp(max_log_ratio)^2 stays safely below fp32 overflow (~3.4e38).
+MAX_SAFE_LOG_RATIO = 40.0
 
 _INCOMPATIBLE_OPTIONS = (
     "use_tis",
@@ -30,7 +32,7 @@ def is_enabled(options):
     return options.get("loss_type") == "custom_loss" and options.get("custom_loss_function_path") == LOSS_FUNCTION_PATH
 
 
-def _parse_env_float(raw, name, *, allow_zero=False):
+def _parse_env_float(raw, name, *, allow_zero=False, max_value=None):
     try:
         value = float(raw)
     except (TypeError, ValueError) as exc:
@@ -38,6 +40,8 @@ def _parse_env_float(raw, name, *, allow_zero=False):
     if not math.isfinite(value) or (value < 0.0 if allow_zero else value <= 0.0):
         bound = ">= 0" if allow_zero else "> 0"
         raise InputError(f"{name} must be a finite float {bound}; got {raw!r}")
+    if max_value is not None and value > max_value:
+        raise InputError(f"{name} must be <= {max_value:g}; got {raw!r}")
     return value
 
 
@@ -68,6 +72,11 @@ def validate(options):
     if ENV_BETA in env:
         _parse_env_float(env[ENV_BETA], f"miles.train_env_vars.{ENV_BETA}", allow_zero=True)
     if ENV_MAX_LOG_RATIO in env:
-        _parse_env_float(env[ENV_MAX_LOG_RATIO], f"miles.train_env_vars.{ENV_MAX_LOG_RATIO}", allow_zero=False)
+        _parse_env_float(
+            env[ENV_MAX_LOG_RATIO],
+            f"miles.train_env_vars.{ENV_MAX_LOG_RATIO}",
+            allow_zero=False,
+            max_value=MAX_SAFE_LOG_RATIO,
+        )
     if ENV_MAX_WEIGHT in env and str(env[ENV_MAX_WEIGHT]).strip() != "":
         _parse_env_float(env[ENV_MAX_WEIGHT], f"miles.train_env_vars.{ENV_MAX_WEIGHT}", allow_zero=False)

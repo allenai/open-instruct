@@ -15,14 +15,17 @@ The per-token reward gradient ``-A * w * grad(log pi_theta)`` is unbiased at any
 rollout-learner mismatch while the quadratic log-ratio penalty pulls the learner
 toward the rollout distribution and bounds the variance of the IS weights.
 
-Hyperparameters are read from the trainer process environment (forwarded via
-``miles.train_env_vars`` or ``launch.env``):
+Hyperparameters are read from the trainer process environment (prefer
+``miles.train_env_vars`` so CPU preflight validates them before launch;
+``launch.env`` is also read at runtime):
 
 * ``OI_MILES_REINFORCE_K_BETA`` (default ``1e-3``): reverse-KL coefficient.
-* ``OI_MILES_REINFORCE_K_MAX_LOG_RATIO`` (default ``20.0``): fp32 overflow guard
-  applied only to ``exp(log_w)`` (matching MILES's ``_LOG_RATIO_EXP_CLAMP``).
+* ``OI_MILES_REINFORCE_K_MAX_LOG_RATIO`` (default ``20.0``, max ``40.0``): fp32
+  overflow guard applied only to ``exp(log_w)`` (matching MILES's
+  ``_LOG_RATIO_EXP_CLAMP``).
 * ``OI_MILES_REINFORCE_K_MAX_WEIGHT`` (unset by default): optional upper cap on
-  the IS weight for ablations; unset leaves IS strictly unclipped per the paper.
+  the detached importance weight for TIS-style truncation ablations; unset
+  leaves IS strictly unclipped per the paper.
 """
 
 from collections.abc import Callable
@@ -87,7 +90,6 @@ def policy_loss(
         rollout_log_probs,
         advantages,
         active_tokens,
-        beta=settings.beta,
         max_log_ratio=settings.max_log_ratio,
         max_weight=settings.max_weight,
     )
@@ -109,22 +111,35 @@ def policy_loss(
     if getattr(args, "use_kl_loss", False):
         if reference_log_probs is None:
             raise ValueError("ref_log_probs must be provided when use_kl_loss is set")
+        # Sanitize masked and non-finite inputs *before* compute_approx_kl and bound
+        # reference-vs-policy log-ratios so exponential KL estimators (e.g. k3) cannot
+        # overflow fp32 or produce 0 * inf = NaN gradients during backward.
+        lp_f32 = log_probs.float()
+        ref_f32 = reference_log_probs.float()
+        kl_valid = active_tokens & torch.isfinite(lp_f32) & torch.isfinite(ref_f32)
+        zeros = lp_f32.new_zeros(())
+        safe_lp = torch.where(kl_valid, lp_f32, zeros)
+        safe_ref = torch.where(kl_valid, ref_f32, zeros)
+        clamped_ref = safe_lp.detach() + (safe_ref - safe_lp.detach()).clamp(
+            min=-settings.max_log_ratio, max=settings.max_log_ratio
+        )
         importance_ratio = None
         if getattr(args, "use_unbiased_kl", False):
+            # Anchor unbiased KL importance weighting to the rollout policy mu.
+            rollout_f32 = rollout_log_probs.float()
+            ratio_valid = kl_valid & torch.isfinite(rollout_f32)
             raw_ratio = torch.where(
-                active_tokens,
-                (log_probs.float() - rollout_log_probs.float()).clamp(
+                ratio_valid,
+                (safe_lp - torch.where(ratio_valid, rollout_f32, zeros)).clamp(
                     min=-settings.max_log_ratio, max=settings.max_log_ratio
                 ),
-                log_probs.new_zeros((), dtype=torch.float32),
+                zeros,
             )
-            importance_ratio = torch.exp(raw_ratio)
+            importance_ratio = torch.where(ratio_valid, torch.exp(raw_ratio), zeros)
         ref_kl = compute_approx_kl(
-            log_probs, reference_log_probs, kl_loss_type=args.kl_loss_type, importance_ratio=importance_ratio
+            safe_lp, clamped_ref, kl_loss_type=args.kl_loss_type, importance_ratio=importance_ratio
         )
-        ref_kl = torch.where(
-            active_tokens, torch.nan_to_num(ref_kl, nan=0.0, posinf=0.0, neginf=0.0), ref_kl.new_zeros(())
-        )
+        ref_kl = torch.where(kl_valid, ref_kl, zeros)
         kl_loss = sum_of_sample_mean(ref_kl)
         if args.kl_loss_coef != 0:
             loss = loss + args.kl_loss_coef * kl_loss
@@ -135,7 +150,7 @@ def policy_loss(
 
     with torch.no_grad():
         train_scored = log_probs.detach()
-        abs_diff = diag["abs_diff"]
+        abs_diff = diag["_abs_diff"]
         train_rollout_logprob_abs_diff = sum_of_sample_mean(abs_diff)
         train_rollout_logprob_abs_diff_max = abs_diff.amax() if abs_diff.numel() else abs_diff.new_zeros(())
         rollout_train_kl = compute_approx_kl(rollout_log_probs, train_scored, kl_loss_type="low_var_kl")
@@ -150,19 +165,13 @@ def policy_loss(
             "loss": loss.clone().detach(),
             "pg_loss": pg_loss.clone().detach(),
             "rk_kl_loss": rk_kl_loss.clone().detach(),
-            "rk_penalty_loss": sum_of_sample_mean(diag["beta_scaled_rk_kl"]).clone().detach(),
+            "rk_penalty_loss": (settings.beta * rk_kl_loss).clone().detach(),
             "entropy_loss": entropy_loss.clone().detach(),
-            "rk_weight_mean": sum_of_sample_mean(diag["rk_weight_mean"]).clone().detach(),
-            "rk_weight_sq_mean": sum_of_sample_mean(diag["rk_weight_sq_mean"]).clone().detach(),
-            "rk_weight_abs_dev": sum_of_sample_mean(diag["rk_weight_abs_dev"]).clone().detach(),
-            "rk_weight_frac_gt_2": sum_of_sample_mean(diag["rk_weight_frac_gt_2"]).clone().detach(),
-            "rk_weight_frac_gt_5": sum_of_sample_mean(diag["rk_weight_frac_gt_5"]).clone().detach(),
-            "rk_weight_frac_gt_20": sum_of_sample_mean(diag["rk_weight_frac_gt_20"]).clone().detach(),
-            "rk_weight_frac_lt_0p5": sum_of_sample_mean(diag["rk_weight_frac_lt_0p5"]).clone().detach(),
-            "rk_log_w_clamped_frac": sum_of_sample_mean(diag["rk_log_w_clamped_frac"]).clone().detach(),
-            "rk_invalid_frac": sum_of_sample_mean(diag["rk_invalid_frac"]).clone().detach(),
-            "rk_approx_kl": sum_of_sample_mean(diag["rk_approx_kl"]).clone().detach(),
-            "rk_bernoulli_kl": sum_of_sample_mean(diag["rk_bernoulli_kl"]).clone().detach(),
+            **{
+                key: sum_of_sample_mean(value).clone().detach()
+                for key, value in diag.items()
+                if not key.startswith("_")
+            },
             "train_rollout_kl": train_rollout_kl.clone().detach(),
             "train_rollout_logprob_abs_diff": train_rollout_logprob_abs_diff.clone().detach(),
             "train_rollout_logprob_abs_diff_max": train_rollout_logprob_abs_diff_max.clone().detach(),

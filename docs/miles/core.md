@@ -429,22 +429,26 @@ OI_MILES_REINFORCE_K_BETA = "1e-3"
 Use `advantage_estimator="grpo"` and omit `use_tis` and
 `async.off_policy_correction="tis"`: the structured compiler leaves `use_tis`
 off when REINFORCE-K is selected, and preflight rejects conflicting `use_tis`,
-`use_rollout_logprobs`, `custom_tis_function_path`, `use_opsm`, `use_opd`,
+`use_rollout_logprobs`, `custom_tis_function_path`,
+`custom_pg_loss_reducer_function_path`, `use_opsm`, `use_opd`,
 `true_on_policy_mode`, and `multi_lora`. Async `refresh` accepts REINFORCE-K
-alongside `use_tis=true` and `score_centering_is=tis/mis`, keeping its
-policy-lag, routing-replay, and unfiltered-sampling requirements intact.
+as an alternative to `use_tis=true` or `score_centering_is=tis/mis`; its
+policy-lag, routing-replay, and unfiltered-sampling requirements still apply.
+PPO clipping knobs (`eps_clip`, `eps_clip_high`) and TIS clip knobs have no
+effect under this loss, and upstream `ppo_kl`, `pg_clipfrac`, and `ess_ratio`
+metrics are not emitted.
 
 Environment hyperparameters (prefer `[miles.train_env_vars]` so CPU preflight
 validates them before launch):
 
 - `OI_MILES_REINFORCE_K_BETA` (default `1e-3`, finite `>= 0`): reverse-KL
   pullback coefficient `beta` on `0.5 * (log(pi_theta / mu))^2`.
-- `OI_MILES_REINFORCE_K_MAX_LOG_RATIO` (default `20.0`, finite `> 0`): fp32
-  overflow guard applied only to `exp(log_w)` (matching MILES's
+- `OI_MILES_REINFORCE_K_MAX_LOG_RATIO` (default `20.0`, finite in `(0, 40]`):
+  fp32 overflow guard applied only to `exp(log_w)` (matching MILES's
   `_LOG_RATIO_EXP_CLAMP`).
 - `OI_MILES_REINFORCE_K_MAX_WEIGHT` (unset by default, finite `> 0`): optional
-  upper cap on the importance weight for ablations; unset keeps IS strictly
-  unclipped per the paper.
+  upper cap on the detached importance weight for TIS-style truncation
+  ablations; unset keeps IS strictly unclipped per the paper.
 
 The loss logs `rk_kl_loss`, `rk_penalty_loss`, `rk_weight_mean`,
 `rk_weight_sq_mean`, `rk_weight_abs_dev`, tail fractions
