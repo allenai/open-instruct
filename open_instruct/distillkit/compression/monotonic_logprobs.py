@@ -95,12 +95,15 @@ def quantize_naive(
     work_dtype = _work_dtype(values)
     values = values.to(work_dtype)
     max_abs_val, max_quant_abs = _get_quantize_scale_factors(values, element_bits)
-    scale_factor = torch.where(max_abs_val == 0, torch.ones_like(max_abs_val), max_abs_val / max_quant_abs)
-    scale_factor = scale_factor.to(scale_dtype).to(values.dtype)
-    scaled_vals = values / scale_factor
-    quant_min, quant_max = _get_quantize_range(element_bits)
-    quantized_values = (torch.round(scaled_vals).clamp(quant_min, quant_max) - quant_min).to(torch.long)
-    return scale_factor, quantized_values, torch.zeros_like(scaled_vals[..., 0])
+    scale_factor = (max_abs_val / max_quant_abs).to(scale_dtype).to(values.dtype)
+    safe_scale = torch.where(scale_factor == 0, torch.ones_like(scale_factor), scale_factor)
+    if element_bits == 1:
+        quantized_values = (values >= 0).to(torch.long)
+    else:
+        scaled_vals = values / safe_scale
+        quant_min, quant_max = _get_quantize_range(element_bits)
+        quantized_values = (torch.round(scaled_vals).clamp(quant_min, quant_max) - quant_min).to(torch.long)
+    return scale_factor, quantized_values, torch.zeros_like(values[..., 0])
 
 
 def dequantize(quantized_values: torch.Tensor, scale: torch.Tensor, element_bits: int) -> torch.Tensor:
