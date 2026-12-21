@@ -97,13 +97,13 @@ All names below are under `[miles]` unless prefixed `core.`.
 
 | Dial | open-instruct control and semantics |
 | --- | --- |
-| Training input | `prompt_data`, `input_key`, `label_key`, `metadata_key`; `custom_rm_path` selects the reward function. `core.reward_config` configures registered open-instruct verifiers. Prepare prompts with one chat-template application. |
+| Training input | `prompt_data`, `input_key`, `label_key`, `metadata_key`; `miles.custom_rm_path` is the Python dotted path to the reward callback MILES calls on each rollout sample (structured run specs default it to `open_instruct.miles.rewards.rewards.rollout_reward`, which grades samples with the Open Instruct verifiers in `core.reward_config`; `open_instruct.miles.rewards.rewards.registered_reward` is the lower-level single-sample adapter entry point). Features implemented in the Open Instruct reward adapter, such as `core.emoji_reward`, require `miles.custom_rm_path` to stay on one of those two adapter entry points. Prepare prompts with one chat-template application. |
 | Task catalog / recipe / manifest | Structured `data.tasks` and supported `data.rl_manifest` invoke explicit preparation/adoption with immutable manifests. Named `data.recipe` selection is rejected. Named tasks include GSM8K, math, IF, generated multiplication and SynLogic Sudoku; `data.sources` selects fixed allocation over separate source datasets; see the workflow guide for limits. Raw `miles.prompt_data` expects prepared JSONL, not a manifest. |
 | Held-out in-loop eval | `eval_prompt_data=[name,path,...]`, `eval_interval`, `skip_eval_before_train=false`, `n_samples_per_eval_prompt`; explicit `eval_temperature`, `eval_top_p`, `eval_top_k`, `eval_max_response_len`, `eval_max_prompt_len`. Retain source indices and dataset hashes for comparisons. |
 | Learning rate / Adam | `lr`, `lr_decay_style`, `lr_decay_iters`, `lr_warmup_iters` or `lr_warmup_fraction`, `min_lr`, `weight_decay`, `adam_beta1`, `adam_beta2`, `adam_eps`, `clip_grad`. Core uses AdamW; changing `optimizer` to another family is rejected. |
 | Policy objective | `advantage_estimator`, `calculate_per_token_loss`, `use_rollout_logprobs`, `grpo_std_normalization`, `eps_clip`, `eps_clip_high`, `entropy_coef`. The demo baseline is token-mean loss (`calculate_per_token_loss=true`); omitted library settings retain response-mean loss for compatibility. The examples also set `core.reward_zero_truncated=true`, retaining truncated responses' policy loss masks. Structured run files default to std normalization off and upper clipping 0.28 (separate choices); raw MILES parser defaults differ. |
 | Reference KL | Enable `use_kl_loss`, set `kl_loss_coef`, and provide the reference initialization through `ref_load` as required by MILES. This creates a frozen reference and adds scoring. In raw files a coefficient alone is not the enable switch; the structured compiler enables reference KL for a positive coefficient and initializes the reference from the prepared starting HF model. |
-| Off-policy correction | `use_tis`, `tis_clip`, `tis_clip_low`; alternative corrections use `custom_tis_function_path` (no ICEPOP helper is bundled); explicitly choose the policy-ratio anchor. Structured async defaults to trainer-scored old logprobs with TIS; these are algorithm changes, not just async throughput controls. |
+| Off-policy correction | `use_tis`, `tis_clip`, `tis_clip_low`; alternative corrections use `custom_tis_function_path` (no ICEPOP helper is bundled) or the optional REINFORCE-K custom loss (`open_instruct.miles.losses.reinforce_k.policy_loss`, see [REINFORCE-K](core.md#reinforce-k)); explicitly choose the policy-ratio anchor. Structured async defaults to trainer-scored old logprobs with TIS; these are algorithm changes, not just async throughput controls. |
 | Router behavior | `core.router_aux_loss_weight`, `core.router_z_loss_weight`; `use_rollout_routing_replay=true` works with the default Rust router; `use_miles_router=true` selects the Python router explicitly. Trainer-side `use_routing_replay` is a different Megatron feature and is rejected. `core.replay_diagnostics=true` opts into per-layer returned-route and recomputation checks (adds synchronization overhead). |
 
 Despite its compatibility name, `core.reward_zero_truncated=true` assigns each
@@ -150,7 +150,9 @@ training contract; they do not add the missing capabilities.
 eligibility is decided separately by the recipe checks above. On skipped updates,
 the training forward supplies agreement diagnostics before the optimizer step.
 TIS still compares detached trainer scores against rollout scores and can clip.
-The maintained async starter selects trainer-scored old logprobs with TIS; see
+The maintained async Olmo 3.5 starters select trainer-scored old logprobs with
+[REINFORCE-K](core.md#reinforce-k) (`OI_MILES_REINFORCE_K_BETA="1e-3"`), while
+omitting the custom loss falls back to the library default of TIS; see
 [development defaults](development-defaults.md). Core repeats an initial
 evaluation after resume when it is enabled; account for the extra point and cost.
 

@@ -12,7 +12,7 @@ import html
 import json
 from pathlib import Path
 
-from open_instruct.miles.configuration import config, constraints, options, run_spec
+from open_instruct.miles.configuration import config, constraints, options, reinforce_k, run_spec, score_centering
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs/miles"
@@ -42,6 +42,16 @@ def table(headers, rows):
 def source_constraints():
     """Describe the shared backend rules without inspecting validator source."""
     return constraints.native_descriptions()
+
+
+def _off_policy_is(miles_cfg: dict) -> str:
+    if reinforce_k.is_enabled(miles_cfg):
+        return "REINFORCE-K"
+    if score_centering.uses_importance_sampling(miles_cfg):
+        return f"score_centering ({miles_cfg['score_centering_is']})"
+    if miles_cfg["use_tis"]:
+        return "TIS"
+    return "none"
 
 
 def render(native_help=None):
@@ -115,7 +125,7 @@ def render(native_help=None):
                 resolved.core.publication_mode,
                 m["fully_async"],
                 resolved.core.max_policy_lag,
-                m["use_tis"],
+                _off_policy_is(m),
                 resolved.core.sequence_packing,
             )
         )
@@ -142,7 +152,7 @@ def render(native_help=None):
             "Publication",
             "Async",
             "Max policy lag (updates)",
-            "TIS",
+            "Off-policy IS",
             "Packing",
         ],
         recipes,
