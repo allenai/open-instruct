@@ -183,7 +183,7 @@ and CE against the run's current image before migrating those runs.
 ```bash
 gcloud storage cp -r gs://ai2-olmo-dev/post-training/runs/<run>/checkpoints/<step>/model_params <local dir>
 python scripts/tpu/maxtext/olmo35/export_maxtext_to_hf.py <local dir>/model_params <reference HF dir> <out> \
-  --kda-decay <bf16-grid|fp32|decay-fp32>
+  --kda-decay <bf16-grid|fp32|decay-fp32> --router-dtype <bf16|fp32>
 ```
 
 The exporter accepts scanned checkpoints and unscanned checkpoints such as those from the Small `8x8x48` text
@@ -194,6 +194,10 @@ SFT overlay. Choose `--kda-decay` based on the KDA weights used in the run's for
   convolution weights in float32.
 - `decay-fp32` (the default when the flag is omitted): a forward with float32 `A_log` and `dt_bias` and bfloat16
   convolution weights, i.e. `kda_conv_in_compute_dtype: true` without `MAXTEXT_FORWARD_BF16_ALL_PARAMS`.
+
+Choose the MoE router precision independently. For the Small joint SFT, use `--kda-decay fp32 --router-dtype fp32`:
+its training forward keeps the gate kernel in float32. For a forward that rounds the gate (including
+`MAXTEXT_FORWARD_BF16_ALL_PARAMS=1`), use `--router-dtype bf16`, the default.
 
 A loader that casts the whole model to bfloat16 rounds the float32 tensors again; olmo-sglang's KDA layer keeps all
 five in float32.
