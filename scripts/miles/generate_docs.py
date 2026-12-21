@@ -12,7 +12,7 @@ import html
 import json
 from pathlib import Path
 
-from open_instruct.miles.configuration import config, constraints, options, run_spec
+from open_instruct.miles.configuration import config, constraints, options, reinforce_k, run_spec, score_centering
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs/miles"
@@ -106,6 +106,15 @@ def render(native_help=None):
                 allocation["unused_gpus"],
             )
         )
+        off_policy_is = (
+            "REINFORCE-K"
+            if reinforce_k.is_enabled(m)
+            else "score_centering"
+            if score_centering.uses_importance_sampling(m)
+            else "TIS"
+            if m["use_tis"]
+            else "none"
+        )
         recipes.append(
             (
                 str(path.relative_to(examples)),
@@ -115,7 +124,7 @@ def render(native_help=None):
                 resolved.core.publication_mode,
                 m["fully_async"],
                 resolved.core.max_policy_lag,
-                m["use_tis"],
+                off_policy_is,
                 resolved.core.sequence_packing,
             )
         )
@@ -142,7 +151,7 @@ def render(native_help=None):
             "Publication",
             "Async",
             "Max policy lag (updates)",
-            "TIS",
+            "Off-policy IS",
             "Packing",
         ],
         recipes,

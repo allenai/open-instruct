@@ -12,6 +12,13 @@ from open_instruct.miles.errors import InputError
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TINY_NODE_TOML = REPO_ROOT / "configs" / "miles" / "examples" / "tiny" / "node.toml"
+ASYNC_EXAMPLE_TOMLS = (
+    REPO_ROOT / "configs" / "miles" / "examples" / "tiny" / "node.toml",
+    REPO_ROOT / "configs" / "miles" / "examples" / "tiny" / "three-node.toml",
+    REPO_ROOT / "configs" / "miles" / "examples" / "small" / "two-node-mech.toml",
+    REPO_ROOT / "configs" / "miles" / "examples" / "small" / "four-node.toml",
+    REPO_ROOT / "configs" / "miles" / "examples" / "small" / "eight-node.toml",
+)
 
 
 def _load_tiny_node_doc():
@@ -19,19 +26,16 @@ def _load_tiny_node_doc():
         return tomllib.load(f)
 
 
-def test_tiny_node_run_spec_compiles_with_reinforce_k():
-    doc = _load_tiny_node_doc()
-    doc["miles"]["loss_type"] = "custom_loss"
-    doc["miles"]["custom_loss_function_path"] = rk_config.LOSS_FUNCTION_PATH
-    doc["miles"]["train_env_vars"][rk_config.ENV_BETA] = "0.001"
-
-    spec = run_spec.RunSpec.from_dict(doc)
-    cfg = spec.compile()
+@pytest.mark.parametrize("path", ASYNC_EXAMPLE_TOMLS, ids=lambda p: str(p.relative_to(REPO_ROOT)))
+def test_async_olmo35_examples_compile_with_reinforce_k(path):
+    cfg = run_spec.RunSpec.load(path).compile()
+    cfg.validate()
     miles = cfg.resolved_miles()
     assert miles["loss_type"] == "custom_loss"
     assert miles["custom_loss_function_path"] == rk_config.LOSS_FUNCTION_PATH
     assert miles["use_tis"] is False
     assert miles["use_rollout_logprobs"] is False
+    assert miles["train_env_vars"][rk_config.ENV_BETA] == "1e-3"
     argv = cfg.arguments()
     assert "--loss-type" in argv
     assert "custom_loss" in argv
@@ -42,6 +46,9 @@ def test_tiny_node_run_spec_compiles_with_reinforce_k():
 
 def test_tiny_node_control_still_defaults_to_tis():
     doc = _load_tiny_node_doc()
+    doc["miles"].pop("loss_type", None)
+    doc["miles"].pop("custom_loss_function_path", None)
+    doc["miles"]["train_env_vars"].pop(rk_config.ENV_BETA, None)
     spec = run_spec.RunSpec.from_dict(doc)
     cfg = spec.compile()
     miles = cfg.resolved_miles()
