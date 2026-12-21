@@ -39,9 +39,14 @@ these TOMLs. Run `plan` on your copy to inspect the resolved settings and unused
 **The demo configs are the baseline for configuration options unless otherwise
 stated.** Start a validation run from the applicable demo and record intentional
 differences. In particular, keep token-mean loss weighting
-(`miles.calculate_per_token_loss=true`) and zero reward for truncated responses
-(`core.reward_zero_truncated=true`) and presented-response grading
-(`core.reward_final_answer_only=true`). The examples declare
+(`miles.calculate_per_token_loss=true`), zero reward for truncated responses
+(`core.reward_zero_truncated=true`), and presented-response grading
+(`core.reward_final_answer_only=true`). All async Olmo 3.5 starters select
+[REINFORCE-K](../../../docs/miles/core.md#reinforce-k) off-policy importance
+sampling (`loss_type="custom_loss"`,
+`custom_loss_function_path="open_instruct.miles.losses.reinforce_k.policy_loss"`,
+`OI_MILES_REINFORCE_K_BETA="1e-3"`), replacing TIS while leaving TIS as the
+library default when the custom loss is omitted. The examples declare
 `core.reward_reasoning_mode="required"`; use `"none"` explicitly for a non-thinking
 policy/template. Process and boundary-format rewards require declared exceptions;
 see [grading contracts](../../../docs/miles/grading.md). A throughput experiment must not silently
