@@ -9,6 +9,7 @@ import dataclasses
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from open_instruct.miles.configuration import (
@@ -915,10 +916,23 @@ class RunConfig:
         }
         return cli_options.encode_options(options)
 
+    def _validate_native_forwarding(self, argv: list[str], options: dict[str, Any]) -> None:
+        """Verify that every option CPU validation depends on survives constraints.native_values forwarding."""
+        supplied = {token.partition("=")[0] for token in argv if token.startswith("--")}
+        native_args = SimpleNamespace(**options, rollout_external=constraints.external_rollout(options))
+        fields = constraints.native_values(native_args, supplied)
+        try:
+            RunConfig(self.core, fields).validate()
+        except InputError as error:
+            raise InputError(
+                f"Native MILES argument forwarding drift (constraints.NATIVE_VALIDATION_OPTIONS): {error}"
+            ) from error
+
     def plan(self) -> dict[str, Any]:
         """Describe explicit settings; installed-runtime and model checks belong to validate."""
         argv = self.arguments()
         options = self.resolved_miles()
+        self._validate_native_forwarding(argv, options)
         world = options.get("actor_num_nodes", 1) * options.get("actor_num_gpus_per_node", 1)
         collection = options.get("rollout_batch_size", 0) * options.get("n_samples_per_prompt", 1)
         return {
