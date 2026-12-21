@@ -32,9 +32,9 @@ def prepare_embedding_model(model_name):
 
 def get_ngram_mapping(string: str, n: int):
     doc = SPACY_MODEL(string)
-    ngram_docs = [doc[i : i + n] for i in range(len(doc) - n + 1)]
-    # Mapping from the ngram to the indices of tokens in the original string.
-    mapping = {ngram_doc.text: [token.i for token in ngram_doc] for ngram_doc in ngram_docs}
+    mapping = defaultdict(set)
+    for start in range(len(doc) - n + 1):
+        mapping[doc[start : start + n].text].update(range(start, start + n))
     return mapping
 
 
@@ -216,7 +216,7 @@ def main():
     parser.add_argument(
         "--match_threshold",
         type=float,
-        help="For ngram and vector matching, transform match scores to 0/1 based on this threshold.",
+        help="Binarize ngram or vector match scores. Required for --decontaminate with either matching mode.",
     )
     parser.add_argument("--model", type=str, default="nvidia/NV-Embed-v2")
     parser.add_argument(
@@ -228,6 +228,9 @@ def main():
     parser.add_argument("--output_dir", type=str, required=True)
     parser.add_argument("--decontaminate", action="store_true")
     args = parser.parse_args()
+    scored_match = args.ngram_size is not None or args.index_type == "vector"
+    if args.decontaminate and scored_match and args.match_threshold is None:
+        parser.error("--decontaminate requires --match_threshold for ngram or vector matching")
 
     eval_sets = (
         [
