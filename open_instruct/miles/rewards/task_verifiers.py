@@ -10,6 +10,7 @@ import dataclasses
 import importlib
 import json
 import re
+from decimal import Decimal, InvalidOperation
 
 from open_instruct.miles.errors import InputError
 
@@ -39,7 +40,7 @@ class RewardResult:
 
 
 class MultiplicationVerifier:
-    """Preserve the baseline's answer-tag numeric scorer."""
+    """Score one complete numeric answer after any reasoning."""
 
     def __init__(self, verifier_config=None):
         pass
@@ -49,10 +50,20 @@ class MultiplicationVerifier:
         return RewardConfig
 
     async def async_call(self, tokens, prediction, label, **kwargs):
+        final = prediction.rsplit("</think>", 1)[-1]
+        if final.count("<answer>") != 1 or final.count("</answer>") != 1:
+            return RewardResult(0.0)
+        _, _, rest = final.partition("<answer>")
+        answer, closing, _ = rest.partition("</answer>")
+        answer = answer.strip()
+        if not closing or not re.fullmatch(
+            r"[+-]?(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", answer
+        ):
+            return RewardResult(0.0)
         try:
-            answer = prediction[prediction.find("<answer>") + len("<answer>") : prediction.find("</answer>")]
-            score = float(float(answer.replace(",", "").strip()) == float(scalar_target(label)))
-        except (TypeError, ValueError):
+            product = Decimal(answer.replace(",", ""))
+            score = float(product.is_finite() and product == Decimal(scalar_target(label)))
+        except (InvalidOperation, TypeError, ValueError):
             score = 0.0
         return RewardResult(score)
 
