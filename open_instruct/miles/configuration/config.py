@@ -9,6 +9,7 @@ import dataclasses
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from open_instruct.miles.configuration import (
@@ -910,10 +911,22 @@ class RunConfig:
         }
         return cli_options.encode_options(options)
 
+    def validate_native_forwarding(self, argv: list[str] | None = None, options: dict[str, Any] | None = None) -> None:
+        """Verify that native MILES argument validation sees the same contract as CPU planning."""
+        argv = self.arguments() if argv is None else argv
+        options = self.resolved_miles() if options is None else options
+        supplied = {token.partition("=")[0] for token in argv if token.startswith("--")}
+        native_args = SimpleNamespace(**options)
+        if not hasattr(native_args, "rollout_external"):
+            native_args.rollout_external = False
+        fields = constraints.native_values(native_args, supplied)
+        RunConfig(self.core, fields).validate()
+
     def plan(self) -> dict[str, Any]:
         """Describe explicit settings; installed-runtime and model checks belong to validate."""
         argv = self.arguments()
         options = self.resolved_miles()
+        self.validate_native_forwarding(argv, options)
         world = options.get("actor_num_nodes", 1) * options.get("actor_num_gpus_per_node", 1)
         collection = options.get("rollout_batch_size", 0) * options.get("n_samples_per_prompt", 1)
         return {

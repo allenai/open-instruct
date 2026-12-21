@@ -158,3 +158,14 @@ def test_native_default_provider_is_not_external():
     fields = constraints.native_values(args, set())
     assert "custom_inference_engine_provider_path" not in fields
     RunConfig(CoreConfig(publication_mode="engine_drain", max_policy_lag=2), fields).validate()
+
+
+def test_plan_checks_native_validation_forwarding(monkeypatch):
+    spec = RunSpec.load(DEV)
+    compiled = spec.compile()
+    compiled.plan()
+    monkeypatch.setattr(
+        constraints, "NATIVE_VALIDATION_OPTIONS", constraints.NATIVE_VALIDATION_OPTIONS - {"hf_checkpoint"}
+    )
+    with pytest.raises(InputError, match="miles.hf_checkpoint is required"):
+        compiled.plan()

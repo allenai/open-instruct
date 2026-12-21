@@ -167,6 +167,17 @@ explicit_penalty = 0.25
 apply_to_unlabeled = false
 ```
 
+`core.emoji_reward` runs inside the Open Instruct reward adapter selected by
+`miles.custom_rm_path`. Structured run specs default `miles.custom_rm_path` to
+`open_instruct.miles.rewards.rewards.rollout_reward`, which delegates to the
+registered Open Instruct verifiers in `core.reward_config` and applies the
+emoji modifier; `open_instruct.miles.rewards.rewards.registered_reward` is the
+other supported adapter entry point. You do not need to set
+`miles.custom_rm_path` manually in a structured run spec unless you are
+overriding it, and setting a custom reward function outside those two adapter
+entry points is rejected during planning because it would bypass
+`core.emoji_reward`.
+
 Each key in `task_verifiers` is the name of a registered answer or composite
 verifier. Its threshold applies to the raw verifier score before weighting. On
 an eligible final answer that violates the emoji policy, a score at or above its
