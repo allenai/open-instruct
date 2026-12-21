@@ -50,6 +50,7 @@ def test_runtime_hooks_resolve(mode, tmp_path):
         "miles.backends.core_utils.rollout.async_buffer.HomogeneousPolicyDataBuffer",
         "open_instruct.miles.rewards.code_rewards.CodeVerifier",
         "open_instruct.miles.rewards.judge_registry.NamedJudgeVerifier",
+        "open_instruct.miles.losses.reinforce_k.policy_loss",
     ]
     for path in paths:
         module, _, name = path.rpartition(".")
