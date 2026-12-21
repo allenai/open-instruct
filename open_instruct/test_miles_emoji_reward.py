@@ -8,7 +8,8 @@ import pytest
 
 from open_instruct import test_miles_grading as grading_tests
 from open_instruct import test_miles_run_spec as run_spec_tests
-from open_instruct.miles.configuration.config import CoreConfig
+from open_instruct.miles.configuration import constraints
+from open_instruct.miles.configuration.config import CoreConfig, RunConfig
 from open_instruct.miles.datasets import run_data
 from open_instruct.miles.rewards import emoji_reward, rewards
 
@@ -108,6 +109,28 @@ def test_run_spec_serializes_opt_in_and_preserves_disabled_native_arguments(tmp_
     argv = enabled.arguments()
     assert json.loads(argv[argv.index("--olmo-core-config") + 1])["emoji_reward"]["task_verifiers"] == {"task": 1.0}
     assert "emoji_reward" not in disabled.plan()["core"]
+
+
+def test_native_validation_forwards_custom_rm_path_for_emoji_reward(tmp_path, monkeypatch):
+    fields = {"task_verifiers": {"task": 1.0}, "neutral_penalty": 0.5}
+    enabled = run_spec_tests.spec(tmp_path, core={"reward_final_answer_only": True, "emoji_reward": fields}).compile()
+    resolved = enabled.resolved_miles()
+    native_args = SimpleNamespace(**resolved, rollout_external=False)
+    forwarded = constraints.native_values(native_args, set())
+    assert forwarded["custom_rm_path"] == "open_instruct.miles.rewards.rewards.rollout_reward"
+    RunConfig(enabled.core, forwarded).validate()
+
+    # Non-adapter custom_rm_path must still be rejected through the native validation boundary.
+    bad_args = SimpleNamespace(**{**resolved, "custom_rm_path": "custom.module.bypass_reward"}, rollout_external=False)
+    with pytest.raises(ValueError, match="Open Instruct reward adapter"):
+        RunConfig(enabled.core, constraints.native_values(bad_args, set())).validate()
+
+    # Planning catches any future omission from NATIVE_VALIDATION_OPTIONS on CPU before launch.
+    monkeypatch.setattr(
+        constraints, "NATIVE_VALIDATION_OPTIONS", constraints.NATIVE_VALIDATION_OPTIONS - {"custom_rm_path"}
+    )
+    with pytest.raises(ValueError, match="Open Instruct reward adapter.*got None"):
+        enabled.plan()
 
 
 def test_prepare_data_rejects_malformed_emoji_policy_before_training(tmp_path, monkeypatch):

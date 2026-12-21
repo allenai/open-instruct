@@ -9,6 +9,7 @@ import dataclasses
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from open_instruct.miles.configuration import (
@@ -16,6 +17,7 @@ from open_instruct.miles.configuration import (
     constraints,
     emoji_reward,
     graph_config,
+    reinforce_k,
     score_centering,
     throughput,
     validation,
@@ -393,6 +395,7 @@ class RunConfig:
         options = cli_options.normalize_options(self.miles)
         options.setdefault("calculate_per_token_loss", False)
         score_centering.validate(options, fp32_lm_head=self.core.fp32_lm_head)
+        reinforce_k.validate(options)
         if not options.get("use_miles_router", False):
             # Mirror the pinned MILES Core invariant during offline planning.
             # Core owns request retries and weight-ready membership. Refuse
@@ -843,11 +846,14 @@ class RunConfig:
             self._validate_engine_drain(options, collection, samples, allowed_engine_sizes=(1, 2))
         except InputError as error:
             raise InputError(str(error).replace("engine_drain", "refresh")) from error
-        if not (options.get("use_tis", False) or score_centering.uses_importance_sampling(options)) or options.get(
-            "use_rollout_logprobs", False
-        ):
+        if not (
+            options.get("use_tis", False)
+            or score_centering.uses_importance_sampling(options)
+            or reinforce_k.is_enabled(options)
+        ) or options.get("use_rollout_logprobs", False):
             raise constraints.error(
-                "refresh requires miles.use_tis=true or score_centering_is=tis/mis, and miles.use_rollout_logprobs=false"
+                "refresh requires miles.use_tis=true, score_centering_is=tis/mis, or REINFORCE-K, "
+                "and miles.use_rollout_logprobs=false"
             )
         if options.get("advantage_estimator", "grpo") != "grpo":
             raise constraints.error(
@@ -910,10 +916,23 @@ class RunConfig:
         }
         return cli_options.encode_options(options)
 
+    def _validate_native_forwarding(self, argv: list[str], options: dict[str, Any]) -> None:
+        """Verify that every option CPU validation depends on survives constraints.native_values forwarding."""
+        supplied = {token.partition("=")[0] for token in argv if token.startswith("--")}
+        native_args = SimpleNamespace(**options, rollout_external=constraints.external_rollout(options))
+        fields = constraints.native_values(native_args, supplied)
+        try:
+            RunConfig(self.core, fields).validate()
+        except InputError as error:
+            raise InputError(
+                f"Native MILES argument forwarding drift (constraints.NATIVE_VALIDATION_OPTIONS): {error}"
+            ) from error
+
     def plan(self) -> dict[str, Any]:
         """Describe explicit settings; installed-runtime and model checks belong to validate."""
         argv = self.arguments()
         options = self.resolved_miles()
+        self._validate_native_forwarding(argv, options)
         world = options.get("actor_num_nodes", 1) * options.get("actor_num_gpus_per_node", 1)
         collection = options.get("rollout_batch_size", 0) * options.get("n_samples_per_prompt", 1)
         return {

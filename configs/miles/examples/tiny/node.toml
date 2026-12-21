@@ -137,8 +137,11 @@ http_post_num_cpus = 1.0
 rollout_executor_num_cpus = 2.0
 # Weight contributing tokens equally across responses.
 calculate_per_token_loss = true
+# REINFORCE-K off-policy IS (unclipped IS + reverse-KL pullback; replaces TIS).
+loss_type = "custom_loss"
+custom_loss_function_path = "open_instruct.miles.losses.reinforce_k.policy_loss"
 # Trainer ranks only; do not change the serving allocator.
-train_env_vars = { PYTORCH_CUDA_ALLOC_CONF = "expandable_segments:True" }
+train_env_vars = { PYTORCH_CUDA_ALLOC_CONF = "expandable_segments:True", OI_MILES_REINFORCE_K_BETA = "1e-3" }
 sglang_enable_metrics = true
 use_rollout_routing_replay = true
 

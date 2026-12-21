@@ -223,6 +223,7 @@ NATIVE_VALIDATION_OPTIONS = (
             "custom_generate_function_path",
             "custom_loss_function_path",
             "custom_reward_post_process_path",
+            "custom_rm_path",
             "dynamic_sampling_filter_path",
             "eval_num_gpus",
             "global_batch_size",
@@ -267,6 +268,7 @@ NATIVE_VALIDATION_OPTIONS = (
             "use_miles_router",
             "use_rollout_indexer_replay",
             "use_rollout_logprobs",
+            "use_rollout_routing_replay",
             "use_tis",
         )
     )
