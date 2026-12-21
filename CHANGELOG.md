@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 - Remove the dataset readiness scripts (`scripts/data/rl_readiness/`), the standalone IF-target filter and the first-pass data handoff page; the RL Data Workbench now owns qualification, screening and release evidence, while Open Instruct keeps source adapters, catalog resolution, verifiers and the training loader (https://github.com/allenai/open-instruct/pull/2220).
 
 ### Changed
+- Forward `custom_rm_path` through MILES `NATIVE_VALIDATION_OPTIONS` so `core.emoji_reward` passes runtime `load_core_args()` validation (https://github.com/allenai/open-instruct/pull/2402).
 - Add an opt-in MILES emoji discount for task verifier scores that meet a success threshold (https://github.com/allenai/open-instruct/pull/2384).
 - Direct HF checkpoint merges keep local Python model definitions and accumulate weights in FP32 before casting to the output dtype (https://github.com/allenai/open-instruct/pull/2363).
 - Pin `miles` to `414be724` (`allenai/miles-olmo-core#65`, `#66`, `#67`): write Core HF evaluation/final exports as parallel per-rank safetensors shards under a dedicated 2 h Gloo export group with non-fatal eval-snapshot write gaps, bundle local `auto_map` model modules during Core HF export, and record `rollout/raw_reward_unfiltered` before dynamic filtering in `MeasuredDataBuffer` (https://github.com/allenai/open-instruct/pull/2377).

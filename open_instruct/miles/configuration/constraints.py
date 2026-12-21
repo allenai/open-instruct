@@ -223,6 +223,7 @@ NATIVE_VALIDATION_OPTIONS = (
             "custom_generate_function_path",
             "custom_loss_function_path",
             "custom_reward_post_process_path",
+            "custom_rm_path",
             "dynamic_sampling_filter_path",
             "eval_num_gpus",
             "global_batch_size",

@@ -8,7 +8,8 @@ import pytest
 
 from open_instruct import test_miles_grading as grading_tests
 from open_instruct import test_miles_run_spec as run_spec_tests
-from open_instruct.miles.configuration.config import CoreConfig
+from open_instruct.miles.configuration import constraints
+from open_instruct.miles.configuration.config import CoreConfig, RunConfig
 from open_instruct.miles.datasets import run_data
 from open_instruct.miles.rewards import emoji_reward, rewards
 
@@ -222,3 +223,20 @@ def test_neutral_severity_schedule(registry_path, answer, mode, expected_score, 
 def test_config_rejects_invalid_floors_and_severity_schedules(fields, fragment):
     with pytest.raises(ValueError, match=fragment):
         emoji_reward.Config.from_mapping(fields)
+
+
+def test_native_validation_preserves_custom_rm_path_for_emoji_reward(registry_path):
+    core = CoreConfig(
+        reward_config=str(registry_path),
+        reward_final_answer_only=True,
+        emoji_reward={"task_verifiers": {"task": 1.0}, "neutral_severity_penalties": [0.25, 0.50, 0.65]},
+    )
+    base = {"hf_checkpoint": "/tmp/hf", "global_batch_size": 8, "rollout_batch_size": 1, "n_samples_per_prompt": 8}
+    valid_args = SimpleNamespace(**base, custom_rm_path="open_instruct.miles.rewards.rewards.rollout_reward")
+    fields = constraints.native_values(valid_args, set())
+    assert fields["custom_rm_path"] == "open_instruct.miles.rewards.rewards.rollout_reward"
+    RunConfig(core, fields).validate()
+
+    invalid_args = SimpleNamespace(**base, custom_rm_path="custom.reward.hook")
+    with pytest.raises(ValueError, match="core.emoji_reward requires miles.custom_rm_path"):
+        RunConfig(core, constraints.native_values(invalid_args, set())).validate()
