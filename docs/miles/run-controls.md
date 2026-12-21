@@ -150,7 +150,9 @@ training contract; they do not add the missing capabilities.
 eligibility is decided separately by the recipe checks above. On skipped updates,
 the training forward supplies agreement diagnostics before the optimizer step.
 TIS still compares detached trainer scores against rollout scores and can clip.
-The maintained async starter selects trainer-scored old logprobs with TIS; see
+The maintained async Olmo 3.5 starters select trainer-scored old logprobs with
+[REINFORCE-K](core.md#reinforce-k) (`OI_MILES_REINFORCE_K_BETA="1e-3"`), while
+omitting the custom loss falls back to the library default of TIS; see
 [development defaults](development-defaults.md). Core repeats an initial
 evaluation after resume when it is enabled; account for the extra point and cost.
 

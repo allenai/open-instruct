@@ -13,7 +13,7 @@ from open_instruct.miles.errors import InputError
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TINY_NODE_TOML = REPO_ROOT / "configs" / "miles" / "examples" / "tiny" / "node.toml"
 ASYNC_EXAMPLE_TOMLS = (
-    REPO_ROOT / "configs" / "miles" / "examples" / "tiny" / "node.toml",
+    TINY_NODE_TOML,
     REPO_ROOT / "configs" / "miles" / "examples" / "tiny" / "three-node.toml",
     REPO_ROOT / "configs" / "miles" / "examples" / "small" / "two-node-mech.toml",
     REPO_ROOT / "configs" / "miles" / "examples" / "small" / "four-node.toml",
@@ -44,7 +44,8 @@ def test_async_olmo35_examples_compile_with_reinforce_k(path):
     assert "--use-tis" not in argv
 
 
-def test_tiny_node_control_still_defaults_to_tis():
+def test_omitting_reinforce_k_restores_tis_default():
+    """Removing the REINFORCE-K custom loss from an async starter restores library-default TIS."""
     doc = _load_tiny_node_doc()
     doc["miles"].pop("loss_type", None)
     doc["miles"].pop("custom_loss_function_path", None)

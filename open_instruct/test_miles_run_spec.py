@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from open_instruct.miles.configuration import reinforce_k
 from open_instruct.miles.configuration.run_spec import RunSpec
 
 
@@ -436,7 +437,8 @@ def test_all_researcher_examples_compile_to_native_arguments():
         else:
             assert config.core.attention_backend == "torch"
         if config.miles["fully_async"]:
-            assert config.miles["use_tis"] is True
+            assert reinforce_k.is_enabled(config.miles)
+            assert config.miles["use_tis"] is False
             assert config.miles["use_rollout_logprobs"] is False
             assert config.core.publication_mode == "refresh"
             expected_lag = 16 if path.parent.name == "small" and path.stem in ("four-node", "eight-node") else 12
