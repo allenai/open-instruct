@@ -8,7 +8,6 @@ All notable changes to this project will be documented in this file.
 - Remove the dataset readiness scripts (`scripts/data/rl_readiness/`), the standalone IF-target filter and the first-pass data handoff page; the RL Data Workbench now owns qualification, screening and release evidence, while Open Instruct keeps source adapters, catalog resolution, verifiers and the training loader (https://github.com/allenai/open-instruct/pull/2220).
 
 ### Changed
-- Forward `miles.custom_rm_path` through MILES native argument validation (`constraints.NATIVE_VALIDATION_OPTIONS`), verify native-validation forwarding during CPU planning (`RunConfig.plan()`), and document `miles.custom_rm_path` in MILES grading and run-control docs ().
 - Add an opt-in MILES emoji discount for task verifier scores that meet a success threshold (https://github.com/allenai/open-instruct/pull/2384).
 - Direct HF checkpoint merges keep local Python model definitions and accumulate weights in FP32 before casting to the output dtype (https://github.com/allenai/open-instruct/pull/2363).
 - Pin `miles` to `414be724` (`allenai/miles-olmo-core#65`, `#66`, `#67`): write Core HF evaluation/final exports as parallel per-rank safetensors shards under a dedicated 2 h Gloo export group with non-fatal eval-snapshot write gaps, bundle local `auto_map` model modules during Core HF export, and record `rollout/raw_reward_unfiltered` before dynamic filtering in `MeasuredDataBuffer` (https://github.com/allenai/open-instruct/pull/2377).
@@ -155,6 +154,7 @@ All notable changes to this project will be documented in this file.
 - Add `--use_cpu_adam` to GRPO to use DeepSpeed's `DeepSpeedCPUAdam` instead of `torch.optim.AdamW`. It requires a DeepSpeed stage and `--deepspeed_offload_optimizer` (the config is rejected otherwise, since `DeepSpeedCPUAdam` only steps CPU parameters), and `--deepspeed_offload_param` now requires `--deepspeed_stage 3` (https://github.com/allenai/open-instruct/pull/1654).
 
 ### Fixed
+- Forward `miles.custom_rm_path` and `miles.use_rollout_routing_replay` through MILES native argument validation (`constraints.NATIVE_VALIDATION_OPTIONS`), verify native-validation forwarding during CPU planning (`RunConfig.plan()`), and document `miles.custom_rm_path` in MILES grading and run-control docs (https://github.com/allenai/open-instruct/pull/2401).
 - Fix silent routed-expert weight corruption during TP2 MILES policy updates with Core compatibility disabled (https://github.com/allenai/open-instruct/pull/2335).
 - Preload a shim into the MILES sgl-router process that ignores its 30 s `TCP_USER_TIMEOUT`, which reset healthy in-flight `/generate` calls after a lost keepalive probe and failed whole groups with router 500s (https://github.com/allenai/open-instruct/pull/2311).
 - Default MILES SciCode reference data to the SCICODE_H5PY_HOST_PATH Beaker secret, resolve and check the file before inference, and reject unresolved explicit path overrides before launch (https://github.com/allenai/open-instruct/pull/2260).

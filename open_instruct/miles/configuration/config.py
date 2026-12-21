@@ -911,22 +911,23 @@ class RunConfig:
         }
         return cli_options.encode_options(options)
 
-    def validate_native_forwarding(self, argv: list[str] | None = None, options: dict[str, Any] | None = None) -> None:
-        """Verify that native MILES argument validation sees the same contract as CPU planning."""
-        argv = self.arguments() if argv is None else argv
-        options = self.resolved_miles() if options is None else options
+    def _validate_native_forwarding(self, argv: list[str], options: dict[str, Any]) -> None:
+        """Verify that every option CPU validation depends on survives constraints.native_values forwarding."""
         supplied = {token.partition("=")[0] for token in argv if token.startswith("--")}
-        native_args = SimpleNamespace(**options)
-        if not hasattr(native_args, "rollout_external"):
-            native_args.rollout_external = False
+        native_args = SimpleNamespace(**options, rollout_external=constraints.external_rollout(options))
         fields = constraints.native_values(native_args, supplied)
-        RunConfig(self.core, fields).validate()
+        try:
+            RunConfig(self.core, fields).validate()
+        except InputError as error:
+            raise InputError(
+                f"Native MILES argument forwarding drift (constraints.NATIVE_VALIDATION_OPTIONS): {error}"
+            ) from error
 
     def plan(self) -> dict[str, Any]:
         """Describe explicit settings; installed-runtime and model checks belong to validate."""
         argv = self.arguments()
         options = self.resolved_miles()
-        self.validate_native_forwarding(argv, options)
+        self._validate_native_forwarding(argv, options)
         world = options.get("actor_num_nodes", 1) * options.get("actor_num_gpus_per_node", 1)
         collection = options.get("rollout_batch_size", 0) * options.get("n_samples_per_prompt", 1)
         return {

@@ -174,9 +174,9 @@ registered Open Instruct verifiers in `core.reward_config` and applies the
 emoji modifier; `open_instruct.miles.rewards.rewards.registered_reward` is the
 other supported adapter entry point. You do not need to set
 `miles.custom_rm_path` manually in a structured run spec unless you are
-overriding it, and setting a custom reward function outside those two adapter
-entry points is rejected during planning because it would bypass
-`core.emoji_reward`.
+overriding it; setting a custom reward function outside those two adapter entry
+points is rejected during planning when `core.emoji_reward` is enabled because
+it would bypass the emoji modifier.
 
 Each key in `task_verifiers` is the name of a registered answer or composite
 verifier. Its threshold applies to the raw verifier score before weighting. On
