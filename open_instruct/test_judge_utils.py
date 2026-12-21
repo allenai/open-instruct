@@ -89,5 +89,38 @@ class TestCoerceScore(unittest.TestCase):
             judge_utils.coerce_score("maybe")
 
 
+class TestJudgePromptTemplates(unittest.TestCase):
+    """Judge prompt templates formatted via str.format() must substitute input,
+    output, and label placeholders rather than emitting literal braces."""
+
+    @parameterized.expand(
+        [
+            ("factuality", "factuality"),
+            ("creative_writing", "creative_writing"),
+            ("refusal", "refusal"),
+            ("quality_rubric", "quality_rubric"),
+            ("quality_ref", "quality_ref"),
+            ("web_instruct_general_verifier", "web_instruct_general_verifier"),
+        ]
+    )
+    def test_templates_interpolate_input_output_and_label(self, _name, judge_type):
+        template = judge_utils.JUDGE_PROMPT_MAP[judge_type]
+        rendered = template.format(input="What is 2+2?", output="Provided four", label="Reference four")
+        self.assertIn("What is 2+2?", rendered)
+        self.assertIn("Provided four", rendered)
+        self.assertIn("Reference four", rendered)
+        self.assertNotIn("{input}", rendered)
+        self.assertNotIn("{output}", rendered)
+        self.assertNotIn("{label}", rendered)
+
+    @parameterized.expand(
+        [("factuality", "factuality"), ("creative_writing", "creative_writing"), ("refusal", "refusal")]
+    )
+    def test_legacy_json_templates_preserve_json_schema_braces(self, _name, judge_type):
+        template = judge_utils.JUDGE_PROMPT_MAP[judge_type]
+        rendered = template.format(input="Q", output="A", label="R")
+        self.assertIn('{"REASONING": "[...]", "SCORE": "<your-score>"}', rendered)
+
+
 if __name__ == "__main__":
     unittest.main()
