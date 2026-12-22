@@ -22,6 +22,8 @@
 #           caption, affordance and ER loaders, the 'hires_all' variant), for H310 (ledger experiments/h310)
 #     small-v4-nemo 2ad97d55: small-v4's MaxText; OLMo-core ee8d4c5d (jasonr/mmsft-v4-nemo: hiresall + the 'ratio' and Nemotron
 #           'n1' variants, NemotronVlDatasetConfig), for H313 (ledger experiments/h313)
+#     small-v4-nemo2 2ad97d55: small-v4's MaxText; OLMo-core 99d88e1e (jasonr/mmsft-v4-nemo: + 'n4' reasoning and 'n3' grounding
+#           variants), for H316 and H315
 # An existing tag is never rebuilt or overwritten: if the registry already has it, the script says so and exits 0. Only
 # the -olmocore- tag is pushed; the MaxText base it builds on stays local to the build.
 # BUILD_SERVICE_ACCOUNT optionally names the account to build as (a full projects/<project>/serviceAccounts/<email>
