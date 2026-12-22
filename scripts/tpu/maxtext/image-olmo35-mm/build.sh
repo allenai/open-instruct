@@ -26,6 +26,8 @@
 #           variants), for H316 and H315
 #     small-v4fix-nemo 2ad97d55: small-v4's MaxText; OLMo-core 28350fdb (jasonr/mmsft-v4-nemo merged with jasonr/mmsft-v4-sftprompt
 #           64f44913: v4fix point prompts), for H313 N1, H315, H316 against H306's v4fix arm
+#     small-v4fix-nemo-sg 2c8a2d71: small-v4fix-nemo + skip_guard_max_consecutive_spikes (default 2); OLMo-core 28350fdb, for
+#           the H316 rerun (traces trip 2-consecutive spike halts)
 # An existing tag is never rebuilt or overwritten: if the registry already has it, the script says so and exits 0. Only
 # the -olmocore- tag is pushed; the MaxText base it builds on stays local to the build.
 # BUILD_SERVICE_ACCOUNT optionally names the account to build as (a full projects/<project>/serviceAccounts/<email>
