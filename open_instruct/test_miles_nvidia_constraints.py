@@ -368,6 +368,10 @@ def test_instruction_completed_diagnostics_through_worker():
             (name, {"letter": "A", "let_frequency": 2, "let_relation": "at least"}, {"letter": "a"}, "aA", "b")
             for name in ["keywords:letter_frequency", "letters:letter_counting2"]
         ],
+        *[
+            (name, {"letter": "#", "let_frequency": 4, "let_relation": "at least"}, {"letter": "#"}, "####", "abc")
+            for name in ["keywords:letter_frequency", "letters:letter_counting2"]
+        ],
         (
             "keywords:frequency",
             {"keyword": " apple ", "frequency": 1, "relation": "at least"},
@@ -461,13 +465,16 @@ def test_regex_validation_uses_native_stripped_pattern():
         asyncio.run(nv.InstructionVerifier().async_call([], "apple", invalid))
 
 
-@pytest.mark.parametrize("letter", [" A ", "aa", "1", "İ"])
-def test_invalid_letters_cannot_be_randomly_repaired(letter, monkeypatch):
+@pytest.mark.parametrize(
+    "letter,match",
+    [("", "Empty argument letter"), (" A ", "expected a single character"), ("aa", "expected a single character")],
+)
+def test_invalid_letters_cannot_be_randomly_repaired(letter, match, monkeypatch):
     choice = mock.Mock(return_value="a")
     monkeypatch.setattr(random, "choice", choice)
     nv.instruction_contract.cache_clear()
     label = target("keywords:letter_frequency", {"letter": letter, "let_frequency": 1, "let_relation": "at least"})
-    with pytest.raises(ValueError, match="native random default"):
+    with pytest.raises(ValueError, match=match):
         nv.instruction_contract(json.dumps(label))
     choice.assert_not_called()
 

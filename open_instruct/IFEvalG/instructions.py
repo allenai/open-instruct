@@ -1303,11 +1303,12 @@ class LetterFrequencyChecker(Instruction):
         Returns:
           A string representing the instruction description.
         """
-        if not letter or len(letter) > 1 or ord(letter.lower()) < 97 or ord(letter.lower()) > 122:
-            self._letter = random.choice(list(string.ascii_letters))
+        if letter is None:
+            self._letter = random.choice(list(string.ascii_letters)).lower()
+        elif not isinstance(letter, str) or len(letter) != 1:
+            raise ValueError(f"letter must be a single character, got {letter!r}")
         else:
-            self._letter = letter.strip()
-        self._letter = self._letter.lower()
+            self._letter = letter.lower()
 
         self._frequency = let_frequency
         if self._frequency is None or self._frequency < 0:
@@ -1341,13 +1342,12 @@ class LetterFrequencyChecker(Instruction):
 
     def check_following(self, value):
         """Checks that the response contains the letter at the right frequency."""
-        value = value.lower()
-        letters = collections.Counter(value)
+        count = value.lower().count(self._letter)
 
         if self._comparison_relation == _COMPARISON_RELATION[0]:
-            return letters[self._letter] < self._frequency
+            return count < self._frequency
         else:
-            return letters[self._letter] >= self._frequency
+            return count >= self._frequency
 
 
 class CapitalLettersEnglishChecker(Instruction):
