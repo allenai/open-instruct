@@ -18,21 +18,36 @@
              complete), plus render/: the tokenized documents, needed only while preparing. Rerunning resumes:
              finished renders are reused and existing step files are checked against what they should hold.
 --workers    tokenizing processes and writing threads (default: every CPU this process may use).
+--seq-len    tokens per packed row, and the cut for longer documents (default 65,536, C18's).
+--final-turn-only-sources
+             comma-separated `source` names whose rows train only their last assistant turn; earlier assistant
+             turns stay in the row as untrained context (render_control.py's option, open-instruct#2385). Use it for
+             chat sources whose history turns carry no reasoning: trained, they render as an empty think block and
+             teach the model to skip reasoning (open-instruct#2357). Token ids are unchanged; only labels change.
+--subset-rows, --subset-seq
+             keep only the documents that epoch 1, packed at --subset-seq tokens a row (default 65,536), puts in its
+             first --subset-rows rows, then build the stream from those documents alone, in input order. With C18's
+             --data, --subset-rows 265234 selects C18's half epoch (the ledger's H281 control). Needs --seq-len of at
+             least --subset-seq, so that each document's length at --subset-seq is its rendered length cut there.
+--pack-seed  added to each epoch's pack seed (default 0, C18's): a different seed gives the same documents in other
+             rows and another row order.
 
 Tokenization: the chat template renders the whole conversation once; assistant turns are trained (the spans come
 from rendered prefixes, as MaxText's loader computes them with MAXTEXT_SFT_LABELS=prefix), everything else is not,
 and no document's first token is trained. A conversation must open with a system or user turn (MaxText would train
 an opening assistant turn from the template's preamble on; C18 has none) and hold an assistant turn. A document
-longer than 65,536 tokens keeps its first 65,536 (MANIFEST.json counts them as `truncated`). Packing, per epoch: whole
-documents into rows of 65,536 tokens by best-fit decreasing, with as many rows (a multiple of 16) as hold the epoch's
-tokens at 98%, or as best-fit needs if that is more, then a seeded shuffle of the rows (seed k - 1 for epoch k); 16
-rows per file, so epoch k's files follow epoch k - 1's.
+longer than --seq-len tokens keeps its first --seq-len (MANIFEST.json counts them as `truncated`). Packing, per epoch:
+whole documents into rows of --seq-len tokens by best-fit decreasing, with as many rows (a multiple of 16) as hold the
+epoch's tokens at 98%, or as best-fit needs if that is more, then a seeded shuffle of the rows (seed k - 1 +
+--pack-seed for epoch k); 16 rows per file, so epoch k's files follow epoch k - 1's.
 
 Ported from the chain that built C18 (Olmo 3.5 Small's release SFT stream), unchanged in what it writes:
-render_control.py (sha256 7c4da7fc...) with prerender.py's tool conversion (4f5b6291...), the packer
+render_control.py (sha256 7c4da7fc...; at open-instruct#2385 for --final-turn-only-sources) with prerender.py's tool conversion (4f5b6291...), the packer
 pack_layout_13082f4a.py and the epoch ordering of pack_c17.py, run as pack_c18.py (epoch-2 seed h269-c18-epoch2).
 Rebuilding C18's first epoch from gs://posttraining-data/olmo3.5/c18 gives step files byte-identical to
 gs://ai2-olmo-dev/post-training/data/h269-streams/c18 (with this repository's locked numpy, pyarrow and transformers).
+With the default --seq-len, --pack-seed and no --final-turn-only-sources or --subset-rows, the step files, SHA256SUMS
+and MANIFEST.json are what they were before those options existed.
 """
 
 import argparse
@@ -44,7 +59,7 @@ import math
 import os
 import random
 import resource
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -54,7 +69,8 @@ import pyarrow as pa
 from pyarrow import parquet as pq
 from transformers import AutoTokenizer
 
-SEQ = 65_536
+C18_SEQ = 65_536
+SEQ = C18_SEQ  # --seq-len; set by main() and in each tokenizing process
 ROWS_PER_FILE = 16
 TOKENIZER_SHA256 = {
     "tokenizer.json": "799d80b76c4c6770c13b5958f4ec2550cb4c640c7004c1bd6a190fd37646efc1",
@@ -80,7 +96,10 @@ ROWS_SCHEMA = pa.schema(
         ("supervised", pa.int32()),
     ]
 )
+# With --final-turn-only-sources, rows.parquet also counts each document's masked history turns.
+MASKED_SCHEMA = ROWS_SCHEMA.append(pa.field("history_turns_masked", pa.int32()))
 TOKENIZER = PAD = None
+FINAL_TURN_ONLY = frozenset()
 
 
 def sha256(path):
@@ -291,8 +310,9 @@ def check_tokenizer(directory):
             raise SystemExit(f"--tokenizer: {path} has sha256 {got}, not C18's {want}")
 
 
-def init(tokenizer_dir):
-    global TOKENIZER, PAD
+def init(tokenizer_dir, seq=C18_SEQ, final_turn_only_sources=()):
+    global TOKENIZER, PAD, SEQ, FINAL_TURN_ONLY
+    SEQ, FINAL_TURN_ONLY = seq, frozenset(final_turn_only_sources)
     check_tokenizer(tokenizer_dir)
     TOKENIZER = AutoTokenizer.from_pretrained(
         tokenizer_dir,
@@ -313,7 +333,26 @@ def init(tokenizer_dir):
         )
 
 
-def render_one(messages):
+def trained_parts(is_prompt, final_turn_only):
+    """Which segments carry loss: every completion segment, or only the last one when `final_turn_only`."""
+    trained = [not prompt for prompt in is_prompt]
+    if final_turn_only and any(trained):
+        last = len(trained) - 1 - trained[::-1].index(True)
+        trained = [index == last for index in range(len(trained))]
+    return trained
+
+
+def render_one(messages, final_turn_only=False):
+    tokens, labels, uncapped, _ = render_counted(messages, final_turn_only)
+    return tokens, labels, uncapped
+
+
+def render_counted(messages, final_turn_only=False):
+    """(tokens, labels, uncapped length, history turns masked): render_control.py's render_counted.
+
+    With `final_turn_only`, only the last assistant turn is trained. The count is of earlier assistant turns the default
+    render would train and this one does not, so not those the sequence cap cut off.
+    """
     if messages and messages[0]["role"] == "assistant":
         raise ValueError("it opens with an assistant turn; start it with a system or user turn")
     for idx, message in enumerate(messages):
@@ -322,22 +361,33 @@ def render_one(messages):
     segments = split_conversation(TOKENIZER, list(messages))
     if not segments:  # MaxText's loader drops a chat with nothing to train
         raise ValueError("it has no assistant turn")
+    is_prompt = [prompt for _, prompt in segments]
+    if final_turn_only:
+        # Prefix labels give one completion segment per assistant turn, so the last is the final turn. A conversation
+        # whose spans failed MaxText's check has no completion segment and stays untrained either way.
+        completions = sum(not prompt for prompt in is_prompt)
+        assistants = sum(message["role"] == "assistant" for message in messages)
+        if completions not in (0, assistants):
+            raise ValueError(f"{completions} completion segments for {assistants} assistant turns")
+    trained = trained_parts(is_prompt, final_turn_only)
     tokens = np.zeros(SEQ, dtype="<i4")
     labels = np.zeros(SEQ, dtype=np.uint8)
-    pos = 0
+    pos = masked = 0
     uncapped = sum(len(part) for part, _ in segments)
-    for part, prompt in segments:
+    for (part, prompt), train in zip(segments, trained, strict=True):
         n = min(SEQ - pos, len(part))
         end = pos + n
         tokens[pos:end] = part[:n]
-        if not prompt:
+        if train:
             labels[pos:end] = tokens[pos:end] != PAD
+        elif not prompt and (tokens[pos:end] != PAD).any():
+            masked += 1  # a history turn the default render trains; not counted if the cap cut it off
         pos = end
         if pos == SEQ:
             break
     labels[0] = 0  # no loss across documents in a packed row
     assert pos, "a conversation rendered to no tokens"
-    return tokens[:pos], labels[:pos], uncapped
+    return tokens[:pos], labels[:pos], uncapped, masked
 
 
 def render_file(job):
@@ -350,37 +400,50 @@ def render_file(job):
             raise SystemExit(
                 f"{root} was rendered from other contents ({done['file']}); delete it or use another --output"
             )
+        settings = (done.get("sequence_length", C18_SEQ), done.get("final_turn_only_sources", []))
+        if settings != (SEQ, sorted(FINAL_TURN_ONLY)):
+            raise SystemExit(
+                f"{root} was rendered with --seq-len {settings[0]} and --final-turn-only-sources {settings[1]}, not "
+                f"{SEQ} and {sorted(FINAL_TURN_ONLY)}; delete it or use another --output"
+            )
         return done
     root.mkdir(parents=True, exist_ok=True)
     names = pq.read_schema(source).names
     columns = [c for c in ("id", "source", "messages", "tools") if c in names]
     ids_file, mask_file, rows_file = root / "input_ids.i32", root / "label_mask.u8", root / "rows.parquet"
-    tokens = supervised = rows = truncated = 0
-    with ids_file.open("wb") as ids, mask_file.open("wb") as masks, pq.ParquetWriter(rows_file, ROWS_SCHEMA) as meta:
+    tokens = supervised = rows = truncated = masked_turns = 0
+    final_rows = Counter()
+    schema = MASKED_SCHEMA if FINAL_TURN_ONLY else ROWS_SCHEMA
+    with ids_file.open("wb") as ids, mask_file.open("wb") as masks, pq.ParquetWriter(rows_file, schema) as meta:
         for batch in pq.ParquetFile(source).iter_batches(batch_size=256, columns=columns):
             out = []
             for row in batch.to_pylist():
+                name = source.stem if row.get("source") is None else str(row["source"])
+                final_turn_only = name in FINAL_TURN_ONLY
                 try:
-                    values, mask, uncapped = render_one(template_messages(row))
+                    values, mask, uncapped, masked = render_counted(template_messages(row), final_turn_only)
                 except (ValueError, TypeError, KeyError) as error:
                     raise SystemExit(f"--data: {source} row {rows}: {error}") from error
+                final_rows[name] += final_turn_only
+                masked_turns += masked
                 ids.write(values.tobytes())
                 masks.write(mask.tobytes())
                 loss = int(mask.sum())
                 out.append(
                     {
                         "id": f"{source.name}:{rows}" if row.get("id") is None else str(row["id"]),
-                        "source": source.stem if row.get("source") is None else str(row["source"]),
+                        "source": name,
                         "offset": tokens,
                         "length": len(values),
                         "supervised": loss,
+                        **({"history_turns_masked": masked} if FINAL_TURN_ONLY else {}),
                     }
                 )
                 rows += 1
                 tokens += len(values)
                 supervised += loss
                 truncated += uncapped > len(values)
-            meta.write_table(pa.Table.from_pylist(out, schema=ROWS_SCHEMA))
+            meta.write_table(pa.Table.from_pylist(out, schema=schema))
     assert ids_file.stat().st_size == 4 * tokens and mask_file.stat().st_size == tokens
     done = {
         "file": str(source.resolve()),
@@ -393,6 +456,12 @@ def render_file(job):
         "mask_sha256": sha256(mask_file),
         "rows_sha256": sha256(rows_file),
     }
+    if SEQ != C18_SEQ:
+        done["sequence_length"] = SEQ
+    if FINAL_TURN_ONLY:
+        done["final_turn_only_sources"] = sorted(FINAL_TURN_ONLY)
+        done["final_turn_only_rows"] = {name: n for name, n in sorted(final_rows.items()) if n}
+        done["history_turns_masked"] = masked_turns
     temporary = complete.with_suffix(".tmp")
     temporary.write_text(json.dumps(done) + "\n")
     temporary.replace(complete)
@@ -449,21 +518,23 @@ def epoch_order(docs, epoch, seed):
     return order
 
 
-def rows_for(tokens):
+def rows_for(tokens, seq=None):
     """The fewest rows, a multiple of 16, whose 98% holds `tokens`."""
-    rows = math.ceil(tokens * 100 / (98 * SEQ))
+    seq = SEQ if seq is None else seq
+    rows = math.ceil(tokens * 100 / (98 * seq))
     return math.ceil(rows / ROWS_PER_FILE) * ROWS_PER_FILE
 
 
-def best_fit(lengths):
+def best_fit(lengths, seq=None):
     """Best-fit decreasing over whole documents: one list of document indices per row."""
+    seq = SEQ if seq is None else seq
     ranked = sorted(range(len(lengths)), key=lambda i: -lengths[i])
     bins = []
     available = 0  # bit c is set when some row has exactly c tokens free
     capacities = defaultdict(list)
     for index in ranked:
         n = lengths[index]
-        assert 0 < n <= SEQ
+        assert 0 < n <= seq
         fits = available >> n
         if fits:
             capacity = n + (fits & -fits).bit_length() - 1
@@ -473,7 +544,7 @@ def best_fit(lengths):
                 available &= ~(1 << capacity)
         else:
             position = len(bins)
-            capacity = SEQ
+            capacity = seq
             bins.append([])
         bins[position].append(index)
         remainder = capacity - n
@@ -483,7 +554,7 @@ def best_fit(lengths):
     return bins
 
 
-def layout(docs, seed):
+def layout(docs, seed, seq=None):
     """Rows of document indices for one epoch, in training order.
 
     As many rows as hold the tokens at 98%, rounded up to a file, or as best-fit needs if that is more. (C18's packer
@@ -493,8 +564,8 @@ def layout(docs, seed):
     seed.
     """
     lengths = [d.length for d in docs]
-    bins = best_fit(lengths)
-    target = min(rows_for(sum(lengths)), len(lengths) // ROWS_PER_FILE * ROWS_PER_FILE)
+    bins = best_fit(lengths, seq)
+    target = min(rows_for(sum(lengths), seq), len(lengths) // ROWS_PER_FILE * ROWS_PER_FILE)
     total_rows = max(target, math.ceil(len(bins) / ROWS_PER_FILE) * ROWS_PER_FILE)
     if len(lengths) < total_rows:
         raise SystemExit(f"{len(lengths)} documents cannot fill {total_rows} rows; a stream needs at least that many")
@@ -512,6 +583,16 @@ def layout(docs, seed):
         item.sort()
     rng.shuffle(bins)
     return bins
+
+
+def subset(docs, rows, seq):
+    """The documents epoch 1 at `seq` tokens a row puts in its first `rows` rows, in input order, and their indices."""
+    cut = [Doc(d.part, d.offset, min(d.length, seq), d.supervised) for d in docs]
+    bins = layout(epoch_order(cut, 1, None), seed=0, seq=seq)
+    if rows > len(bins):
+        raise SystemExit(f"--subset-rows {rows}: epoch 1 at {seq:,} tokens a row has only {len(bins):,} rows")
+    keep = sorted(i for row in bins[:rows] for i in row)
+    return [docs[i] for i in keep], keep, sum(cut[i].length for i in keep)
 
 
 def write_file(path, rows, docs, banks):
@@ -571,6 +652,13 @@ def lossy_structs(schema):
     return False
 
 
+def row_sources(path):
+    """The `source` names render_file gives this file's rows: the column's value, or the file's stem without one."""
+    if "source" not in pq.read_schema(path).names:
+        return {path.stem} if pq.read_metadata(path).num_rows else set()
+    return {path.stem if v is None else str(v) for v in pq.read_table(path, columns=["source"]).column(0).to_pylist()}
+
+
 def inputs(patterns):
     files = []
     for pattern in patterns:
@@ -600,6 +688,11 @@ def main(argv=None):
     p.add_argument("--tokenizer", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--seed", default="h269-c18")
+    p.add_argument("--seq-len", type=int, default=C18_SEQ)
+    p.add_argument("--final-turn-only-sources", default="")
+    p.add_argument("--subset-rows", type=int)
+    p.add_argument("--subset-seq", type=int, default=C18_SEQ)
+    p.add_argument("--pack-seed", type=int, default=0)
     p.add_argument(
         "--workers",
         type=int,
@@ -608,8 +701,19 @@ def main(argv=None):
     args = p.parse_args(argv)
     if args.epochs < 1 or args.workers < 1:
         raise SystemExit("--epochs and --workers must be at least 1")
+    if args.seq_len < 1 or args.pack_seed < 0:
+        raise SystemExit("--seq-len must be positive and --pack-seed at least 0")
+    if args.subset_rows is not None and not (args.subset_rows >= 1 and 1 <= args.subset_seq <= args.seq_len):
+        raise SystemExit("--subset-rows must be at least 1, and --subset-seq between 1 and --seq-len")
+    global SEQ
+    SEQ = args.seq_len
     files = inputs(args.data)
     check_tokenizer(args.tokenizer)
+    final_turn_only = sorted({s.strip() for s in args.final_turn_only_sources.split(",") if s.strip()})
+    if final_turn_only:  # before hours of rendering: every name must match some row
+        names = set().union(*(row_sources(f) for f in files))
+        if missing := [name for name in final_turn_only if name not in names]:
+            raise SystemExit(f"--final-turn-only-sources: no row has source {', '.join(missing)}")
     args.output.mkdir(parents=True, exist_ok=True)
     lock = (args.output / ".lock").open("w")  # held until exit: two runs must not share render/ or steps/
     try:
@@ -620,27 +724,54 @@ def main(argv=None):
         raise SystemExit(f"{args.output}/MANIFEST.json exists: that stream is finished")
     render = args.output / "render"
     jobs = [(f, render / f.stem) for f in files]
+    settings = (args.tokenizer, SEQ, final_turn_only)
     if args.workers == 1:
-        init(args.tokenizer)
+        init(*settings)
         rendered = [render_file(job) for job in jobs]
     else:
-        with ProcessPoolExecutor(args.workers, initializer=init, initargs=(args.tokenizer,)) as pool:
+        with ProcessPoolExecutor(args.workers, initializer=init, initargs=settings) as pool:
             rendered = list(pool.map(render_file, jobs))
+    final_rows = Counter()
+    for r in rendered:
+        final_rows.update(r.get("final_turn_only_rows", {}))
 
     docs, banks = load_documents([root for _, root in jobs], args.workers)
     if not docs:
         raise SystemExit("--data holds no documents")
+    masked = None
+    if final_turn_only:  # each document's masked history turns, in the order of docs
+        masked = []
+        for _, root in jobs:  # load_documents skips empty parts, whose rows.parquet holds nothing
+            masked += pq.read_table(root / "rows.parquet", columns=["history_turns_masked"]).column(0).to_pylist()
+        assert len(masked) == len(docs)
+    chosen = None
+    if args.subset_rows is not None:
+        docs, keep, cut_tokens = subset(docs, args.subset_rows, args.subset_seq)
+        if masked is not None:
+            masked = [masked[i] for i in keep]
+        chosen = {
+            "rows": args.subset_rows,
+            "sequence_length": args.subset_seq,
+            "documents": len(docs),
+            "nonpadding_at_subset_seq": cut_tokens,
+            "document_indices_sha256": hashlib.sha256(np.array(keep, dtype="<i8").tobytes()).hexdigest(),
+        }
+        print(
+            f"subset: the first {args.subset_rows:,} rows at {args.subset_seq:,} tokens hold {len(docs):,} "
+            f"documents, {cut_tokens:,} tokens at that length",
+            flush=True,
+        )
     tokens, supervised = sum(d.length for d in docs), sum(d.supervised for d in docs)
-    untrained = sum(d.supervised == 0 for d in docs)  # a span MaxText's check rejected, or answers cut at 65,536
+    untrained = sum(d.supervised == 0 for d in docs)  # a span MaxText's check rejected, or answers cut at --seq-len
     print(f"{len(docs):,} documents, {tokens:,} tokens, {supervised:,} trained; {untrained:,} untrained", flush=True)
     if not supervised:
-        raise SystemExit("--data trains no token: every assistant turn was masked or cut at 65,536 tokens")
+        raise SystemExit(f"--data trains no token: every assistant turn was masked or cut at {SEQ:,} tokens")
     steps = args.output / "steps"
     steps.mkdir(parents=True, exist_ok=True)
     layouts = []
     for epoch in range(1, args.epochs + 1):  # every epoch's rows before any file, so unequal epochs fail at once
         order = epoch_order(docs, epoch, args.seed)
-        layouts.append((order, layout(order, seed=epoch - 1)))
+        layouts.append((order, layout(order, seed=epoch - 1 + args.pack_seed)))
     per_epoch = {f"E{epoch}": len(bins) // ROWS_PER_FILE for epoch, (_, bins) in enumerate(layouts, 1)}
     if len(set(per_epoch.values())) != 1:
         raise SystemExit(f"epochs pack to different file counts {per_epoch}; train.sh needs equal epochs")
@@ -672,6 +803,16 @@ def main(argv=None):
         "sha256sums_sha256": sha256(args.output / "SHA256SUMS"),
         "inputs": [{k: r[k] for k in ("file", "rows", "nonpadding", "supervised", "truncated")} for r in rendered],
     }
+    if args.pack_seed:
+        manifest["pack_seed"] = args.pack_seed
+    if final_turn_only:
+        manifest["final_turn_only_sources"] = final_turn_only
+        manifest["final_turn_only_rows_rendered"] = dict(sorted(final_rows.items()))
+        manifest["history_turns_masked_per_epoch"] = sum(masked)
+    if chosen:
+        manifest["subset"] = chosen
+        # Truncation is counted per input file, before the subset; the stream's own count is not known here.
+        manifest["truncated_in_inputs"] = manifest.pop("truncated_per_epoch")
     temporary = args.output / "MANIFEST.json.tmp"
     temporary.write_text(json.dumps(manifest, indent=1) + "\n")
     temporary.replace(args.output / "MANIFEST.json")
