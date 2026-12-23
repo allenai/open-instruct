@@ -151,6 +151,98 @@ def _make_result_and_batch(scores: list[float], finish_reasons: list[str]):
     return result, batch
 
 
+class TestRolloutCheckpoint(unittest.TestCase):
+    def test_resume_preserves_epoch_order_before_applying_new_exclusions(self):
+        dataset = Dataset.from_dict({"index": list(range(8))})
+
+        def create_loader():
+            return data_loader._RolloutDataLoader(
+                dataset=dataset,
+                batch_size=1,
+                seed=3,
+                dp_rank=0,
+                dp_world_size=1,
+                work_dir=tmp,
+                automatic_reshuffle=True,
+                collator=data_loader.single_example_collator,
+            )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            loader = create_loader()
+            first, _ = loader.next_prompt()
+            loader.exclude_index(int(first["index"]))
+            saved = loader.state_dict()
+            resumed = create_loader()
+            resumed.load_state_dict(saved)
+            self.assertEqual(resumed.next_prompt()[1], 0)
+            expected = [int(next(loader)["index"]) for _ in range(14)]
+            self.assertEqual([int(next(resumed)["index"]) for _ in range(14)], expected)
+            self.assertNotIn(int(first["index"]), expected[7:])
+
+    def test_resume_replays_outstanding_prompts_at_last_consumed_step(self):
+        # Two prompts per epoch. Complete the second request first so the
+        # outstanding set spans two epochs with the same dataset index.
+        dataset = Dataset.from_dict(
+            {
+                "index": [0, 1],
+                "input_ids_prompt": [[2], [3]],
+                "dataset": ["d", "d"],
+                "prompt": ["a", "b"],
+                "ground_truth": [[0], [1]],
+            }
+        )
+        sent = []
+        requests = mock.Mock()
+        requests.put.side_effect = sent.append
+
+        def complete_latest(**kwargs):
+            request = sent[-1]
+            result, _ = _make_result_and_batch([0, 1], ["stop", "stop"])
+            result.index, result.prompt_id = request.index, request.prompt_id
+            result.reward_scores = [0.0, 1.0]
+            result.token_statistics = data_types.TokenStatistics(1, 2, 0.1)
+            return result
+
+        def prepare(steps, state=None):
+            # Exercise the actor locally without a Ray cluster or vLLM.
+            actor = data_loader.DataPreparationActor.__ray_metadata__.modified_class(
+                dataset=dataset,
+                inference_results_Q=mock.Mock(get=complete_latest),
+                param_prompt_Q=requests,
+                tokenizer=mock.Mock(pad_token_id=0, batch_decode=lambda rows, **kwargs: ["a", "b"]),
+                config=data_loader.StreamingDataLoaderConfig(async_steps=2, num_samples_per_prompt_rollout=2),
+                generation_config=mock.Mock(n=2),
+                num_training_steps=steps,
+                seed=2,
+                per_device_train_batch_size=1,
+                global_batch_size=1,
+                dp_world_size=1,
+                max_possible_score=1.0,
+                actor_manager=None,
+                model_dims=None,
+                verbose=False,
+                work_dir=tmp,
+                tool_names=[],
+                run_name="test",
+                model_name=None,
+                base_env_config=data_types.EnvConfig(),
+            )
+            if state is not None:
+                actor.set_state(state)
+            actor.start()
+            self.addCleanup(actor._executor.shutdown)
+            actor._prep_future.result(timeout=10)
+            return actor
+
+        with tempfile.TemporaryDirectory() as tmp:
+            actor = prepare(2)
+            actor.get_data(0, 0)  # Step 1 is prepared, but has not been consumed.
+            expected = [sent[0].prompt_id, sent[2].prompt_id]
+            sent.clear()
+            prepare(1, actor.get_state())
+            self.assertEqual([request.prompt_id for request in sent], expected)
+
+
 class TestMaskTruncatedCompletions(unittest.TestCase):
     # Two prompts, four samples each: A = [1, 1, 0, 1], B = [0, 0, 1, 0].
     SCORES = [1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0]

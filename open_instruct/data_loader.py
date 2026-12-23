@@ -16,6 +16,7 @@ import logging
 import os
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
@@ -711,6 +712,54 @@ def _aggregate_env_metrics(rollout_states: list[dict]) -> dict[str, float]:
     }
 
 
+class _RolloutDataLoader(HFDataLoader):
+    """Track the training prompts dispatched ahead of the learner, in submission order."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._pending: dict[str, tuple[int, int]] = {}
+        self._replay: deque[tuple[int, int]] = deque()
+
+    def _reshard(self, epoch: int) -> None:
+        # Exclusions learned mid-epoch affect only the next shuffle.
+        self._epoch_exclusions = list(self._excluded_indices)
+        super()._reshard(epoch)
+
+    def next_prompt(self, completed: data_types.GenerationResult | None = None) -> tuple[dict, int]:
+        if completed is not None:
+            # Results can arrive out of order, including across epoch boundaries.
+            assert completed.prompt_id is not None
+            self._pending.pop(completed.prompt_id)
+        if self._replay:
+            epoch, index = self._replay.popleft()
+            example = self._full_dataset[index]
+        else:
+            example = next(self)
+            epoch, index = self._epoch, int(example["index"])
+        self._pending[f"{epoch}_{index}"] = (epoch, index)
+        return example, epoch
+
+    def state_dict(self) -> dict[str, Any]:
+        return {
+            **super().state_dict(),
+            "pending_prompts": [*self._pending.values(), *self._replay],
+            "epoch_exclusions": self._epoch_exclusions,
+        }
+
+    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
+        excluded = state_dict.get("excluded_indices", [])
+        super().load_state_dict({**state_dict, "excluded_indices": state_dict.get("epoch_exclusions", excluded)})
+        self._excluded_indices.update(excluded)
+        self._pending.clear()
+        self._replay = deque(state_dict.get("pending_prompts", []))
+
+
+def _next_prompt(loader: HFDataLoader, completed: data_types.GenerationResult) -> tuple[dict, int]:
+    if isinstance(loader, _RolloutDataLoader):
+        return loader.next_prompt(completed)
+    return next(loader), loader._epoch
+
+
 def add_prompt_to_generator(
     example: dict[str, Any],
     epoch_number: int,
@@ -790,10 +839,10 @@ def process_group(
 
     if replenish_prompts:
         assert iter_dataloader is not None and param_prompt_Q is not None
-        example = next(iter_dataloader)
+        example, epoch = _next_prompt(iter_dataloader, result)
         add_prompt_to_generator(
             example,
-            iter_dataloader._epoch,
+            epoch,
             param_prompt_Q,
             generation_config,
             is_eval=False,
@@ -1100,9 +1149,10 @@ def accumulate_inference_batches(
             # replenish_prompts is guaranteed True here (validated above), so always
             # replenish a fresh prompt to keep the in-flight prompt pool from draining.
             assert iter_dataloader is not None and param_prompt_Q is not None
+            example, epoch = _next_prompt(iter_dataloader, result)
             add_prompt_to_generator(
-                next(iter_dataloader),
-                iter_dataloader._epoch,
+                example,
+                epoch,
                 param_prompt_Q,
                 generation_config,
                 is_eval=False,
@@ -1363,7 +1413,7 @@ class DataPreparationActor:
         self.model_name = model_name
         self.base_env_config = base_env_config
 
-        self.iter_dataloader = HFDataLoader(
+        self.iter_dataloader = _RolloutDataLoader(
             dataset=dataset,
             batch_size=1,
             seed=seed,
@@ -1378,6 +1428,7 @@ class DataPreparationActor:
         self.metrics: dict[int, dict] = {}
         self.current_prepared_step = -1
         self._last_consumed_step = -1
+        self._loader_states = {-1: self.iter_dataloader.state_dict()}
         self.lock = threading.Lock()
         self.training_step = 0
         self.total_samples_written = 0
@@ -1412,9 +1463,10 @@ class DataPreparationActor:
         num_initial_prompts = self.config.async_steps * self.global_batch_size
         logger.info(f"[DataPreparationActor] Pushing {num_initial_prompts} initial prompts to param_prompt_Q")
         for _ in range(num_initial_prompts):
+            example, epoch = self.iter_dataloader.next_prompt()
             add_prompt_to_generator(
-                next(self.iter_dataloader),
-                self.iter_dataloader._epoch,
+                example,
+                epoch,
                 self.param_prompt_Q,
                 self.generation_config,
                 is_eval=False,
@@ -1605,7 +1657,10 @@ class DataPreparationActor:
             step_metrics["time/group_generation_max"] = float(group_times.max())
             step_metrics["time/group_generation_min"] = float(group_times.min())
 
+            # Freeze the cursor and outstanding requests together before preparing the next step.
+            loader_state = self.iter_dataloader.state_dict()
             with self.lock:
+                self._loader_states[self.training_step] = loader_state
                 self.prepared_data[self.training_step] = collated_data
                 self.metrics[self.training_step] = step_metrics
                 self.current_prepared_step = self.training_step
@@ -1626,7 +1681,9 @@ class DataPreparationActor:
                 if step <= self.current_prepared_step:
                     batch_data = self.prepared_data[step][rank]
                     result = {"batch": batch_data, "metrics": self.metrics[step]}
-                    self._last_consumed_step = max(self._last_consumed_step, step)
+                    if step > self._last_consumed_step:
+                        del self._loader_states[self._last_consumed_step]
+                        self._last_consumed_step = step
                     self._cleanup_old_steps(step)
                     logger.info(
                         f"[DataPreparationActor.get_data] rank={rank} got data for step={step} after {wait_count} waits"
@@ -1648,11 +1705,12 @@ class DataPreparationActor:
                 del self.metrics[s]
 
     def get_state(self) -> dict:
-        return {
-            "training_step": self.training_step,
-            "last_consumed_step": self._last_consumed_step,
-            "iter_dataloader_state": self.iter_dataloader.state_dict(),
-        }
+        with self.lock:
+            return {
+                "training_step": self.training_step,
+                "last_consumed_step": self._last_consumed_step,
+                "iter_dataloader_state": self._loader_states[self._last_consumed_step],
+            }
 
     def set_state(self, state: dict):
         if self._prep_future is not None:
@@ -1661,6 +1719,7 @@ class DataPreparationActor:
 
         self._last_consumed_step = state.get("last_consumed_step", state["training_step"] - 1)
         self.training_step = self._last_consumed_step + 1
+        self._loader_states = {self._last_consumed_step: self.iter_dataloader.state_dict()}
 
         logger.info(
             f"[DataPreparationActor] Restored state: training_step={self.training_step}, last_consumed_step={self._last_consumed_step}"
