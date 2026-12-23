@@ -245,6 +245,12 @@ class TestLMJudgeVerifier(unittest.TestCase):
         self.assertNotIn("num_retries", raw_helper.await_args_list[-1].kwargs)
         self.assertNotIn("fallbacks", raw_helper.await_args_list[-1].kwargs)
 
+    def test_minimax_m4_cost_uses_official_direct_pricing(self):
+        response = _make_litellm_response("", prompt_tokens=1_000_000, completion_tokens=1_000_000)
+
+        self.assertAlmostEqual(self.verifier.get_cost(response, "openai/minimax-m4"), 3.9)
+        self.assertAlmostEqual(self.verifier.get_cost(response, "azure/gpt-4o-mini-standard"), 0.75)
+
     def test_cleanup_helpers_are_safe_noops(self):
         self.assertIsNone(asyncio.run(LMJudgeVerifier.cleanup_all_clients()))
         self.assertIsNone(asyncio.run(cleanup_all_llm_judge_clients()))
