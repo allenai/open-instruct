@@ -1075,3 +1075,29 @@ class TestCleanLastNCheckpoints(unittest.TestCase):
     def test_remove_all(self):
         utils.clean_last_n_checkpoints(self.tmp_dir, keep_last_n_checkpoints=0)
         self.assertEqual(self._checkpoint_dirs(), [])
+
+
+class TestGetLastCheckpointPath(unittest.TestCase):
+    def setUp(self):
+        self.tmp_dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def test_falls_back_to_resume_from_checkpoint_when_output_dir_has_no_checkpoints(self):
+        out_dir = os.path.join(self.tmp_dir, "out")
+        prev_ckpt = os.path.join(self.tmp_dir, "prev", "step_100")
+        os.makedirs(out_dir)
+        os.makedirs(prev_ckpt)
+
+        args = SimpleNamespace(output_dir=out_dir, resume_from_checkpoint=prev_ckpt)
+        self.assertEqual(utils.get_last_checkpoint_path(args), prev_ckpt)
+
+        args_none = SimpleNamespace(output_dir=out_dir, resume_from_checkpoint=None)
+        self.assertIsNone(utils.get_last_checkpoint_path(args_none))
+
+        step_200 = os.path.join(out_dir, "step_200")
+        os.makedirs(step_200)
+        with open(os.path.join(step_200, "COMPLETED"), "w", encoding="utf-8"):
+            pass
+        self.assertEqual(utils.get_last_checkpoint_path(args), step_200)
