@@ -290,6 +290,36 @@ class TestHFDataLoader(unittest.TestCase):
         remaining = [batch["index"].item() for batch in new_loader]
         self.assertEqual(len(remaining), 10)
 
+    def test_checkpoint_resumption_with_excluded_indices(self):
+        def make_loader():
+            return data_loader.HFDataLoader(
+                dataset=make_test_dataset(20),
+                batch_size=1,
+                seed=42,
+                dp_rank=0,
+                dp_world_size=1,
+                work_dir=tempfile.gettempdir(),
+                automatic_reshuffle=True,
+                collator=single_example_collator,
+            )
+
+        loader = make_loader()
+        # Exclude once in the first epoch and twice in the second, so the second epoch is
+        # checkpointed with exclusions that do and do not apply to its order.
+        loader.exclude_index(next(loader)["index"].item())
+        for _ in range(19):
+            next(loader)
+        for _ in range(2):
+            loader.exclude_index(next(loader)["index"].item())
+
+        new_loader = make_loader()
+        new_loader.load_state_dict(loader.state_dict())
+
+        # 17 prompts are left in the second epoch, and 17 of the 20 remain in the third.
+        remaining_original = [next(loader)["prompt_id"] for _ in range(34)]
+        remaining_restored = [next(new_loader)["prompt_id"] for _ in range(34)]
+        self.assertEqual(remaining_original, remaining_restored)
+
     def test_infinite_loop_all_excluded(self):
         dataset = make_test_dataset(10)
 

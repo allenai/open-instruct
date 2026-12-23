@@ -150,6 +150,7 @@ class HFDataLoader(data_loader.DataLoaderBase):
         self._automatic_reshuffle = automatic_reshuffle
         self._drop_last = drop_last
         self._excluded_indices: set[int] = set()
+        self._epoch_excluded_indices: set[int] = set()
         self._overflow: list[dict[str, Any]] = []
         self._precomputed_batch_sizes: list[int] | None = None
         self._num_padding_batches: int = 0
@@ -230,15 +231,20 @@ class HFDataLoader(data_loader.DataLoaderBase):
             "epoch": self._epoch,
             "batches_processed": self.batches_processed,
             "excluded_indices": list(self._excluded_indices),
+            "epoch_excluded_indices": list(self._epoch_excluded_indices),
         }
 
     def load_state_dict(self, state_dict: dict[str, Any]) -> None:
         """Load a state dictionary to restore the data loader's state."""
-        self._excluded_indices = set(state_dict.get("excluded_indices", []))
+        excluded_indices = set(state_dict.get("excluded_indices", []))
+        # batches_processed is a position in the order built when the epoch started, so rebuild that
+        # order. Indices excluded since then take effect at the next reshuffle.
+        self._excluded_indices = set(state_dict.get("epoch_excluded_indices", excluded_indices))
         # Set epoch to one less than target since reshuffle() increments it
         self._epoch = state_dict["epoch"] - 1
         self.reshuffle()
         assert self._epoch == state_dict["epoch"]
+        self._excluded_indices = excluded_indices
         self.batches_processed = state_dict["batches_processed"]
         self._current_iter = None
 
@@ -270,6 +276,7 @@ class HFDataLoader(data_loader.DataLoaderBase):
         generator.manual_seed(self.seed + epoch)
         dataset_len = len(self._full_dataset)
         all_indices = torch.randperm(dataset_len, generator=generator).numpy()
+        self._epoch_excluded_indices = set(self._excluded_indices)
         if self._excluded_indices:
             mask = np.isin(all_indices, list(self._excluded_indices), invert=True)
             all_indices = all_indices[mask]
