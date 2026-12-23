@@ -28,6 +28,7 @@ import ray
 import torch
 from datasets import Dataset
 from olmo_core.data import data_loader
+from pyarrow import compute
 from ray.util import queue as ray_queue
 from tqdm import tqdm
 from transformers import PreTrainedTokenizer
@@ -312,11 +313,13 @@ class HFDataLoader(data_loader.DataLoaderBase):
         """
         max_seq_length = self._collator.max_seq_length
         column_names = self._full_dataset.column_names
-        subset = self._full_dataset.select(all_indices.tolist())
-        if "chosen_input_ids" in column_names:
-            lengths = [[len(c), len(r)] for c, r in zip(subset["chosen_input_ids"], subset["rejected_input_ids"])]
-        else:
-            lengths = [[len(x)] for x in subset["input_ids"]]
+        keys = ["chosen_input_ids", "rejected_input_ids"] if "chosen_input_ids" in column_names else ["input_ids"]
+        # Lengths come from the Arrow list offsets, so token ids are never turned into Python objects.
+        full_lengths: list[tuple[int, ...]] = []
+        for batch in self._full_dataset.select_columns(keys).with_format("arrow").iter(batch_size=1024):
+            columns = [compute.call_function("list_value_length", [batch[key]]).to_pylist() for key in keys]
+            full_lengths.extend(zip(*columns))
+        lengths = [full_lengths[i] for i in all_indices.tolist()]
 
         num_streams = len(lengths[0])
         batches: list[list[int]] = []
