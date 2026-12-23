@@ -490,6 +490,14 @@ class TestIFEvalGWordCounting(unittest.TestCase):
         )
         self.assertEqual(result.score, 1.0)
 
+    def test_keyword_position_counts_words_not_punctuation(self):
+        checker_id = "keywords:keyword_specific_position"
+        checker = instructions_registry.INSTRUCTION_DICT[checker_id](checker_id)
+        checker.build_description(keyword="wonder", n=2, m=6)
+        self.assertTrue(checker.check_following("One. Here in the second sentence, wonder is the sixth word."))
+        # "wonder" is the fifth word; the comma must not make it the sixth.
+        self.assertFalse(checker.check_following("One. Here in the sentence, wonder is the fifth word."))
+
 
 if __name__ == "__main__":
     unittest.main()

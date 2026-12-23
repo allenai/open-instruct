@@ -2604,7 +2604,8 @@ class KeywordSpecificPositionChecker(Instruction):
         sentences = instructions_util.split_into_sentences(value)
         if len(sentences) < self._n:
             return False
-        words = instructions_util.nltk.word_tokenize(sentences[self._n - 1])
+        # Commas and quotes are separate tokens but not words, so they must not shift the m-th word.
+        words = instructions_util.word_tokens(sentences[self._n - 1])
         if len(words) < self._m:
             return False
         return words[self._m - 1] == self._keyword
