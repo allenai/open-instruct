@@ -120,27 +120,118 @@ def run_tests_against_program_helper_2(func: str, tests: list[str], shared_resul
         partial_undo_reliability_guard()
 
 
-def run_individual_test_helper(func: str, test: str, result_array, index: int, runtimes_array) -> None:
-    """Run a single test and store result in shared array at given index"""
-    # Apply reliability guard in the child process
-    reliability_guard()
+# Runs one (program, test) pair inside a fresh interpreter. The submitted code never
+# shares an interpreter with the process that records the result.
+_ISOLATED_TEST_RUNNER = r"""
+import sys
 
-    try:
-        execution_context = {}
-        execution_context.update({"__builtins__": __builtins__})
+program_path, test_path, status_fd, token_fd = sys.argv[1], sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+sys.path.insert(0, sys.argv[5])
+_os = __import__("os")
+# Read the per-run token before any submitted code runs, then close that pipe.
+_chunks = []
+while True:
+    _chunk = _os.read(token_fd, 64)
+    if not _chunk:
+        break
+    _chunks.append(_chunk)
+_os.close(token_fd)
+_token = b"".join(_chunks)
+with open(program_path, encoding="utf-8") as f:
+    program = f.read()
+with open(test_path, encoding="utf-8") as f:
+    test = f.read()
+
+from open_instruct.code_utils.code_utils import reliability_guard
+
+reliability_guard()
+execution_context = {"__builtins__": __builtins__}
+try:
+    exec(program, execution_context)
+    exec(test, execution_context)
+except BaseException:
+    sys.exit(1)
+# Only reached when the program ran and the test's assertions passed.
+_os.write(status_fd, _token)
+sys.exit(0)
+"""
+
+
+def _run_test_isolated(program: str, test: str, timeout: float) -> tuple[bool, float]:
+    """Run `program` against one `test` in a separate interpreter.
+
+    The test counts as passed only if that interpreter writes the per-run random token
+    it was given at startup to a private pipe and then exits with status 0. Submitted
+    code cannot reach the result by walking frames or reading shared memory of the
+    calling process, and an early exit (SystemExit, os._exit) before the tests finish
+    leaves the pipe empty. Writing a constant byte to every open descriptor does not
+    forge the token.
+    """
+    import tempfile  # noqa: PLC0415
+
+    with tempfile.TemporaryDirectory(prefix="code_utils_") as tmp:
+        program_path = os.path.join(tmp, "program.py")
+        test_path = os.path.join(tmp, "test.py")
+        for path, text in ((program_path, program), (test_path, test)):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        read_fd, write_fd = os.pipe()
+        token_read_fd, token_write_fd = os.pipe()
+        token = os.urandom(16)
+        os.write(token_write_fd, token)
+        os.close(token_write_fd)
+        start = time.time()
         try:
-            exec(func, execution_context)
-            start_time = time.time()
-            exec(test, execution_context)
-            end_time = time.time()
-            result_array[index] = 1
-            runtimes_array[index] = end_time - start_time
-        except Exception:
-            result_array[index] = 0
-            runtimes_array[index] = -1.0
-    finally:
-        # Restore in child process (though it will terminate anyway)
-        partial_undo_reliability_guard()
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-I",
+                    "-c",
+                    _ISOLATED_TEST_RUNNER,
+                    program_path,
+                    test_path,
+                    str(write_fd),
+                    str(token_read_fd),
+                    _REPO_ROOT,
+                ],
+                pass_fds=(write_fd, token_read_fd),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                cwd=tmp,
+            )
+            os.close(write_fd)
+            write_fd = -1
+            os.close(token_read_fd)
+            token_read_fd = -1
+            try:
+                returncode = proc.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                returncode = -1
+            runtime = time.time() - start
+            status = os.read(read_fd, 64)
+        finally:
+            os.close(read_fd)
+            if write_fd != -1:
+                os.close(write_fd)
+            if token_read_fd != -1:
+                os.close(token_read_fd)
+    passed = returncode == 0 and status == token
+    return passed, (runtime if passed else -1.0)
+
+
+def run_individual_test_helper(
+    func: str, test: str, result_array, index: int, runtimes_array, timeout: float = 1.0
+) -> None:
+    """Run a single test and store result in shared array at given index"""
+    passed, runtime = _run_test_isolated(func, test, timeout=timeout)
+    result_array[index] = 1 if passed else 0
+    runtimes_array[index] = runtime
+
+
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 def get_successful_tests_fast(
@@ -178,7 +269,8 @@ def get_successful_tests_fast(
     # Run each test in its own process
     for idx, test in enumerate(tests):
         p = multiprocessing.Process(
-            target=run_individual_test_helper, args=(program, test, shared_test_results, idx, shared_runtimes)
+            target=run_individual_test_helper,
+            args=(program, test, shared_test_results, idx, shared_runtimes, max_execution_time),
         )
         p.start()
         p.join(timeout=max_execution_time)
