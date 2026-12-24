@@ -338,6 +338,13 @@ class TestIFEvalGJsonFormatDeepNesting(unittest.TestCase):
         self.assertEqual(verifier([], '{"a": [1, 2]}', {"func_name": "validate_json_format"}).score, 1.0)
         self.assertEqual(verifier([], "not JSON", {"func_name": "validate_json_format"}).score, 0.0)
 
+    def test_legacy_verifier_does_not_mutate_shared_label_dict(self):
+        verifier = ground_truth_utils.IFEvalVerifierOld()
+        shared_label = {"func_name": "validate_json_format", "unused_none": None}
+        self.assertEqual(verifier([], '{"a": [1, 2]}', shared_label).score, 1.0)
+        self.assertEqual(verifier([], '{"a": [1, 2]}', shared_label).score, 1.0)
+        self.assertEqual(shared_label, {"func_name": "validate_json_format", "unused_none": None})
+
 
 class TestIFEvalGDegenerateConstraints(unittest.TestCase):
     """Regression tests for constraints that rewarded degenerate answers (marin-community/marin#10320).
