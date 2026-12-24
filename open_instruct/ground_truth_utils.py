@@ -412,10 +412,10 @@ class IFEvalVerifierOld(VerifierFunction):
         if "func_name" not in constraint:
             logger.warning("Constraint missing 'func_name': %s", constraint)
             return VerificationResult(score=0.0)
-        func_name = constraint.pop("func_name")
+        func_name = constraint["func_name"]
         func = IF_FUNCTIONS_MAP[func_name]
-        non_none_args = {k: v for k, v in constraint.items() if v is not None}
-        if not constraint:
+        non_none_args = {k: v for k, v in constraint.items() if k != "func_name" and v is not None}
+        if not non_none_args:
             return VerificationResult(score=float(func(answer)))
         return VerificationResult(score=float(func(answer, **non_none_args)))
 
