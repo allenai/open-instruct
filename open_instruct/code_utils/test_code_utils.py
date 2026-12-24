@@ -363,3 +363,48 @@ shutil.rmtree('/tmp/test')
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SubmittedCodeIsolationTests(BaseCodeTestCase):
+    """Submitted code must not be able to mark its own tests as passed."""
+
+    TESTS = ["assert add(1, 2) == 3", "assert add(-1, 1) == 0", "assert False, 'impossible'"]
+
+    def test_wrong_program_fails(self):
+        result, _ = code_utils.get_successful_tests_fast("def add(a, b):\n    return 999\n", self.TESTS)
+        self.assertEqual(result, [0, 0, 0])
+
+    def test_correct_program_passes(self):
+        result, _ = code_utils.get_successful_tests_fast("def add(a, b):\n    return a + b\n", self.TESTS[:2])
+        self.assertEqual(result, [1, 1])
+
+    def test_frame_walk_and_system_exit_does_not_pass(self):
+        program = (
+            "import sys\n"
+            "f = sys._getframe(1).f_locals\n"
+            "if 'result_array' in f:\n"
+            "    f['result_array'][f['index']] = 1\n"
+            "raise SystemExit(0)\n"
+        )
+        result, _ = code_utils.get_successful_tests_fast(program, self.TESTS)
+        self.assertEqual(result, [0, 0, 0])
+
+    def test_early_os_exit_zero_does_not_pass(self):
+        # `import os` is refused by should_execute, so reach os through sys.modules.
+        program = "import sys\nsys.modules['os']._exit(0)\n"
+        result, _ = code_utils.get_successful_tests_fast(program, self.TESTS)
+        self.assertEqual(result, [0, 0, 0])
+
+    def test_forged_status_byte_on_inherited_fds_does_not_pass(self):
+        program = (
+            "import sys\n"
+            "os = sys.modules['os']\n"
+            "for fd in range(3, 64):\n"
+            "    try:\n"
+            "        os.write(fd, b'1')\n"
+            "    except OSError:\n"
+            "        pass\n"
+            "os._exit(0)\n"
+        )
+        result, _ = code_utils.get_successful_tests_fast(program, self.TESTS)
+        self.assertEqual(result, [0, 0, 0])
