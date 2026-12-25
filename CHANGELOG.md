@@ -156,6 +156,7 @@ All notable changes to this project will be documented in this file.
 - Add `--use_cpu_adam` to GRPO to use DeepSpeed's `DeepSpeedCPUAdam` instead of `torch.optim.AdamW`. It requires a DeepSpeed stage and `--deepspeed_offload_optimizer` (the config is rejected otherwise, since `DeepSpeedCPUAdam` only steps CPU parameters), and `--deepspeed_offload_param` now requires `--deepspeed_stage 3` (https://github.com/allenai/open-instruct/pull/1654).
 
 ### Fixed
+- Parse string choices in RLVR-IFeval so that sharing a single character with an option no longer earns a reward (https://github.com/allenai/open-instruct/pull/2414).
 - Forward `miles.custom_rm_path` and `miles.use_rollout_routing_replay` through MILES native argument validation (`constraints.NATIVE_VALIDATION_OPTIONS`), verify native-validation forwarding during CPU planning (`RunConfig.plan()`), and document `miles.custom_rm_path` in MILES grading and run-control docs (https://github.com/allenai/open-instruct/pull/2401).
 - Fix silent routed-expert weight corruption during TP2 MILES policy updates with Core compatibility disabled (https://github.com/allenai/open-instruct/pull/2335).
 - Preload a shim into the MILES sgl-router process that ignores its 30 s `TCP_USER_TIMEOUT`, which reset healthy in-flight `/generate` calls after a lost keepalive probe and failed whole groups with router 500s (https://github.com/allenai/open-instruct/pull/2311).
