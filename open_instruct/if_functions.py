@@ -358,7 +358,10 @@ def validate_title(text: str) -> bool:
 
 
 # Choose: From Answer with one of the following options: {options}
-def validate_choice(text: str, options: list) -> bool:
+def validate_choice(text: str, options: list[str] | str) -> bool:
+    if isinstance(options, str):
+        # RLVR-IFeval stores choices as a single string, e.g. "yes/no/maybe" or "I know or I don't know".
+        options = [choice.strip() for choice in re.split(r"[,/]|\s+or\s+", options) if choice.strip()]
     # substring matching yields false positives (e.g. option "A" matches "Apple"); if this
     # is a problem, switch to a regex, e.g. re.search(rf"(?<!\w){re.escape(str(option))}(?!\w)", text).
     return any(option in text for option in options)
