@@ -1,0 +1,145 @@
+# Production Olmo 3.5 Small v8 multimodal SFT on v4 8x8x8 (128 hosts, 512 chips):
+# v8 TPU Hero MT step 14105 + s2v5 (85 sources: 73% v4fix core + 27% decontaminated STEM/think,
+# Screenshot MC, Medical, Spatial; 3.0B image dose, 48,192 image rows + 129,216 C18 text rows = 11,088 steps),
+# data2 x FSDP8 x EP32.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../olmo35-small-mm-sft-8x8x8
+nameSuffix: -v8-v5
+configMapGenerator:
+- name: olmo35-small-mm-sft-env
+  behavior: merge
+  literals:
+  - RUN_NAME=CHANGE_ME
+  - LOAD_PARAMETERS_PATH=gs://ai2-olmo-dev/olmo-3p5-maxtext/runs/olmo35-small-v8-mt256k-a3-emofixf-r9text-v4-8x8x48-hero/checkpoints/14105/items
+  - CONFIG=/deps/src/maxtext/configs/olmo/olmo35_small_v8_mm_sft_64k.yml
+  - OLMO_MM_CONFIG=/deps/src/maxtext/configs/olmo/olmo_mm/olmo35_small_mmsft_images_s2v5_3p0b.json
+  - OLMO_MM_TEXT_NPZ_DIR=gs://ai2-olmo-dev/post-training/data/h269-streams/c18/steps
+  - OLMO_MM_TEXT_ROWS=129216
+  - OLMO_MM_IMAGE_ROWS=48192
+  - OLMO_MM_SCHEDULE_STEPS=11088
+  - STEPS=11088
+  - CHECKPOINT_PERIOD=1000
+  - SHARD_ARGS=ici_data_parallelism=2 ici_fsdp_parallelism=8 ici_expert_parallelism=32 per_device_batch_size=0.03125
+  - TRAIN_ARGS=learning_rate=1.8e-4 warmup_steps_fraction=0.029942279942279942 wsd_decay_steps_fraction=0.9700577200577201 learning_rate_schedule_steps=11088 remat_policy=full skip_guard=true skip_guard_cap_counts_spikes=false skip_guard_max_skips=111 abort_on_nan_loss=false abort_on_inf_loss=false olmo_mm_text_replay_eos_mask=true olmo_vit_balance_crops=false log_nonfinite_probe=true
+  - EXTRA_ARGS=log_period=1 jax_cache_dir=gs://ai2-olmo-dev/post-training/jax_cache enable_single_replica_ckpt_restoring=false checkpoint_storage_use_ocdbt=true checkpoint_storage_use_zarr3=true save_checkpoint_on_completion=true
+patches:
+- target:
+    kind: JobSet
+    name: olmo35-small-mm-sft
+  patch: |
+    - op: replace
+      path: /spec/failurePolicy/maxRestarts
+      value: 3
+    - op: replace
+      path: /spec/replicatedJobs/0/template/spec/template/spec/containers/0/envFrom/0/configMapRef/name
+      value: olmo35-small-mm-sft-env-v8-v5
+    - op: replace
+      path: /spec/replicatedJobs/0/template/spec/template/spec/volumes/0/configMap/name
+      value: olmo35-small-mm-sft-launcher-v8-v5
+    - op: add
+      path: /spec/replicatedJobs/0/template/spec/template/spec/containers/0/volumeMounts/-
+      value:
+        name: weka-mmsft-v4-data
+        mountPath: /weka/oe-training-default/jasonr/mmsft-v4-data
+        readOnly: true
+    - op: add
+      path: /spec/replicatedJobs/0/template/spec/template/spec/containers/0/volumeMounts/-
+      value:
+        name: weka-pixmo-points-v2
+        mountPath: /weka/oe-training-default/chrisc/pixmo-points-with-masks-v17
+        readOnly: true
+    - op: add
+      path: /spec/replicatedJobs/0/template/spec/template/spec/containers/0/volumeMounts/-
+      value:
+        name: weka-textocr-tars
+        mountPath: /weka/oe-training-default/oe-encoder/textocr_v6_tars
+        readOnly: true
+    - op: add
+      path: /spec/replicatedJobs/0/template/spec/template/spec/containers/0/volumeMounts/-
+      value:
+        name: weka-jasonr-ocr
+        mountPath: /weka/oe-training-default/jasonr/dataset/ocr
+        readOnly: true
+    - op: add
+      path: /spec/replicatedJobs/0/template/spec/template/spec/containers/0/volumeMounts/-
+      value:
+        name: weka-nemotron-vl
+        mountPath: /weka/oe-training-default/jasonr/nemotron-vl
+        readOnly: true
+    - op: add
+      path: /spec/replicatedJobs/0/template/spec/template/spec/containers/0/volumeMounts/-
+      value:
+        name: weka-v5-data
+        mountPath: /weka/oe-training-default/rustin/mmsft/v5_data
+        readOnly: true
+    - op: add
+      path: /spec/replicatedJobs/0/template/spec/template/spec/volumes/-
+      value:
+        name: weka-mmsft-v4-data
+        csi:
+          driver: gcsfuse.csi.storage.gke.io
+          readOnly: true
+          volumeAttributes:
+            bucketName: midtraining-data
+            mountOptions: only-dir=weka/oe-training-default/jasonr/mmsft-v4-data,implicit-dirs,metadata-cache:ttl-secs:-1,metadata-cache:stat-cache-max-size-mb:-1,metadata-cache:type-cache-max-size-mb:-1,file-system:kernel-list-cache-ttl-secs:-1
+            hostNetworkPodKSA: "true"
+    - op: add
+      path: /spec/replicatedJobs/0/template/spec/template/spec/volumes/-
+      value:
+        name: weka-pixmo-points-v2
+        csi:
+          driver: gcsfuse.csi.storage.gke.io
+          readOnly: true
+          volumeAttributes:
+            bucketName: midtraining-data
+            mountOptions: only-dir=weka/oe-training-default/chrisc/pixmo-points-with-masks-v17,implicit-dirs,metadata-cache:ttl-secs:-1,metadata-cache:stat-cache-max-size-mb:-1,metadata-cache:type-cache-max-size-mb:-1,file-system:kernel-list-cache-ttl-secs:-1
+            hostNetworkPodKSA: "true"
+    - op: add
+      path: /spec/replicatedJobs/0/template/spec/template/spec/volumes/-
+      value:
+        name: weka-textocr-tars
+        csi:
+          driver: gcsfuse.csi.storage.gke.io
+          readOnly: true
+          volumeAttributes:
+            bucketName: midtraining-data
+            mountOptions: only-dir=weka/oe-training-default/oe-encoder/textocr_v6_tars,implicit-dirs,metadata-cache:ttl-secs:-1,metadata-cache:stat-cache-max-size-mb:-1,metadata-cache:type-cache-max-size-mb:-1,file-system:kernel-list-cache-ttl-secs:-1
+            hostNetworkPodKSA: "true"
+    - op: add
+      path: /spec/replicatedJobs/0/template/spec/template/spec/volumes/-
+      value:
+        name: weka-jasonr-ocr
+        csi:
+          driver: gcsfuse.csi.storage.gke.io
+          readOnly: true
+          volumeAttributes:
+            bucketName: midtraining-data
+            mountOptions: only-dir=weka/oe-training-default/jasonr/dataset/ocr,implicit-dirs,metadata-cache:ttl-secs:-1,metadata-cache:stat-cache-max-size-mb:-1,metadata-cache:type-cache-max-size-mb:-1,file-system:kernel-list-cache-ttl-secs:-1
+            hostNetworkPodKSA: "true"
+    - op: add
+      path: /spec/replicatedJobs/0/template/spec/template/spec/volumes/-
+      value:
+        name: weka-nemotron-vl
+        csi:
+          driver: gcsfuse.csi.storage.gke.io
+          readOnly: true
+          volumeAttributes:
+            bucketName: midtraining-data
+            mountOptions: only-dir=weka/oe-training-default/jasonr/nemotron-vl,implicit-dirs,metadata-cache:ttl-secs:-1,metadata-cache:stat-cache-max-size-mb:-1,metadata-cache:type-cache-max-size-mb:-1,file-system:kernel-list-cache-ttl-secs:-1
+            hostNetworkPodKSA: "true"
+    - op: add
+      path: /spec/replicatedJobs/0/template/spec/template/spec/volumes/-
+      value:
+        name: weka-v5-data
+        csi:
+          driver: gcsfuse.csi.storage.gke.io
+          readOnly: true
+          volumeAttributes:
+            bucketName: midtraining-data
+            mountOptions: only-dir=weka/oe-training-default/rustin/mmsft/v5_data,implicit-dirs,metadata-cache:ttl-secs:-1,metadata-cache:stat-cache-max-size-mb:-1,metadata-cache:type-cache-max-size-mb:-1,file-system:kernel-list-cache-ttl-secs:-1
+            hostNetworkPodKSA: "true"
+images:
+- name: us-docker.pkg.dev/ai2-olmo/olmo/maxtext
+  newTag: 6accc7d721163b9dcbed92f521a72748d6256026-olmocore-9772e6e51
