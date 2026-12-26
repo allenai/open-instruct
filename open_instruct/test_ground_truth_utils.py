@@ -21,6 +21,7 @@ from open_instruct.ground_truth_utils import (
     LMJudgeVerifierConfig,
     PuzzleMatcherVerifier,
     RewardConfig,
+    VerificationResult,
     cleanup_all_llm_judge_clients,
 )
 from open_instruct.IFEvalG import instructions_registry
@@ -279,7 +280,9 @@ class TestRewardConfigNonAdditiveFormatGate(unittest.TestCase):
             tool_calleds=[False] * n,
             rollout_states=None,
         )
-        verifier_mock = AsyncMock(return_value=([10.0] * n, [{} for _ in range(n)]))
+        verifier_mock = AsyncMock(
+            return_value=([10.0] * n, [{} for _ in range(n)], [10.0] * n, [{} for _ in range(n)])
+        )
         with patch.object(ground_truth_utils, "apply_verifiable_reward", new=verifier_mock):
             scores, _ = asyncio.run(
                 reward_fn(
@@ -493,3 +496,63 @@ class TestIFEvalGWordCounting(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _ScoreVerifier:
+    """Minimal verifier double: returns a fixed score per prediction, with a name and a weight."""
+
+    def __init__(self, name, weight, scores):
+        self.name = name
+        self.weight = weight
+        self._scores = scores
+
+    async def async_call(self, tokenized_prediction, prediction, label, query=None, rollout_state=None):
+        return VerificationResult(score=self._scores[prediction])
+
+
+class TestCorrectRateCountsFullCreditOnly(unittest.TestCase):
+    """`objective/*_correct_rate` counts full credit only, matching `eval/pass_at_k`, not any positive reward."""
+
+    def _metrics(self, verifiers, predictions, datasets, verification_reward=10.0):
+        reward_fn = RewardConfig(
+            verification_reward=verification_reward, verifier_functions={v.name: v for v in verifiers}
+        ).build()
+        n = len(predictions)
+        infos = SimpleNamespace(
+            timeouts=[False] * n,
+            tool_errors=[False] * n,
+            tool_outputs=[[] for _ in range(n)],
+            tool_calleds=[False] * n,
+            rollout_states=None,
+        )
+        _, metrics = asyncio.run(
+            reward_fn(
+                responses=[[] for _ in range(n)],
+                decoded_responses=predictions,
+                ground_truths=["gt"] * n,
+                datasets=datasets,
+                finish_reasons=["stop"] * n,
+                infos=infos,
+            )
+        )
+        return metrics
+
+    def test_partial_credit_is_not_correct(self):
+        # Scores 0.1 (partial), 1.0 (full) and 0.0 give rewards 1.0, 10.0, 0.0: one of three is correct.
+        verifier = _ScoreVerifier("partial", 1.0, {"part": 0.1, "full": 1.0, "wrong": 0.0})
+        metrics = self._metrics([verifier], ["part", "full", "wrong"], ["partial"] * 3)
+        self.assertAlmostEqual(metrics["objective/verifiable_correct_rate"], 1 / 3)
+        self.assertAlmostEqual(metrics["objective/partial_correct_rate"], 1 / 3)
+
+    def test_weighted_full_credit_is_correct(self):
+        # A verifier with weight 0.5 gives full credit 5.0, not verification_reward; that still counts.
+        verifier = _ScoreVerifier("half", 0.5, {"full": 1.0, "part": 0.5})
+        metrics = self._metrics([verifier], ["full", "part"], ["half"] * 2)
+        self.assertAlmostEqual(metrics["objective/verifiable_correct_rate"], 1 / 2)
+        self.assertAlmostEqual(metrics["objective/half_correct_rate"], 1 / 2)
+
+    def test_full_credit_rate_helper(self):
+        self.assertAlmostEqual(ground_truth_utils.full_credit_rate([1.0, 10.0, 0.0], [10.0, 10.0, 10.0]), 1 / 3)
+        # No applicable verifier (max 0) is never counted as correct.
+        self.assertEqual(ground_truth_utils.full_credit_rate([0.0], [0.0]), 0.0)
+        self.assertEqual(ground_truth_utils.full_credit_rate([], []), 0.0)

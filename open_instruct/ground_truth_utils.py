@@ -17,7 +17,7 @@ import string
 import weakref
 from abc import ABC, abstractmethod
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
@@ -1304,7 +1304,14 @@ async def apply_verifiable_reward(
     reward_mult: float = 1.0,
     queries: list[str] | None = None,
     rollout_states: list[dict | None] | None = None,
+    return_max_rewards: bool = False,
 ):
+    """Apply the verifiers to each response.
+
+    Returns the weighted reward per response and per verifier. With ``return_max_rewards``, also returns
+    the reward each response and each verifier would get with full credit (score 1.0), so callers can
+    tell a fully correct answer from partial credit.
+    """
     if queries is None:
         queries = [None] * len(responses)
     if rollout_states is None:
@@ -1344,6 +1351,8 @@ async def apply_verifiable_reward(
 
     response_rewards = [0] * len(responses)
     response_per_func_rewards = [{} for _ in range(len(responses))]
+    response_max_rewards = [0] * len(responses)
+    response_per_func_max_rewards = [{} for _ in range(len(responses))]
 
     for result, metadata in zip(reward_results, task_metadata):
         response_idx = metadata["response_idx"]
@@ -1352,13 +1361,34 @@ async def apply_verifiable_reward(
 
         score = result.score if hasattr(result, "score") else result
         weighted_reward = reward_mult * score * reward_weight
+        max_reward = reward_mult * reward_weight
 
         response_rewards[response_idx] += weighted_reward
         response_per_func_rewards[response_idx][dataset] = (
             response_per_func_rewards[response_idx].get(dataset, 0) + weighted_reward
         )
+        response_max_rewards[response_idx] += max_reward
+        response_per_func_max_rewards[response_idx][dataset] = (
+            response_per_func_max_rewards[response_idx].get(dataset, 0) + max_reward
+        )
 
+    if return_max_rewards:
+        return response_rewards, response_per_func_rewards, response_max_rewards, response_per_func_max_rewards
     return response_rewards, response_per_func_rewards
+
+
+def full_credit_rate(rewards: Sequence[float], max_rewards: Sequence[float], tol: float = 1e-8) -> float:
+    """Fraction of responses that received full verifier credit.
+
+    A response counts as correct only when its reward reaches the reward it would get with full credit,
+    the same rule ``eval/pass_at_k`` uses. Partial credit (e.g. a format-only or partially matching answer)
+    and responses with no applicable verifier do not count.
+    """
+    r = np.asarray(rewards, dtype=float)
+    m = np.asarray(max_rewards, dtype=float)
+    if r.size == 0:
+        return 0.0
+    return float(((m > 0) & (r >= m - tol)).mean())
 
 
 @dataclasses.dataclass
@@ -1418,7 +1448,12 @@ class RewardConfig:
                 metrics["val/format_scores"] = np.array(format_scores).mean()
 
             if self.apply_verifiable_reward:
-                verifiable_rewards, per_func_rewards = await apply_verifiable_reward(
+                (
+                    verifiable_rewards,
+                    per_func_rewards,
+                    verifiable_max_rewards,
+                    per_func_max_rewards,
+                ) = await apply_verifiable_reward(
                     self.verifier_functions,
                     responses,
                     decoded_responses,
@@ -1427,6 +1462,7 @@ class RewardConfig:
                     reward_mult=self.verification_reward,
                     queries=queries,
                     rollout_states=rollout_states,
+                    return_max_rewards=True,
                 )
                 if len(verifiable_rewards) != len(scores):
                     raise ValueError(f"{len(verifiable_rewards)=} != {len(scores)=}")
@@ -1452,15 +1488,19 @@ class RewardConfig:
 
                 np_verifiable_rewards = np.array(verifiable_rewards)
                 metrics["objective/verifiable_reward"] = np_verifiable_rewards.mean()
-                metrics["objective/verifiable_correct_rate"] = (np_verifiable_rewards > 0.0).mean()
+                metrics["objective/verifiable_correct_rate"] = full_credit_rate(
+                    verifiable_rewards, verifiable_max_rewards
+                )
                 per_func_lists: dict[str, list] = defaultdict(list)
-                for reward_dict in per_func_rewards:
+                per_func_max_lists: dict[str, list] = defaultdict(list)
+                for reward_dict, max_dict in zip(per_func_rewards, per_func_max_rewards):
                     for key, value in reward_dict.items():
                         per_func_lists[key].append(value)
+                        per_func_max_lists[key].append(max_dict[key])
                 for key, value in per_func_lists.items():
                     np_value = np.array(value)
                     metrics[f"objective/{key}_reward"] = np_value.mean()
-                    metrics[f"objective/{key}_correct_rate"] = (np_value > 0.0).mean()
+                    metrics[f"objective/{key}_correct_rate"] = full_credit_rate(value, per_func_max_lists[key])
 
             if self.non_stop_penalty:
                 assert len(finish_reasons) == len(scores)
