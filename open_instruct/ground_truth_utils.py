@@ -1451,8 +1451,10 @@ class RewardConfig:
                             scores[i] = raw_score
 
                 np_verifiable_rewards = np.array(verifiable_rewards)
+                # "correct" means full verification credit (not any nonzero/partial reward).
+                full_credit = self.verification_reward - 1e-6
                 metrics["objective/verifiable_reward"] = np_verifiable_rewards.mean()
-                metrics["objective/verifiable_correct_rate"] = (np_verifiable_rewards > 0.0).mean()
+                metrics["objective/verifiable_correct_rate"] = (np_verifiable_rewards >= full_credit).mean()
                 per_func_lists: dict[str, list] = defaultdict(list)
                 for reward_dict in per_func_rewards:
                     for key, value in reward_dict.items():
@@ -1460,7 +1462,7 @@ class RewardConfig:
                 for key, value in per_func_lists.items():
                     np_value = np.array(value)
                     metrics[f"objective/{key}_reward"] = np_value.mean()
-                    metrics[f"objective/{key}_correct_rate"] = (np_value > 0.0).mean()
+                    metrics[f"objective/{key}_correct_rate"] = (np_value >= full_credit).mean()
 
             if self.non_stop_penalty:
                 assert len(finish_reasons) == len(scores)
