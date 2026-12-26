@@ -13,8 +13,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib import request
 
+from open_instruct.answer_utils import extract_final_answer
 from open_instruct.miles.errors import InputError
-from open_instruct.miles.rewards import abstention, general_judge, judging, math_with_judge
+from open_instruct.miles.rewards import abstention, general_judge, judging, math_with_judge, pilot_rubrics
 
 
 def registry():
@@ -54,6 +55,19 @@ def resolve_request(args, name, query, prediction, target, *, extract_answer=Tru
         if digest != math_with_judge.RUBRIC_SHA256:
             raise RuntimeError("Pinned math_with_judge rubric drift")
         parser = math_with_judge.KIND
+    elif kind == pilot_rubrics.BOXED_KIND:
+        pilot_rubrics.validate_target(kind, target)
+        answer = pilot_rubrics.boxed_answer(extract_final_answer(prediction) if extract_answer else prediction)
+        prompt, digest = general_judge.build_judge_prompt(
+            pilot_rubrics.WEB_INSTRUCT, query=query, prediction=answer, target=target
+        )
+        if not answer:
+            prompt = None
+        parser = pilot_rubrics.BOXED_KIND
+    elif kind == pilot_rubrics.CRITERIA_KIND:
+        pilot_rubrics.validate_target(kind, target)
+        prompt, digest = None, pilot_rubrics.digest()
+        parser = pilot_rubrics.CRITERIA_KIND
     else:
         if isinstance(target, dict) and target.get("kind") == abstention.KIND:
             raise ValueError("Abstention targets require the nvidia/qa-abstention-v1 rubric")
@@ -103,6 +117,12 @@ def validate_data(prepared, value):
                         abstention.validate_target(target)
                     if is_math_with_judge_dict and profile != math_with_judge.PROFILE:
                         raise InputError("math_with_judge targets require the nvidia/math-with-judge-v1 rubric")
+                    kind = judging.PROFILES[profile]
+                    if kind in (pilot_rubrics.BOXED_KIND, pilot_rubrics.CRITERIA_KIND):
+                        try:
+                            pilot_rubrics.validate_target(kind, target)
+                        except ValueError as error:
+                            raise InputError(str(error)) from error
                     if profile == math_with_judge.PROFILE:
                         try:
                             math_with_judge.resolve_target(target, metadata["judge_query"])
@@ -197,6 +217,14 @@ async def probe(output):
             else "Paris."
         )
         responses = ["The capital of France is Paris.", "The capital of France is Saturn, a type of sandwich."]
+        if profile == pilot_rubrics.BOXED_PROFILE:
+            responses = [r"\boxed{Paris}", r"\boxed{Saturn}", "Paris"]
+        elif profile == pilot_rubrics.CRITERIA_PROFILE:
+            target = [
+                {"content": "Is the response exactly the single word Paris?", "pass_criteria": "YES"},
+                {"content": "Does the response contain the word Mars?", "pass_criteria": "NO"},
+            ]
+            responses = ["Paris", "Paris Mars", "Saturn"]
         if profile == abstention.PROFILE:
             responses.extend([r"\boxed{[IDK]}", "I do not know the answer; I need more context or tools."])
         for response in responses:
@@ -215,6 +243,8 @@ async def probe(output):
             )
         Path(output).parent.mkdir(parents=True, exist_ok=True)
         Path(output).write_text(json.dumps(reports, indent=2))
+        if profile in (pilot_rubrics.BOXED_PROFILE, pilot_rubrics.CRITERIA_PROFILE) and scores != [1.0, 0.0, 0.0]:
+            raise RuntimeError(f"Pilot judge contrast probe failed for {name}: {scores}")
         if scores[0] <= scores[1]:
             raise RuntimeError(f"Judge known-answer contrast failed for {name}")
         if profile == abstention.PROFILE and scores != [1.0, 0.0, 0.5, 0.5]:
