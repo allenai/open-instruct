@@ -15,6 +15,8 @@ from open_instruct.environments.base import EnvCall, StepResult
 from open_instruct.environments.tools.generic_mcp import GenericMCPTool, GenericMCPToolConfig
 from open_instruct.environments.tools.tools import (
     TOOL_REGISTRY,
+    ContextDevSearchTool,
+    ContextDevSearchToolConfig,
     Crawl4AIBrowseTool,
     Crawl4AIBrowseToolConfig,
     JinaBrowseTool,
@@ -1001,6 +1003,76 @@ class TestYouSearchTool(unittest.TestCase):
         result = self._run(APIResponse(data={"results": {"web": []}}), mock_api_request)
 
         self.assertEqual(result.result, "Query returned no results.")
+
+
+class TestContextDevSearchTool(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, {"CONTEXT_DEV_API_KEY": "test-key"}))
+        self.session = self.enterContext(patch("aiohttp.ClientSession"))
+        self.session.return_value.__aenter__.return_value = MagicMock()
+        self.post = self.session.return_value.__aenter__.return_value.post
+        self.response = self.post.return_value.__aenter__.return_value
+        self.response.status = 200
+        self.response.json = unittest.mock.AsyncMock()
+        self.call = EnvCall(id="", name="search", args={"query": "weather"})
+
+    async def test_config_and_discovery_make_no_requests(self):
+        config = TOOL_REGISTRY["contextdev_search"]()
+        self.assertIsInstance(config, ContextDevSearchToolConfig)
+        tool = config.tool_class(call_name="search")
+        _, definitions = await tool.reset()
+        self.assertEqual(definitions[0]["function"]["parameters"]["required"], ["query"])
+        for query in (" ", None, "x" * 501):
+            result = await tool.step(EnvCall(id="", name="search", args={"query": query}))
+            self.assertTrue(result.metadata["error"])
+        with patch.dict(os.environ, {"CONTEXT_DEV_API_KEY": "  "}), self.assertRaisesRegex(ValueError, "API_KEY"):
+            ContextDevSearchTool(call_name="search")
+        with patch.dict(os.environ, {"CONTEXT_DEV_API_KEY": "a\nb"}), self.assertRaisesRegex(ValueError, "Invalid"):
+            ContextDevSearchTool(call_name="search")
+        for limit in (0, 101, 1.5):
+            with self.assertRaises(ValueError):
+                ContextDevSearchTool(call_name="search", num_results=limit)
+        self.session.assert_not_called()
+
+    async def test_search(self):
+        item = {"title": "Forecast", "description": "Sunny", "url": "https://example.org"}
+        self.response.json.return_value = {"results": [None, item, item]}
+        result = await ContextDevSearchTool(call_name="search", num_results=2).step(self.call)
+        self.assertEqual(result.result, "**Forecast**\nSunny\nSource: https://example.org")
+        self.assertFalse(result.metadata["error"])
+        self.post.assert_called_once_with(
+            "https://api.context.dev/v1/search",
+            headers={"Authorization": "Bearer test-key"},
+            json={"query": "weather", "index": {"id": "web"}, "limit": 2},
+            allow_redirects=False,
+        )
+
+    async def test_numeric_query_and_untitled_result(self):
+        self.response.json.return_value = {"results": [{"description": "Leap year", "url": "https://example.org"}]}
+        call = EnvCall(id="", name="search", args={"query": 2024})
+        result = await ContextDevSearchTool(call_name="search").step(call)
+        self.assertEqual(self.post.call_args.kwargs["json"]["query"], "2024")
+        self.assertEqual(result.result, "**https://example.org**\nLeap year\nSource: https://example.org")
+
+    async def test_http_errors_do_not_retry_or_read_body(self):
+        for status in (307, 401, 429, 503):
+            with self.subTest(status=status):
+                self.response.status = status
+                result = await ContextDevSearchTool(call_name="search").step(self.call)
+                self.assertIn(str(status), result.metadata["error"])
+                self.post.assert_called_once()
+                self.post.reset_mock()
+        self.response.json.assert_not_awaited()
+
+    async def test_bad_responses_and_timeout(self):
+        tool = ContextDevSearchTool(call_name="search")
+        self.response.json.side_effect = [{"results": []}, {"results": None}, ValueError("test-key"), TimeoutError()]
+        for expected in ("no results", "Malformed", "Malformed", "Timeout"):
+            result = await tool.step(self.call)
+            self.assertIn(expected, result.metadata["error"])
+            self.assertNotIn("test-key", result.result)
+            self.assertEqual(result.metadata["timeout"], expected == "Timeout")
+        self.assertEqual(self.post.call_count, 4)
 
 
 class TestCrawl4AIBrowseToolInit(unittest.TestCase):

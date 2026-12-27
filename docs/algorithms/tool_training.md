@@ -61,6 +61,16 @@ The key implementation idea is that you configure the rollout from the script la
 - **Usage costs:** keyed requests are billed per You.com's pricing. See [you.com/platform](https://you.com/platform?utm_source=allenai-open-instruct&utm_medium=oss_integration&utm_campaign=2026-10-oss-integrations&utm_content=docs) for current rates and credits. Every tool call during rollouts is a billed request.
 - **Attribution:** requests to You.com send `User-Agent: youdotcom-integration/allenai-open-instruct` so You.com can attribute the traffic. The header is set only on requests to You.com, not on other tools' traffic.
 
+### Optional search backend: Context.dev (`contextdev_search`)
+
+Set `CONTEXT_DEV_API_KEY` and pass `--tools contextdev_search` to use [Context.dev web search](https://docs.context.dev/api-reference/web-scraping/search).
+The tool accepts a `query` of up to 500 characters and returns titles, descriptions and source URLs in the same format as `serper_search`.
+Configure `num_results` (1–100, default 5) and `timeout` (seconds, default 10) in the tool config.
+
+The tool fails at initialization if the key is missing. Each valid query during a rollout sends one keyed request.
+Budget for [1 credit per 10 web results](https://docs.context.dev/account/credits).
+Highlights cost an extra credit and are not requested. The tool does not retry, follow redirects or fall back to keyless search.
+
 ## Adding Your Own Tools or Environments
 
 When adding your own tool or environment, there are three potential options:

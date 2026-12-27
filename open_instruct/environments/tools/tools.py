@@ -9,6 +9,8 @@ import urllib.parse
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
+import aiohttp
+
 from open_instruct import logger_utils
 from open_instruct.environments.base import BaseEnvConfig, EnvCall, StepResult
 from open_instruct.environments.examples import CounterEnvConfig, GuessNumberEnvConfig, WordleTextEnvConfig
@@ -471,6 +473,94 @@ class YouSearchToolConfig(BaseEnvConfig):
     """Timeout in seconds for the API request."""
 
 
+class ContextDevSearchTool(Tool):
+    """Search the web with Context.dev. Requires CONTEXT_DEV_API_KEY."""
+
+    config_name = "contextdev_search"
+    description = "Web search via Context.dev"
+    parameters = {
+        "type": "object",
+        "properties": {"query": {"type": "string", "description": "Web search query (up to 500 characters)"}},
+        "required": ["query"],
+    }
+
+    def __init__(self, call_name: str, num_results: int = 5, timeout: int = 10) -> None:
+        self.call_name = call_name
+        self.api_key = os.environ.get("CONTEXT_DEV_API_KEY", "").strip()
+        if not self.api_key:
+            raise ValueError("Missing CONTEXT_DEV_API_KEY environment variable.")
+        if not self.api_key.isprintable():
+            raise ValueError("Invalid CONTEXT_DEV_API_KEY environment variable.")
+        if type(num_results) is not int or not 1 <= num_results <= 100 or timeout <= 0:
+            raise ValueError("contextdev_search requires 1–100 results and a positive timeout.")
+        self.num_results = num_results
+        self.timeout = timeout
+
+    async def step(self, call: EnvCall) -> StepResult:
+        query = (coerce_args(self.parameters, call.args).get("query") or "").strip()
+        if not 1 <= len(query) <= 500:
+            result = StepResult(result="", metadata={"error": "Provide a query of 1–500 characters.", "runtime": 0})
+            log_env_call(self.call_name, query, result)
+            return result
+
+        start = time.monotonic()
+        timed_out = False
+        snippets = []
+        error = ""
+        try:
+            # The shared helper follows redirects and retries; a second POST could incur another charge.
+            async with (
+                aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.timeout)) as session,
+                session.post(
+                    "https://api.context.dev/v1/search",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    json={"query": query, "index": {"id": "web"}, "limit": self.num_results},
+                    allow_redirects=False,
+                ) as response,
+            ):
+                if response.status != 200:
+                    error = f"Context.dev search failed (HTTP {response.status})."
+                else:
+                    data = await response.json()
+                    results = data.get("results") if isinstance(data, dict) else None
+                    if not isinstance(results, list):
+                        raise ValueError("Expected a results list.")
+                    for item in results[: self.num_results]:
+                        if not isinstance(item, dict):
+                            continue
+                        title, snippet, url = (item.get(key) for key in ("title", "description", "url"))
+                        if all(isinstance(s, str) and s.strip() for s in (snippet, url)):
+                            label = title.strip() if isinstance(title, str) else ""
+                            snippets.append(f"**{label or url}**\n{snippet}\nSource: {url}")
+                    if not snippets:
+                        error = "Query returned no results."
+        except TimeoutError:
+            timed_out = True
+            error = f"Timeout after {self.timeout} seconds"
+        except (ValueError, aiohttp.ContentTypeError):
+            error = "Malformed response from Context.dev."
+        except aiohttp.ClientError:
+            error = "Could not reach Context.dev."
+
+        result = StepResult(
+            result=error or "\n\n".join(snippets),
+            metadata={"error": error, "timeout": timed_out, "runtime": time.monotonic() - start},
+        )
+        log_env_call(self.call_name, query, result)
+        return result
+
+
+@dataclass
+class ContextDevSearchToolConfig(BaseEnvConfig):
+    """Configuration for Context.dev web search."""
+
+    tool_class: ClassVar[type[Tool]] = ContextDevSearchTool
+    num_results: int = 5
+    """Number of web results to request (1–100)."""
+    timeout: int = 10
+    """Timeout in seconds for the API request."""
+
+
 def _parse_crawl4ai_response(data: dict, include_html: bool, max_content_length: int | None) -> tuple[str, str]:
     """Parse Crawl4AI API response and extract content.
 
@@ -758,6 +848,7 @@ TOOL_REGISTRY: dict[str, type[BaseEnvConfig]] = {
     S2SearchToolConfig.tool_class.config_name: S2SearchToolConfig,
     SerperSearchToolConfig.tool_class.config_name: SerperSearchToolConfig,
     YouSearchToolConfig.tool_class.config_name: YouSearchToolConfig,
+    ContextDevSearchToolConfig.tool_class.config_name: ContextDevSearchToolConfig,
     Crawl4AIBrowseToolConfig.tool_class.config_name: Crawl4AIBrowseToolConfig,
     DrAgentMCPToolConfig.tool_class.config_name: DrAgentMCPToolConfig,
     GenericMCPToolConfig.tool_class.config_name: GenericMCPToolConfig,
