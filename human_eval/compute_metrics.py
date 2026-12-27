@@ -66,29 +66,31 @@ def get_comparison_results(records, target_model_a, target_model_b):
             comparison_results[instance_id] = []
 
         if record.preference == "a-is-better":
-            comparison_results[instance_id].append(f"{model_a} is clearly better")
+            comparison_results[instance_id].append((model_a, "clearly"))
         elif record.preference == "a-is-slightly-better":
-            comparison_results[instance_id].append(f"{model_a} is slightly better")
+            comparison_results[instance_id].append((model_a, "slightly"))
         elif record.preference == "b-is-better":
-            comparison_results[instance_id].append(f"{model_b} is clearly better")
+            comparison_results[instance_id].append((model_b, "clearly"))
         elif record.preference == "b-is-slightly-better":
-            comparison_results[instance_id].append(f"{model_b} is slightly better")
+            comparison_results[instance_id].append((model_b, "slightly"))
         elif record.preference == "tie":
-            comparison_results[instance_id].append("tie")
+            comparison_results[instance_id].append((None, None))
         else:
             print("-------------------------------------")
             print("Unknown preference value.")
             print(record)
 
-    # thre can be multiple annotations for each instance; use the first comparison result for each instance
-    earlies_comparison_results = [results[0] for _, results in comparison_results.items()]
-    model_wins_counter = Counter(earlies_comparison_results)
+    # Count the first annotation per instance. Keep model identity separate from display labels.
+    first_comparisons = [results[0] for results in comparison_results.values()]
+    model_wins_counter = Counter(first_comparisons)
     model_wins_rates = {
-        result: count / len(earlies_comparison_results) for result, count in model_wins_counter.items()
+        ("tie" if winner is None else f"{winner} is {strength} better"): count / len(first_comparisons)
+        for (winner, strength), count in model_wins_counter.items()
     }
-    # merge the clearly better and slightly better results
-    model_wins_rates[f"{target_model_a}_wins"] = sum([v for k, v in model_wins_rates.items() if target_model_a in k])
-    model_wins_rates[f"{target_model_b}_wins"] = sum([v for k, v in model_wins_rates.items() if target_model_b in k])
+    for model in (target_model_a, target_model_b):
+        model_wins_rates[f"{model}_wins"] = sum(
+            count / len(first_comparisons) for (winner, _), count in model_wins_counter.items() if winner == model
+        )
 
     # count how many instances get multiple annotations
     instances_with_multiple_annotations = [
@@ -103,23 +105,12 @@ def get_comparison_results(records, target_model_a, target_model_b):
         agreed_comparison = 0
         relexed_agreed_comparison = 0
         for instance_id in instances_with_multiple_annotations:
-            simplified_comparisons = []
-            for comparison_result in comparison_results[instance_id]:
-                if comparison_result == "tie":
-                    simplified_comparisons.append("tie")
-                elif target_model_a in comparison_result:
-                    simplified_comparisons.append(target_model_a)
-                elif target_model_b in comparison_result:
-                    simplified_comparisons.append(target_model_b)
-                else:
-                    print("Unknown comparison result.")
-                    print(comparison_result)
-            if len(set(simplified_comparisons[:2])) == 1:
+            (first_winner, _), (second_winner, _) = comparison_results[instance_id][:2]
+            if first_winner == second_winner:
                 agreed_comparison += 1
                 relexed_agreed_comparison += 1
-            else:
-                if "tie" in simplified_comparisons[:2]:
-                    relexed_agreed_comparison += 0.5
+            elif first_winner is None or second_winner is None:
+                relexed_agreed_comparison += 0.5
         agreement_results["comparison_agreement"] = agreed_comparison / len(instances_with_multiple_annotations)
         agreement_results["relexed_comparison_agreement"] = relexed_agreed_comparison / len(
             instances_with_multiple_annotations
@@ -163,7 +154,7 @@ if __name__ == "__main__":
                 print("duplicate record for instance {} by evaluator {}".format(instance_index, record["evaluator"]))
         instance_records[instance_index] = new_records
     deduplicated_records = []
-    for instance_index, records in instance_records.items():
+    for records in instance_records.values():
         for record in records:
             deduplicated_records.append(record)
 
