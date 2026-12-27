@@ -151,6 +151,57 @@ def _make_result_and_batch(scores: list[float], finish_reasons: list[str]):
     return result, batch
 
 
+class TestPromptResampling(unittest.TestCase):
+    @parameterized.parameterized.expand(
+        [
+            ("partial_credit", [10.0, 10.0, 5.0, 5.0], 0.5),
+            ("non_stop_penalty", [10.0, 10.0, 10.0, -10.0], 0.75),
+            ("binary", [10.0, 10.0, 10.0, 0.0], 0.75),
+            ("roundoff", [10.0, 10.0, 10.0 - 1e-9, 0.0], 0.75),
+        ]
+    )
+    def test_resampling_uses_fraction_of_full_scores(self, _name, scores, expected_rate):
+        result, _ = _make_result_and_batch(scores, ["stop"] * len(scores))
+        result.index = 0
+        result.reward_scores = scores.copy()
+        result.token_statistics = data_types.TokenStatistics(1, len(scores), 1.0)
+        dataset = Dataset.from_dict(
+            {
+                data_loader.INPUT_IDS_PROMPT_KEY: [[1]],
+                data_loader.GROUND_TRUTHS_KEY: ["New York"],
+                data_loader.VERIFIER_SOURCE_KEY: ["string_f1"],
+                data_loader.RAW_PROMPT_KEY: ["City?"],
+            }
+        )
+        loader = mock.Mock()
+        group = data_loader.process_group(
+            result=result,
+            generation_config=mock.Mock(n=len(scores)),
+            tokenizer=mock.Mock(),
+            dataset=dataset,
+            max_possible_score=10.0,
+            no_resampling_pass_rate=0.75,
+            iter_dataloader=loader,
+            filter_zero_std_samples=True,
+            replenish_prompts=False,
+            param_prompt_Q=None,
+            base_env_config=data_types.EnvConfig(),
+        )
+
+        self.assertEqual(group.percent_solved, expected_rate)
+        self.assertEqual(group.reward_scores, scores)
+        if expected_rate >= 0.75:
+            loader.exclude_index.assert_called_once_with(0)
+        else:
+            loader.exclude_index.assert_not_called()
+
+    def test_format_only_reward_sets_its_own_full_score(self):
+        config = data_loader.StreamingDataLoaderConfig(
+            apply_verifiable_reward=False, apply_r1_style_format_reward=True, r1_style_format_reward=0.5
+        )
+        self.assertEqual(config.max_possible_score, 0.5)
+
+
 class TestMaskTruncatedCompletions(unittest.TestCase):
     # Two prompts, four samples each: A = [1, 1, 0, 1], B = [0, 0, 1, 0].
     SCORES = [1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0]
