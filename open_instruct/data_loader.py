@@ -420,6 +420,7 @@ class StreamingDataLoaderConfig:
     active_sampling: bool = False
     filter_zero_std_samples: bool = True
     no_resampling_pass_rate: float | None = None
+    """Exclude prompts from future epochs when this fraction of completions earns full credit."""
     advantage_normalization_type: str = "centered"
     mask_truncated_completions: bool = False
     mask_tool_use: bool = True
@@ -538,7 +539,7 @@ class StreamingDataLoaderConfig:
         self.max_possible_score = 0.0
         if self.apply_verifiable_reward:
             self.max_possible_score += self.verification_reward
-        if self.apply_r1_style_format_reward and self.additive_format_reward:
+        if self.apply_r1_style_format_reward and (self.additive_format_reward or not self.apply_verifiable_reward):
             self.max_possible_score += self.r1_style_format_reward
 
         if self.save_traces and not self.rollouts_save_path:
@@ -809,7 +810,8 @@ def process_group(
 
     decoded_responses = tokenizer.batch_decode(result.responses, skip_special_tokens=False)
 
-    percent_solved = np.mean(result.reward_scores).item() / max_possible_score
+    # Use the same full-score threshold as local pass@k before averaging over completions.
+    percent_solved = (np.asarray(result.reward_scores) >= max_possible_score - 1e-8).mean().item()
     if no_resampling_pass_rate is not None and percent_solved >= no_resampling_pass_rate:
         assert iter_dataloader is not None
         iter_dataloader.exclude_index(result.index)
