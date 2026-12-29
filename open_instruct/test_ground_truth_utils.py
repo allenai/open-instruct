@@ -261,6 +261,58 @@ class TestIFEvalVerifierEmptyInstructions(unittest.TestCase):
         self.assertEqual(result.score, 0.0)
 
 
+class TestApplyVerifiableReward(unittest.TestCase):
+    def _scores(self, dataset, ground_truth, n=1):
+        verifiers = {
+            "rubric": ground_truth_utils.RubricVerifier(ground_truth_utils.RubricVerifierConfig()),
+            "ifeval_old": ground_truth_utils.IFEvalVerifierOld(),
+        }
+        reward_fn = RewardConfig(verifier_functions=verifiers, verification_reward=1.0).build()
+        infos = SimpleNamespace(
+            timeouts=[False] * n,
+            tool_errors=[False] * n,
+            tool_outputs=[[] for _ in range(n)],
+            tool_calleds=[False] * n,
+            rollout_states=None,
+        )
+        scores, _ = asyncio.run(
+            reward_fn(
+                responses=[[1]] * n,
+                decoded_responses=["4"] * n,
+                ground_truths=[ground_truth] * n,
+                datasets=[dataset] * n,
+                finish_reasons=["stop"] * n,
+                infos=infos,
+                queries=["2 + 2?"] * n,
+            )
+        )
+        return scores
+
+    def test_rubric_labels(self):
+        criteria = {"rubrics": [{"description": "Gives the answer 4", "weight": 1.0}]}
+        label = {"query": "2 + 2?", **criteria}
+        with patch.object(ground_truth_utils, "run_litellm_async", return_value='{"score": 2}') as judge:
+            for dataset, ground_truth, expected in (
+                (["rubric"], criteria, 1),
+                ("rubric", label, 1),
+                ("rubric", json.dumps(label), 1),
+                (["rubric"], [label], 1),
+                (["rubric", "rubric"], [label, criteria], 2),
+            ):
+                with self.subTest(dataset=dataset, ground_truth=ground_truth):
+                    judge.reset_mock()
+                    self.assertEqual(self._scores(dataset, ground_truth), [expected])
+                    self.assertEqual(judge.await_count, expected)
+
+            with self.assertRaisesRegex(AssertionError, "lengths do not match"):
+                self._scores(["rubric", "rubric"], label)
+
+    def test_rollouts_get_independent_dictionary_labels(self):
+        label = {"func_name": "validate_choice", "options": ["4"]}
+        self.assertEqual(self._scores(["ifeval_old"], label, n=2), [1.0, 1.0])
+        self.assertIn("func_name", label)
+
+
 class TestRewardConfigNonAdditiveFormatGate(unittest.TestCase):
     """The non-additive R1 format gate keys off `r1_style_format_reward`, not a literal 1.0."""
 
