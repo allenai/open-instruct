@@ -27,7 +27,7 @@ from pprint import pformat
 import numpy as np
 from huggingface_hub import HfApi
 from huggingface_hub.repocard import RepoCard
-from openai import AsyncOpenAI
+from openai import APIConnectionError, APIStatusError, AsyncOpenAI
 from rich.pretty import pprint
 from tqdm.asyncio import tqdm
 from transformers import AutoTokenizer
@@ -137,7 +137,14 @@ class LLMProcessor:
                     else:
                         raise ValueError(f"Invalid mode: {args.mode}")
                     break
-                except Exception as e:
+                except APIStatusError as e:
+                    # Retrying cannot fix a client error (e.g. a retired model name
+                    # returns 404 forever); only transient statuses are worth a retry.
+                    if e.status_code not in (408, 409, 429) and e.status_code < 500:
+                        raise
+                    print(f"Error in {i}: {e}")
+                    await asyncio.sleep(30)
+                except APIConnectionError as e:
                     print(f"Error in {i}: {e}")
                     await asyncio.sleep(30)
 
