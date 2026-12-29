@@ -1,0 +1,56 @@
+{
+ "name": "h322-parse10",
+ "base": "/root/wt/maxtext-seedpair/src/maxtext/configs/olmo/olmo_mm/olmo35_small_mmsft_images_s2v5_3p0b.json",
+ "keep": 0.9,
+ "new_sources": {
+  "h322_synthformulanet": {
+   "token_share": 0.045,
+   "mean_tokens": 776.38,
+   "mean_loss_weight": 53.44,
+   "rows": 332315,
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/synthformulanet/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/synthformulanet/images",
+    "p_high_res": 0.5
+   }
+  },
+  "h322_pubtabnet": {
+   "token_share": 0.025,
+   "mean_tokens": 1339.7,
+   "mean_loss_weight": 748.67,
+   "rows": 125192,
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/pubtabnet/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/pubtabnet/images",
+    "p_high_res": 0.5
+   }
+  },
+  "h322_pubtables1m": {
+   "token_share": 0.025,
+   "mean_tokens": 1287.98,
+   "mean_loss_weight": 661.15,
+   "rows": 122959,
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/pubtables1m/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/pubtables1m/images",
+    "p_high_res": 0.5
+   }
+  },
+  "h322_olmocr_synthmix": {
+   "token_share": 0.005,
+   "mean_tokens": 2741.46,
+   "mean_loss_weight": 875.46,
+   "rows": 1852,
+   "template": "olmocr_documents",
+   "overrides": {
+    "dataset_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/olmocr_synthmix"
+   },
+   "max_epochs": 3.0
+  }
+ },
+ "measured_by": "scripts/probe_source.py with OLMo-core 9772e6e51: 1,500 sampled rows per source (600 for synthmix), 0 failed rows",
+ "rows_note": "Rows are the counts after the unreadable-character, low-ink and test-leak filters. Means were measured before those filters removed 31 PubTables-1M and 12 SynthFormulaNet rows of 122,987 and 332,327."
+}
