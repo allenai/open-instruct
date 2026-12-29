@@ -296,6 +296,14 @@ def _boundary(text, delimiter):
     return len(text)
 
 
+def _parse_argument(text: str):
+    # Python string literals do not combine JSON surrogate pairs or unescape solidus.
+    try:
+        return json.loads(text, object_pairs_hook=_unique_keys, parse_constant=_invalid_constant)
+    except json.JSONDecodeError:
+        return _literal(ast.parse(text, mode="eval").body)
+
+
 def parse_pythonic_calls(body: str, tools: Sequence[dict[str, Any]] = ()):
     """Read the template's literal call notation, including non-Python tool names.
 
@@ -325,13 +333,13 @@ def parse_pythonic_calls(body: str, tools: Sequence[dict[str, Any]] = ()):
             end = _boundary(args, ",")
             argument = args[:end].strip()
             if argument.startswith("**"):
-                values = _literal(ast.parse(argument[2:], mode="eval").body)
+                values = _parse_argument(argument[2:])
             else:
                 key, separator, value = argument.partition("=")
                 key = key.strip()
                 if not separator or not key or any(c in key for c in "()[]{}<>\n"):
                     raise ValueError("Expected named literal arguments")
-                values = {key: _literal(ast.parse(value.strip(), mode="eval").body)}
+                values = {key: _parse_argument(value.strip())}
             if not isinstance(values, dict) or any(k in arguments for k in values):
                 raise ValueError("Duplicate or malformed arguments")
             arguments.update(values)
