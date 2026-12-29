@@ -1316,7 +1316,11 @@ async def apply_verifiable_reward(
     for i, (tok_prediction, prediction, ground_truth, dataset, query, rollout_state) in enumerate(
         zip(responses, decoded_responses, ground_truths, datasets, queries, rollout_states)
     ):
-        ground_truth_list = [ground_truth] if isinstance(ground_truth, str) else ground_truth
+        if isinstance(ground_truth, dict):
+            # compute_rewards reuses the label across rollouts. A verifier may pop fields.
+            ground_truth_list = [ground_truth.copy()]
+        else:
+            ground_truth_list = [ground_truth] if isinstance(ground_truth, str) else ground_truth
         dataset_list = [dataset] if isinstance(dataset, str) else dataset
         assert len(ground_truth_list) == len(dataset_list), "Ground truth and dataset list lengths do not match."
 
