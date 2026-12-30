@@ -33,6 +33,10 @@ How a read is rebuilt from the saved per-question records (predictions/*.jsonl: 
                      the repeats. TB Lite saves no per-task file here, so it gets no half-width. The text bands are
                      unweighted means of their tasks. The REGISTERED text margins come from the ledger's records and
                      its estimator (experiments/h295/estimator.py, experiments/h300/pooled_floor.py), not from here.
+Scoring errors: a job can finish with exit 0 while its scorer failed (a judge or extractor model that the provider
+has retired: Dense Caption's gpt-4o-2024-05-13, the default MathVista task's gpt-4-0613). Each affected answer carries
+`scoring_errors` and counts 0. A read says how many of its answers have one; above 1% it is not a score and gets no
+margin (MAX_SCORING_ERRORS).
 A read whose rebuilt score differs from the reported one is marked `~` and says so; F always uses the reported scores.
 A benchmark that several jobs of a run report (MMMU reasoning at 16K and at 32K new tokens): `check` shows the last
 job's; `pair` uses the last job tag that both runs have, and says so when the two runs' tags differ.
@@ -163,6 +167,13 @@ def read_jobs(spec):
     return recs
 
 
+MAX_SCORING_ERRORS = 0.01
+
+
+def scoring_errors(rows):
+    return sum(1 for r in rows if any((o or {}).get("scoring_errors") for o in (r.get("model_output") or [])))
+
+
 def primary(t):
     """(a, b) of a task's primary metric; a task without one that reports a single number uses that (RULER+);
     TB Lite's read is pass@1 (passed trials over trials), as the text table uses."""
@@ -280,6 +291,13 @@ def build(recs, spec, caption_file=None, use_tag=None, use_settings=None):
         exact = bool(values) and abs(rebuilt - reported) < 1e-6
         if not exact:
             notes.append(f"rebuilt {100*rebuilt:.2f} != reported" if values else "no per-question values")
+        used = [r for r in rs if r[0] in src.split("+")] or rs
+        n_all = sum(len(r[3]) for r in used); n_err = sum(scoring_errors(r[3]) for r in used)
+        if n_err:
+            bad = n_err > MAX_SCORING_ERRORS * n_all
+            notes.insert(0, f"{n_err} of {n_all} answers had a scoring error" + (": NOT A SCORE" if bad else ""))
+            if bad:
+                values, exact = {}, False
         out[task] = dict(reported=float(reported), rebuilt=rebuilt, values=values, strata=strata, exact=exact, notes=notes, src=src)
     tag = model_tag(spec)
     cf = caption_file or (f"{REJUDGE}/{tag}/out/{tag}.captions.jsonl" if tag else None)

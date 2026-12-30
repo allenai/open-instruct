@@ -6,7 +6,7 @@
 # a jobs file (lines "<model tag> <tag> <experiment id> ...") when every job in it has finished.
 REPO=allenai/olmo-post-training-ledger
 K="kubectl --context gke_ai2-olmo_us-central2-b_gke-tpu-v4 -n olmo"
-JOBS=/weka/oe-training-default/jasonr/v8-new-data/runs/baselines-v5/vision_extras_jobs.txt
+JOBS=${JOBS:-/weka/oe-training-default/jasonr/v8-new-data/runs/baselines-v5/vision_extras_jobs.txt}   # each finished job of this file is reported; JOBS=/dev/null and a WATCH entry report the file once, when all are done
 MAX_HOURS=${MAX_HOURS:-4}; SLEEP=${SLEEP:-600}
 h319_file=$(timeout 60 gh api "repos/$REPO/contents/hypotheses?ref=main" --jq '.[] | select(.name|startswith("H319-")) | .name' 2>/dev/null)
 sha0=$(timeout 60 gh api "repos/$REPO/contents/hypotheses/$h319_file?ref=main" --jq .sha 2>/dev/null)

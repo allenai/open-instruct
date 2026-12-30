@@ -128,8 +128,12 @@ four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `pro
 - **olmo-eval:** branch `jasonr/v8-sft-eval-screens`, which is the 24-crop suite's commit (`8b69140e`) plus the two
   commits that add the screen tasks. The provider code is unchanged.
 - **Priority:** `high` by default, not `urgent`, so these jobs never queue ahead of a run's own suite.
-- **Judges:** CharXiv is graded by `gpt-4o-2024-08-06` and MathVista's answers are extracted by GPT, so both need the
-  OpenAI secret (`OPENAI_SECRET`, a Beaker secret name).
+- **Judges:** CharXiv is graded by `gpt-4o-2024-08-06` and needs the OpenAI secret (`OPENAI_SECRET`, a Beaker secret
+  name). MathVista runs as `math_vista:offline` (letter matching and number parsing, no API): the default task
+  extracts answers with `gpt-4-0613`, which OpenAI has retired, and v5's first baseline job therefore scored 611 of
+  1,000 answers as errors (reported 21.6, not a score). `rescore_mathvista_offline.py LABEL PREDICTIONS.jsonl` applies
+  the offline scorer to answers a job already saved (v5: 56.7). `pair_margins.py` flags any read with scoring errors
+  on more than 1% of its answers as not a score.
 - **OSWorld-G** reads its pinned files from `/weka/oe-training-default/jasonr/olmo-eval-downloads`.
 - **Baseline:** submitted for v5's export on 2026-12-30; job ids in
   `/weka/oe-training-default/jasonr/v8-new-data/runs/baselines-v5/vision_extras_jobs.txt`.

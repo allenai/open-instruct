@@ -5,7 +5,10 @@
 #   launch_vision_extras_24c.sh MODEL_TAG MODEL_PATH OUT_FILE [--dry-run]
 # Tags (TAGS selects; default all four):
 #   charxiv    charxiv_descriptive charxiv_reasoning   (judge gpt-4o-2024-08-06, needs the OpenAI secret)
-#   mathvista  math_vista                              (GPT answer extraction, needs the OpenAI secret)
+#   mathvista  math_vista:offline                      (deterministic answer extraction, no API. NOT the default
+#              math_vista task: its extractor calls gpt-4-0613, which OpenAI has retired, so 611 of 1,000 answers got a
+#              scoring error and counted 0 on v5's first baseline job, 2026-12-30. rescore_mathvista_offline.py applies
+#              the same scorer to a job's saved answers.)
 #   omnidoc    omnidocbench_en                         (v1.6, the 755 English pages; installs its CDM toolchain in the job)
 #   screens    screen_spot_v2 screen_spot_pro os_world_g
 # olmo-eval: OE [/root/olmo-eval-wt-v8x], branch jasonr/v8-sft-eval-screens = rustins/v8-small-mm-sft-eval@8b69140e (the
@@ -59,7 +62,7 @@ launch_one() {
     -o 'provider.dependencies=["flash-linear-attention==0.5.2"]'
   )
   local sec=()
-  [[ "$tag" == charxiv || "$tag" == mathvista ]] && sec=(--secret-env "$OPENAI_SECRET:OPENAI_API_KEY")
+  [[ "$tag" == charxiv ]] && sec=(--secret-env "$OPENAI_SECRET:OPENAI_API_KEY")
   local grp=(-g "olmo35-mmsft-${MODEL_TAG}-c24-extras") mode=(--yes)
   local exp_name="jasonr-sft-c24-extras-${MODEL_TAG}-${tag}"
   local log="$LOG_DIR/${MODEL_TAG}_${tag}_$(date +%Y%m%d_%H%M%S).log"
@@ -85,7 +88,7 @@ launch_one() {
 
 for spec in \
   "charxiv|charxiv_descriptive charxiv_reasoning" \
-  "mathvista|math_vista" \
+  "mathvista|math_vista:offline" \
   "omnidoc|omnidocbench_en" \
   "screens|screen_spot_v2 screen_spot_pro os_world_g"; do
   IFS='|' read -r tag tasks <<< "$spec"
