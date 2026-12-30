@@ -1,0 +1,81 @@
+{
+ "name": "h324-extras10",
+ "base": "/root/wt/maxtext-seedpair/src/maxtext/configs/olmo/olmo_mm/olmo35_small_mmsft_images_s2v5_3p0b.json",
+ "keep": 0.9,
+ "new_sources": {
+  "h324_docmatix": {
+   "token_share": 0.044,
+   "mean_tokens": 3083.14,
+   "mean_loss_weight": 228.76,
+   "rows": 43093,
+   "prepared_sha256": "d12b049e83b55149788b5f82f2f772e93ec67627bd228116643bd970f56eb73c",
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/docmatix/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/docmatix/images",
+    "p_high_res": 0.0,
+    "max_images": 4
+   }
+  },
+  "h324_groundcua": {
+   "token_share": 0.025,
+   "mean_tokens": 2921.27,
+   "mean_loss_weight": 30.07,
+   "rows": 50339,
+   "prepared_sha256": "4a43d9c5aa545e31262930b577cbfeeaf9eca1d8cd6727f9a55818ccc8cc805a",
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/groundcua/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/groundcua/images",
+    "p_high_res": 1.0,
+    "max_images": 1,
+    "message_weight": 0.2
+   }
+  },
+  "h324_molmoweb_qa": {
+   "token_share": 0.018,
+   "mean_tokens": 1830.77,
+   "mean_loss_weight": 72.53,
+   "rows": 70563,
+   "prepared_sha256": "d6fee05d529bfb078fbf4c81c7a97538edd2edd7fca0eaaec201ea398f6bfca1",
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/molmoweb_qa/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/molmoweb_qa/images",
+    "p_high_res": 0.5,
+    "max_images": 1
+   }
+  },
+  "h324_molmoweb_ground": {
+   "token_share": 0.008,
+   "mean_tokens": 2047.0,
+   "mean_loss_weight": 6.4,
+   "rows": 40383,
+   "prepared_sha256": "675cfbed56d31146cf7d636d70c14f4e098875aeefa298db1638da66c3d4680e",
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/molmoweb_ground/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/molmoweb_ground/images",
+    "p_high_res": 1.0,
+    "max_images": 1,
+    "message_weight": 0.2
+   }
+  },
+  "h324_docci": {
+   "token_share": 0.005,
+   "mean_tokens": 1626.55,
+   "mean_loss_weight": 143.15,
+   "rows": 9647,
+   "prepared_sha256": "ae1f00f545c5b40ab968da17a2a31fbf81889ee22ab76272812c94b0f12f59f7",
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/docci/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/docci/images",
+    "p_high_res": 0.25,
+    "max_images": 1
+   }
+  }
+ },
+ "measured_by": "scripts/probe_source.py with OLMo-core 9772e6e51, 0 failed rows; sampled rows per source: h324_docmatix 1000, h324_groundcua 1000, h324_molmoweb_qa 1000, h324_molmoweb_ground 1000, h324_docci 1000",
+ "rows_note": "Rows and means are those of the final files, after the leak, blank-image and transparency steps."
+}

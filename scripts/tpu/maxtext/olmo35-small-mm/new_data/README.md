@@ -43,7 +43,9 @@ Everything here ran on Weka under `/weka/oe-training-default/jasonr/v8-new-data/
 8. **Gate**: 20 updates on the 4x4x8 with the bundle's mixture (`k8s/olmo35-small-mm-sft-4x4x8-v8-h322-gate`), then
    `check_bundle_gate.py <control gate logs> <gate logs> <mixture.json> <spec.json>`. It requires the control's text
    rows and image slots, identical text-only batches, every new source built with the spec's row count on every
-   loading host, no skipped rows, and no new warnings. `compare_gates.py` is the checker of the data-order option
+   loading host, no skipped rows, no new warnings, and a supervised weight that moves in the direction the two
+   mixtures predict (up for a bundle of long answers, down for one of click targets). `compare_gates.py` is the
+   checker of the data-order option
    (H321) and supplies the log readers.
 
 ## H322: formulas, tables and synthetic pages at 10% of image tokens
@@ -70,6 +72,36 @@ Everything here ran on Weka under `/weka/oe-training-default/jasonr/v8-new-data/
 - **Gate:** passed on 2026-12-30 (run `jasonr-small-v8-h323-sci10-gate-4x4x8`,
   `k8s/olmo35-small-mm-sft-4x4x8-v8-h323-gate`).
 
+## H324: screens, multi-page documents and captions at 10% of image tokens (no-harm read)
+
+- **Mixture:** `mixtures/olmo35_small_mmsft_images_s2v5_3p0b_h324_extras10.json`, built by `build_h324_spec.py` and
+  `make_bundle_mixture.py`. sha256 `ea2b37b92484283cd86de1aea0f13e3b6a6642fa829e180f0db9b6964b0b47cf`.
+- **Sources, rows after filters, share of image tokens** (`prep_h324.py`; `fetch_list.sh` for the files that are
+  not on Hugging Face): Docmatix documents of two to four pages 43,093 (4.4%); GroundCUA click targets 50,339
+  screenshots (2.5%); MolmoWebMix2-VQA screenshot questions 70,563 (1.8%); MolmoWebMix2-Grounding click targets
+  40,383 (0.8%); DOCCI descriptions 9,647 (0.5%). Existing sources keep 90%. The five take 5.4% of the image loss.
+- **Click targets** are answered in the trainer's point form, `<points coords="1 1 XXX YYY">label</points>`, are cut
+  into up to 24 crops every time and weight their answers at 0.2, the settings of v5's `gui_syn_points`
+  (`probe_source.py` takes the weight as a fourth field).
+- **Not used:** Leopard-Instruct (`tat_dqa` rows are one page as an overview and four crops, not multi-page documents;
+  `dude`'s model-written reasoning argues against the dataset's answer in 1 of 2 rows read), M4-Instruct (licence check not done), MolmoWeb-SyntheticGround
+  (MolmoWebMix2-Grounding is its judged sample).
+- **Test-leak check:** 2 MolmoWebMix2-VQA screenshots are ScreenSpot-v2 test screenshots and 11 Docmatix documents
+  share a page with olmOCR-Bench; all removed. Docmatix pages come from crawled PDFs, so its 4,939 rows with an
+  unverifiable match are removed too; screenshots and DOCCI's photographs were made by the datasets' builders, so
+  theirs are kept.
+- **Transparent images:** 1 GroundCUA and 31 MolmoWebMix2-VQA screenshots were composited onto white.
+- **Gate:** passed on 2026-12-30 (run `jasonr-small-v8-h324-extras10-gate-4x4x8`,
+  `k8s/olmo35-small-mm-sft-4x4x8-v8-h324-gate`). This bundle lowers the supervised weight per image row (5,457
+  against the control's 5,738), which is what made the checker's last check follow the predicted sign.
+
+## Launching a bundle run
+
+`render_bundle_run.py <slice manifest> <recipe manifest> <out.yaml> <hypothesis> <arm> <mixture path>` writes the
+production manifest of a bundle from the control's two manifests in the ledger (`experiments/h319/renders/`): the
+recipe arguments of the control arm, the slice of the chosen manifest, the bundle's mixture and the `v8-new-data`
+mount. It prints the diff against the slice manifest; nothing else may differ.
+
 ## Leak-check rule
 
 - **Same image:** the md5 of the 256x256 RGB resize is equal.
@@ -83,4 +115,5 @@ Everything here ran on Weka under `/weka/oe-training-default/jasonr/v8-new-data/
   PathVQA, VQA-RAD, BLINK) holds only md5 and dHash, so a dHash match against it can be neither confirmed nor ruled
   out. For a source crawled from the web such rows are dropped (`drop_rows.py leak --unverified`), and so are rows
   that ask a question a benchmark asks on an image that did not match (`--same-question`). For synthetic and arXiv
-  sources they are false alarms and stay.
+  sources they are false alarms and stay, and so they are for images a dataset's builders made themselves
+  (screenshots they recorded, photographs they took).

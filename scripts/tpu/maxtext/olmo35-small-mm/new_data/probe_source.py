@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Load prepared sources through OLMo-core's own dataset class and measure what the mixture needs.
 
-  probe_source.py <name>=<source dir>[:p_high_res[:max_images]] ... [--n 2000] [--show 1] [--out file.json]
+  probe_source.py <name>=<source dir>[:p_high_res[:max_images[:message_weight]]] ... [--n 2000] [--show 1] [--out file.json]
   probe_source.py --mixture <mixture.json> --only <name>[,<name>...] [--n 2000] [--show 1] [--out file.json]
 For each source: rows, mean sequence tokens (MEAN_TOKENS), mean sum of loss masks (MEAN_LOSS_WEIGHTS), image-token
 share, percentiles, and the share of sampled rows that fail to build. Uses the v5 mixture's tokenizer settings and
@@ -17,10 +17,12 @@ import numpy as np
 V5 = "/root/wt/maxtext-seedpair/src/maxtext/configs/olmo/olmo_mm/olmo35_small_mmsft_images_s2v5_3p0b.json"
 
 
-def source_config(template, name, directory, p_high_res, max_images):
+def source_config(template, name, directory, p_high_res, max_images, message_weight=None):
   cfg = dict(template)
   cfg.update(name=name, jsonl_path=f"{directory}/prepared.jsonl", image_root=f"{directory}/images", think="strip",
              p_high_res=p_high_res, max_images=max_images)
+  if message_weight is not None:  # v5's pointing sources weight their answers at 0.2
+    cfg["message_weight"] = message_weight
   return cfg
 
 
@@ -38,7 +40,8 @@ def main():
     name, rest = spec.split("=", 1)
     parts = rest.split(":")
     sources[name] = source_config(template, name, parts[0], float(parts[1]) if len(parts) > 1 else 0.5,
-                                  int(parts[2]) if len(parts) > 2 else 8)
+                                  int(parts[2]) if len(parts) > 2 else 8,
+                                  float(parts[3]) if len(parts) > 3 else None)
   if "--mixture" in args:  # probe sources exactly as a finished mixture file configures them
     mix = json.load(open(args[args.index("--mixture") + 1]))["dataset"]
     for name in args[args.index("--only") + 1].split(","):

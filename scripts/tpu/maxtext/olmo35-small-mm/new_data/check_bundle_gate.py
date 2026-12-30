@@ -11,8 +11,9 @@ A bundle changes only the image mixture, so against the control gate:
   - no host logs a skipped row, a traceback, or a warning or error from a source file that logs none in the
     reference (the loader skips a row it cannot read instead of stopping, so a source that cannot be read on the
     pods shows up only here);
-  - 20 steps complete with finite losses, and the supervised weight summed over the gate rises, as it must when the
-    new sources' longer answers enter the image rows.
+  - 20 steps complete with finite losses, and the supervised weight summed over the gate moves the way the bundle's
+    mean loss weight per image row predicts: up when the new sources' answers are longer than v5's average (H322,
+    H323), down when they are lighter (H324, whose click answers count 0.2 per token as v5's pointing sources do).
 Exit code 0 only if every check passes.
 """
 import collections
@@ -143,7 +144,10 @@ def main():
         f"gate minus reference {delta:+,.0f}; the mixtures' means are {per_row_base:,.0f} and {per_row_gate:,.0f} per image row, "
         f"so {n_image_rows} image rows are expected to add about {(per_row_gate - per_row_base) * n_image_rows:+,.0f} "
         f"(a draw of {n_image_rows} rows, so only the sign is checked)")
-  rep.check(len(both) >= steps - 1 and delta > 0, f"supervised weight rises over the gate ({len(both)} steps compared)")
+  expected = per_row_gate - per_row_base  # a bundle of long answers raises the supervised weight, one of click targets lowers it
+  rep.check(len(both) >= steps - 1 and delta * expected > 0,
+            f"supervised weight {'rises' if expected > 0 else 'falls'} over the gate, as the mixture's mean per image row "
+            f"predicts ({len(both)} steps compared)")
   print("RESULT: " + ("FAIL" if rep.failed else "PASS"))
   sys.exit(1 if rep.failed else 0)
 
