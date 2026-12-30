@@ -162,6 +162,15 @@ four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `pro
   `evals/caption_rejudge/LABEL/out/LABEL.json` and `LABEL.captions.jsonl`; `pair_margins.py` finds the second by the
   model tag (or `--captions-a/-b FILE`) and pairs the per-caption mean of recall and consistency. A run that has not
   been re-judged gets no Dense Caption margin. v5: 54.43 (Rustin's re-judge); H319 `vlr`: 56.39.
+- **Text cells, a quick look only.** `pair_margins.py` also takes the text track's records
+  (`launched_<key>.tsv,agentic_<key>.tsv`): RULER+ tasks use their single metric, SWE-bench Verified is the
+  per-instance mean over its four repeats, the bands (MMLU, BFCL, HMMT, AIME, RULER+ by length) are unweighted means
+  of their tasks; TB Lite and MultiChallenge save no per-item value there and get no half-width. The registered text
+  margins do not come from this: they come from the ledger's records and its estimator
+  (`experiments/h295/estimator.py`, `experiments/h300/pooled_floor.py`).
+- **A seed run on the other H319 recipe** is rendered but not registered or launched:
+  `runs/candidates/h321-v5-lowlr-4x8x8-s1.yaml` (the `lowlr` control's manifest with the same five changes the `vlr`
+  seed run has). It is for the case that H319's read names `lowlr`; launching it needs an amendment of H321 first.
 - **Watching.** `watch_plan.sh` exits with one line when something the plan waits on changes (H319's read, the seed
   run stalling or ending, a baseline eval job finishing). It reads the run from W&B as well as from the cluster, so it
   keeps working when the gcloud login has expired. `WATCH="label=<experiment id> label=<jobs file>"` adds Beaker jobs:

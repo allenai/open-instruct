@@ -27,13 +27,19 @@ How a read is rebuilt from the saved per-question records (predictions/*.jsonl: 
                      re-judged captions (scripts/rejudge_caption.sh, gpt-4o-2024-08-06): the mean of recall and
                      consistency, per caption. Found at evals/caption_rejudge/<model tag>/out/<model tag>.captions.jsonl,
                      or named with --captions-a / --captions-b.
+  Text cells         a quick look only. JOBS may be the text track's records (launched_<key>.tsv,agentic_<key>.tsv).
+                     A task with a single metric and no primary metric uses that metric (RULER+); cells named
+                     <x>-r<k> with the same task are repeats (SWE-bench Verified r0-r3): per instance the mean over
+                     the repeats. TB Lite saves no per-task file here, so it gets no half-width. The text bands are
+                     unweighted means of their tasks. The REGISTERED text margins come from the ledger's records and
+                     its estimator (experiments/h295/estimator.py, experiments/h300/pooled_floor.py), not from here.
 A read whose rebuilt score differs from the reported one is marked `~` and says so; F always uses the reported scores.
 A benchmark that several jobs of a run report (MMMU reasoning at 16K and at 32K new tokens): `check` shows the last
 job's; `pair` uses the last job tag that both runs have, and says so when the two runs' tags differ.
 W = 1.96 * sd(d) / sqrt(n) over the questions both runs answered (paired on native_id), d = B - A per question.
 A mean of benchmarks: F from the means, W = sqrt(sum of W_b^2) / k (benchmarks independent of each other).
 """
-import collections, glob, json, math, os, subprocess, sys
+import collections, glob, json, math, os, re, subprocess, sys
 
 CACHE = os.environ.get("EVAL_CACHE", "/weka/oe-training-default/jasonr/v8-new-data/evals/cache")
 GROUPS = {  # experiments/v8-new-data/DESIGN.md
@@ -44,18 +50,29 @@ GROUPS = {  # experiments/v8-new-data/DESIGN.md
     "OCR": ["olmocr_bench", "cc_ocr_multi_scene_en"],
 }
 SUITE18 = [t for g in GROUPS.values() for t in g]
+TEXT_BANDS = [  # (name, regex on the task name); quick-look bands of the text cells
+    ("MMLU", r"^mmlu_"), ("BFCL", r"^bfcl_"), ("HMMT (3 sets, unweighted)", r"^hmmt_"), ("AIME 2022-2024", r"^aime_20(22|23|24)"),
+    ("RULER+ 64K", r"^ruler_plus_.*__65536$"), ("RULER+ 128K", r"^ruler_plus_.*__131072:hillclimb$"),
+    ("RULER+ 256K", r"^ruler_plus_.*__262144:hillclimb$"), ("chat RULER+ 64K", r"^ruler_plus_.*__65536:hillclimb:chat"),
+]
 STRATIFIED = {"cc_ocr_multi_scene_en": ("cc_ocr", "cc_ocr", True), "olmocr_bench": ("olmocr_bench", "olmocr_bench", False)}  # item key a, b, exact?
 MMMU_PRO = {"mmmu_pro", "mmmu_pro_cot"}
 
 
 def jobs(spec):
-    out = []
+    """-> [(job tag, experiment id)]. Two line formats: the vision launchers' `<model tag> <tag> <id> rc=0 ...` and the
+    text track's records `<time>\t<cell name>\t<id>` (tag = the cell name after "textguard-"; a later line with the
+    same cell name replaces an earlier one, which is how a rerun of a failed cell is recorded)."""
+    out, text = [], {}
     for path in spec.split(","):
         for line in open(path):
             p = line.split()
-            if len(p) >= 4 and not line.startswith("#") and p[2].startswith("01") and p[3] == "rc=0":
+            t = line.rstrip("\n").split("\t")
+            if len(t) == 3 and t[2].startswith("01") and len(t[2]) == 26:
+                text[t[1].split("textguard-")[-1]] = t[2]
+            elif len(p) >= 4 and not line.startswith("#") and p[2].startswith("01") and p[3] == "rc=0":
                 out.append((p[1], p[2]))
-    return out
+    return out + list(text.items())
 
 
 def metrics_file(eid):
@@ -140,10 +157,24 @@ def read_jobs(spec):
         m = json.load(open(mf))
         preds = glob.glob(os.path.dirname(mf) + "/predictions/*/*-predictions.jsonl")
         for t in m.get("tasks", []):
-            pf = [p for p in preds if os.path.basename(p).rsplit("_", 1)[0] == t["task"]]
+            pf = [p for p in preds if os.path.basename(p).rsplit("_", 1)[0] == t["task"].replace(":", "_")]
             rows = [json.loads(line) for p in pf for line in open(p)]
             recs[t["task"]].append((tag, eid, t, rows))
     return recs
+
+
+def primary(t):
+    """(a, b) of a task's primary metric; a task without one that reports a single number uses that (RULER+);
+    TB Lite's read is pass@1 (passed trials over trials), as the text table uses."""
+    if t["task"].startswith("openthoughts_tblite") and "pass@1" in t["metrics"]:
+        return "pass@1", "external"
+    if "primary_metric" in t:
+        a, _, b = t["primary_metric"].partition(":")
+        return a, b
+    leaves = [(a, b) for a, m in t["metrics"].items() for b in (m if isinstance(m, dict) else [""])]
+    if len(leaves) != 1:
+        raise SystemExit(f"{t['task']}: no primary metric and {len(leaves)} metrics")
+    return leaves[0]
 
 
 PRO_SETTINGS = ("standard_10_accuracy", "vision_accuracy")
@@ -200,11 +231,31 @@ def build(recs, spec, caption_file=None, use_tag=None, use_settings=None):
             rebuilt, strata = (mean(list(values.values())) if values else float("nan")), None
             src = "+".join(sorted({sets[s][2] for s in use}))
         else:
+            reps = [r for r in rs if re.search(r"-r\d+$", r[0])]
             pick = [r for r in rs if r[0] == use_tag.get(task)] or rs
             tag, eid, t, rows = pick[-1]
             src = tag
-            pa, _, pb = t["primary_metric"].partition(":")
+            pa, pb = primary(t)
             reported = t["metrics"][pa][pb] if pb else t["metrics"][pa]
+            if len(reps) > 1 and len(reps) == len(rs):      # repeats of one cell: per instance the mean over the repeats
+                per = collections.defaultdict(list)
+                for _, _, tr, rr in reps:
+                    for r in rr:
+                        v = item(r, *(("resolved", pb) if pa == "resolve_rate" else (pa, pb)))
+                        if v is not None:
+                            per[str(r["native_id"])].append(v)
+                values = {k: mean(v) for k, v in per.items() if len(v) == len(reps)}
+                reported = mean([tr["metrics"][pa][pb] if pb else tr["metrics"][pa] for _, _, tr, _ in reps])
+                rebuilt = mean(list(values.values())) if values else float("nan")
+                notes.append(f"mean of {len(reps)} repeats")
+                if len(values) < len(per):
+                    notes.append(f"{len(per) - len(values)} instances not in every repeat")
+                exact = bool(values) and abs(rebuilt - reported) < 1e-6
+                if not exact:
+                    notes.append(f"rebuilt {100*rebuilt:.2f} != reported")
+                out[task] = dict(reported=float(reported), rebuilt=rebuilt, values=values, strata=None, exact=exact, notes=notes,
+                                 src="+".join(r[0] for r in reps))
+                continue
             if len(rs) > 1:
                 notes.append(f"in {len(rs)} jobs ({', '.join(r[0] for r in rs)}); {tag} is used")
             if task in STRATIFIED:
@@ -326,9 +377,13 @@ def main():
             rows[k] = dict(a=ra, b=rb, w=w, n=n, exact=exact)
             table.append(dict(read=k, n=n, a=ra, b=rb, diff=rb - ra, w=w, f=f, m=max(f, w), exact=exact, notes=notes))
             print(f"{k:26s} {n:6d} {100*ra:7.2f} {100*rb:7.2f} {100*(rb-ra):+7.2f} {'' if exact else '~'}{100*w:5.2f} {100*f:6.2f} {100*max(f,w):6.2f}  {'; '.join(notes)}")
-        for g, ts in list(GROUPS.items()) + [("18-benchmark mean", SUITE18)]:
+        names = sorted(set(A) | set(B))
+        bands = [(g, [t for t in names if re.search(rx, t)]) for g, rx in TEXT_BANDS]
+        vision = [(g, ts) for g, ts in list(GROUPS.items()) + [("18-benchmark mean", SUITE18)] if any(t in names for t in ts)]
+        for g, ts in vision + [(g, ts) for g, ts in bands if ts]:
             if not all(t in rows for t in ts):
-                print(f"{g:26s} {'-':>6s}   incomplete: {[t for t in ts if t not in rows]}")
+                miss = [t for t in ts if t not in rows]
+                print(f"{g:26s} {'-':>6s}   incomplete: {miss if len(miss) <= 4 else str(len(miss)) + ' of ' + str(len(ts)) + ' tasks'}")
                 continue
             a = mean([rows[t]["a"] for t in ts]); b = mean([rows[t]["b"] for t in ts])
             w = math.sqrt(sum(rows[t]["w"] ** 2 for t in ts)) / len(ts)
