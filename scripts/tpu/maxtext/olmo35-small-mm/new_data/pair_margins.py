@@ -33,6 +33,9 @@ How a read is rebuilt from the saved per-question records (predictions/*.jsonl: 
                      the repeats. TB Lite saves no per-task file here, so it gets no half-width. The text bands are
                      unweighted means of their tasks. The REGISTERED text margins come from the ledger's records and
                      its estimator (experiments/h295/estimator.py, experiments/h300/pooled_floor.py), not from here.
+  OmniDocBench       NOT rebuilt exactly: the reported overall (0-100) is the mean of three parts over different page
+                     elements ((1 - text edit) x 100, table TEDS, formula CDM). W is the half-width of the per-page
+                     overall. Marked `~`.
 Scoring errors: a job can finish with exit 0 while its scorer failed (a judge or extractor model that the provider
 has retired: Dense Caption's gpt-4o-2024-05-13, the default MathVista task's gpt-4-0613). Each affected answer carries
 `scoring_errors` and counts 0. A read says how many of its answers have one; above 1% it is not a score and gets no
@@ -168,6 +171,7 @@ def read_jobs(spec):
 
 
 MAX_SCORING_ERRORS = 0.01
+PERCENT = {"omnidocbench_en"}      # tasks whose reported score is on 0-100; everything here is kept on 0-1
 
 
 def scoring_errors(rows):
@@ -248,6 +252,8 @@ def build(recs, spec, caption_file=None, use_tag=None, use_settings=None):
             src = tag
             pa, pb = primary(t)
             reported = t["metrics"][pa][pb] if pb else t["metrics"][pa]
+            if task in PERCENT:
+                reported /= 100.0
             if len(reps) > 1 and len(reps) == len(rs):      # repeats of one cell: per instance the mean over the repeats
                 per = collections.defaultdict(list)
                 for _, _, tr, rr in reps:

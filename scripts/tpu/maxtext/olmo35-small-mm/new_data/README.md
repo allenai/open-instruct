@@ -134,6 +134,12 @@ four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `pro
   1,000 answers as errors (reported 21.6, not a score). `rescore_mathvista_offline.py LABEL PREDICTIONS.jsonl` applies
   the offline scorer to answers a job already saved (v5: 56.7). `pair_margins.py` flags any read with scoring errors
   on more than 1% of its answers as not a score.
+- **CharXiv's token budget:** both CharXiv tasks run at the suite's reasoning settings (16,384 new tokens, T 0.6,
+  top-p 0.95, as `cot_mmmu`). At their default of 1,024 tokens the model's reasoning is cut off before an answer: on
+  v5's first baseline job 574 of 1,000 reasoning answers and 821 of 4,000 descriptive ones were cut (reported 23.6 and
+  77.8). A low score on a benchmark whose prompt makes the model reason is a reason to look at answer lengths first.
+- **OmniDocBench's overall** is on 0 to 100 and is the mean of three parts over different page elements, so the tool's
+  half-width for it (from the per-page overall) is approximate.
 - **OSWorld-G** reads its pinned files from `/weka/oe-training-default/jasonr/olmo-eval-downloads`.
 - **Baseline:** submitted for v5's export on 2026-12-30; job ids in
   `/weka/oe-training-default/jasonr/v8-new-data/runs/baselines-v5/vision_extras_jobs.txt`.
