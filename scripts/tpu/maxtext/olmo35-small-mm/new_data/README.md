@@ -117,3 +117,19 @@ mount. It prints the diff against the slice manifest; nothing else may differ.
   that ask a question a benchmark asks on an image that did not match (`--same-question`). For synthetic and arXiv
   sources they are false alarms and stay, and so they are for images a dataset's builders made themselves
   (screenshots they recorded, photographs they took).
+
+## Benchmarks reported beside the 18-benchmark suite
+
+H322 to H324 also report CharXiv, MathVista, OmniDocBench and the screen suite (ScreenSpot-v2, ScreenSpot-Pro,
+OSWorld-G). `launch_vision_extras_24c.sh <model tag> <olmo-core-export dir> <jobs file> [--dry-run]` submits them as
+four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `prompt_format=olmo35`,
+`thinking=generate`, the same OLMo-core commit).
+
+- **olmo-eval:** branch `jasonr/v8-sft-eval-screens`, which is the 24-crop suite's commit (`8b69140e`) plus the two
+  commits that add the screen tasks. The provider code is unchanged.
+- **Priority:** `high` by default, not `urgent`, so these jobs never queue ahead of a run's own suite.
+- **Judges:** CharXiv is graded by `gpt-4o-2024-08-06` and MathVista's answers are extracted by GPT, so both need the
+  OpenAI secret (`OPENAI_SECRET`, a Beaker secret name).
+- **OSWorld-G** reads its pinned files from `/weka/oe-training-default/jasonr/olmo-eval-downloads`.
+- **Baseline:** submitted for v5's export on 2026-12-30; job ids in
+  `/weka/oe-training-default/jasonr/v8-new-data/runs/baselines-v5/vision_extras_jobs.txt`.
