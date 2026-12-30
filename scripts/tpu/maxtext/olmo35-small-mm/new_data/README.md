@@ -146,9 +146,23 @@ four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `pro
 - **Comparing two runs.** `python3 -I pair_margins.py fetch JOBS`, then `pair A_JOBS B_JOBS`: for every read it pairs
   the two runs' saved per-question scores on `native_id` and prints both scores, the difference, the paired 95%
   half-width W, F = |difference| and m = max(F, W), then the five group means and the 18-benchmark mean. For the seed
-  pair (H321) m is the read's margin. 16 of the 18 suite scores are rebuilt exactly from the per-question records
+  pair (H321) m is the read's margin. 17 of the 18 suite scores are rebuilt exactly from the per-question records
   (CC-OCR by subset, MMMU-Pro by question across its two settings); olmOCR-Bench is not (per-test outcomes are not
   saved), so its W is the stratified half-width of the per-page pass fraction, marked `~`. The docstring has the rules.
+  Both runs are read the same way: when several jobs of a run report a benchmark (v5 has MMMU reasoning at 16K and at
+  32K new tokens) the job tag both runs have is used, and MMMU-Pro uses the settings both runs have (v5's reasoning
+  read has the vision setting only, its standard-10 job never finished).
+- **Dense Caption needs a re-judge.** The judge inside the eval calls `gpt-4o-2024-05-13`, which OpenAI retired on
+  2026-10-23, so every `dense_caption` job since then reports 0 (each caption carries a 404 scoring error). After a
+  run's caption job has finished: `rejudge_caption.sh LABEL CAPTION_EXPERIMENT_ID` (LABEL = the run's vision model
+  tag). It fetches the 2,730 saved captions and submits a CPU job that scores them with `gpt-4o-2024-08-06`, as was
+  done for the H318 arms: `rejudge.py` is an unchanged copy of Rustin's script
+  (`/weka/oe-training-default/rustin/mt-lr/judge_probe/rejudge.py`, sha256 `339981822c140e24...`, checked by the
+  wrapper) and the job spec is his with our paths. About 7 minutes. Output:
+  `evals/caption_rejudge/LABEL/out/LABEL.json` and `LABEL.captions.jsonl`; `pair_margins.py` finds the second by the
+  model tag (or `--captions-a/-b FILE`) and pairs the per-caption mean of recall and consistency. A run that has not
+  been re-judged gets no Dense Caption margin. v5: 54.43 (Rustin's re-judge); H319 `vlr`: 56.39.
 - **Watching.** `watch_plan.sh` exits with one line when something the plan waits on changes (H319's read, the seed
   run stalling or ending, a baseline eval job finishing). It reads the run from W&B as well as from the cluster, so it
-  keeps working when the gcloud login has expired.
+  keeps working when the gcloud login has expired. `WATCH="label=<experiment id> label=<jobs file>"` adds Beaker jobs:
+  an experiment is reported when it finishes, a jobs file when all of its jobs have.

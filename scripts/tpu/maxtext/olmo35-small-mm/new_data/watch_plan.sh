@@ -2,6 +2,8 @@
 # Exits with one line when something this plan waits on changes: H319's read (a comment on its run log, a change of its
 # hypothesis file on main, or an open PR with H319 in the title), the seed run reaching a terminal state or restarting,
 # or a baseline eval job finishing. Otherwise exits after MAX_HOURS with a "no change" line.
+# WATCH="label=<experiment id> label=<jobs file> ..." adds Beaker jobs: an experiment id is reported when it finishes,
+# a jobs file (lines "<model tag> <tag> <experiment id> ...") when every job in it has finished.
 REPO=allenai/olmo-post-training-ledger
 K="kubectl --context gke_ai2-olmo_us-central2-b_gke-tpu-v4 -n olmo"
 JOBS=/weka/oe-training-default/jasonr/v8-new-data/runs/baselines-v5/vision_extras_jobs.txt
@@ -22,6 +24,14 @@ try:
     print(r["state"], int(s["_step"]), int((time.time() - float(s["_timestamp"])) / 60))
 except Exception:
     print("unknown")'
+}
+jstate() {  # experiment id -> queued | running | exit=<code> | canceled | unknown
+  timeout 60 beaker experiment get "$1" --format json 2>/dev/null | python3 -I -c "
+import json,sys
+try:
+    d=json.load(sys.stdin); e=d[0] if isinstance(d,list) else d; j=(e.get('jobs') or [{}])[-1].get('status',{})
+    print('exit=%s' % j.get('exitCode') if j.get('exited') else ('canceled' if j.get('canceled') else ('running' if j.get('started') else 'queued')))
+except Exception: print('unknown')"
 }
 STALL_MIN=${STALL_MIN:-40}
 end=$(( $(date +%s) + MAX_HOURS * 3600 ))
@@ -58,17 +68,28 @@ while (( $(date +%s) < end )); do
   fin=""
   while read -r tag name id rest; do
     [[ "$id" == 01* ]] || continue
-    st=$(timeout 60 beaker experiment get "$id" --format json 2>/dev/null | python3 -I -c "
-import json,sys
-try:
-    d=json.load(sys.stdin); e=d[0] if isinstance(d,list) else d; j=(e.get('jobs') or [{}])[-1].get('status',{})
-    print('exit=%s' % j.get('exitCode') if j.get('exited') else ('canceled' if j.get('canceled') else ('running' if j.get('started') else 'queued')))
-except Exception: print('unknown')")
+    st=$(jstate "$id")
     case "$st" in exit=*|canceled) fin="$fin $name:$st";; esac
   done < "$JOBS"
-  [[ -n "$fin" && "$fin" != "$done0" ]] && { echo "CHANGE: baseline eval jobs finished:$fin"; exit 0; }
-  [[ -n "${DEBUG:-}" ]] && echo "pass: comments=$n file=$h319_file sha_same=$([[ "$sha" == "$sha0" ]] && echo y || echo n) prs=${prs:-none} cond=${cond:-none} pods=$pods wandb=$wst/$wstep/${wage}min fin=${fin:-none}" >&2
+  open=""
+  for w in ${WATCH:-}; do
+    label=${w%%=*}; target=${w#*=}
+    if [[ -f "$target" ]]; then
+      left=0; bad=""
+      while read -r mt tag id rest; do
+        [[ "$id" == 01* ]] || continue
+        st=$(jstate "$id")
+        case "$st" in exit=0) ;; exit=*|canceled) bad="$bad,$tag:$st";; *) left=$((left + 1));; esac
+      done < "$target"
+      if (( left == 0 )); then fin="$fin $label:all-finished${bad:+(not ok: ${bad#,})}"; else open="$open $label:$left-left"; fi
+    else
+      st=$(jstate "$target")
+      case "$st" in exit=*|canceled) fin="$fin $label:$st";; *) open="$open $label:$st";; esac
+    fi
+  done
+  [[ -n "$fin" && "$fin" != "$done0" ]] && { echo "CHANGE: eval jobs finished:$fin${open:+ (still open:$open)}"; exit 0; }
+  [[ -n "${DEBUG:-}" ]] && echo "pass: comments=$n file=$h319_file sha_same=$([[ "$sha" == "$sha0" ]] && echo y || echo n) prs=${prs:-none} cond=${cond:-none} pods=$pods wandb=$wst/$wstep/${wage}min fin=${fin:-none} open=${open:-none}" >&2
   (( ++passes >= ${MAX_PASSES:-999999} )) && break
   sleep "$SLEEP"
 done
-echo "NO-CHANGE after ${MAX_HOURS}h: #2115 comments=${n:-?}, seed pods: ${pods:-?}, W&B: ${wst:-?} step ${wstep:-?}, baselines finished:${fin:- none}"
+echo "NO-CHANGE after ${MAX_HOURS}h: #2115 comments=${n:-?}, seed pods: ${pods:-?}, W&B: ${wst:-?} step ${wstep:-?}, eval jobs finished:${fin:- none}; open:${open:- none}"
