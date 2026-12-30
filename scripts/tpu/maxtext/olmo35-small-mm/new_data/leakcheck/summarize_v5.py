@@ -231,6 +231,10 @@ def main():
     result = {"generated": time.strftime("%Y-%m-%d %H:%M:%S %Z"), "sources_scanned": len(done), "sources_total": len(order),
               "suite": suite, "other_benchmarks_and_splits": other, "sources": out}
     (V5 / "summary.json").write_text(json.dumps(result, indent=1))
+    # Which eval items have a training row with the same image and the same question, and through which sources.
+    (V5 / "leaked_items.json").write_text(json.dumps(
+        {f"{fam}:{split}": {item: sorted(srcs) for item, srcs in sorted(items.items())}
+         for (fam, split), items in sorted(items_leaked.items())}, indent=0))
 
     def tops(t):
         return ", ".join(f"{s} {n}" + (f" ({q} same question)" if q else "") for s, n, q in t["top_sources"]) or "-"

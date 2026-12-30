@@ -9,6 +9,8 @@ import json
 import os
 import re
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from prep_common import refresh_manifest  # noqa: E402
 
 
 def units(answer, kind):
@@ -53,6 +55,7 @@ def main():
   if thin:
     manifest["dropped"][f"under {floor} dark pixels per label {'character' if kind == 'table' else 'token'}"] = thin
   json.dump(manifest, open(manifest_path, "w"), indent=1)
+  refresh_manifest(root)
   print(json.dumps({"kept": kept, "blank": blank, "thin": thin, "images_removed": len(gone)}))
 
 

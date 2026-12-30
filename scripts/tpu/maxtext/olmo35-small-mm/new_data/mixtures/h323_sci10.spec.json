@@ -1,0 +1,115 @@
+{
+ "name": "h323-sci10",
+ "base": "/root/wt/maxtext-seedpair/src/maxtext/configs/olmo/olmo_mm/olmo35_small_mmsft_images_s2v5_3p0b.json",
+ "keep": 0.9,
+ "new_sources": {
+  "h323_visualwebinstruct": {
+   "token_share": 0.035,
+   "mean_tokens": 1440.82,
+   "mean_loss_weight": 449.36,
+   "rows": 108847,
+   "prepared_sha256": "a3d5d081c048e64f3dda885b92542fc18cd47c1d1cacb0547e408873cfb36f81",
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/visualwebinstruct/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/visualwebinstruct/images",
+    "p_high_res": 0.5,
+    "max_images": 5
+   }
+  },
+  "h323_chartnet": {
+   "token_share": 0.018,
+   "mean_tokens": 2269.39,
+   "mean_loss_weight": 608.04,
+   "rows": 39998,
+   "prepared_sha256": "6b0e04d83405ed906dc8a323df0d108aa3b9e66578785cc834a2bd7a0551047c",
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/chartnet/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/chartnet/images",
+    "p_high_res": 0.5
+   }
+  },
+  "h323_spiqa_captions": {
+   "token_share": 0.018,
+   "mean_tokens": 881.3,
+   "mean_loss_weight": 41.15,
+   "rows": 234204,
+   "prepared_sha256": "b1a7583cd570f7add9878d883f559a00b1cb62df8977d578c81920eae2feb1a8",
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/spiqa_captions/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/spiqa_captions/images",
+    "p_high_res": 0.5
+   }
+  },
+  "h323_cosyn_graphic": {
+   "token_share": 0.012,
+   "mean_tokens": 1463.7,
+   "mean_loss_weight": 289.89,
+   "rows": 26968,
+   "prepared_sha256": "f1557e698e428e74be5be9cd54573438e47fce94ad98c321e1513082abc336a1",
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/cosyn_graphic/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/cosyn_graphic/images",
+    "p_high_res": 0.5
+   }
+  },
+  "h323_cosyn_circuit": {
+   "token_share": 0.005,
+   "mean_tokens": 1517.34,
+   "mean_loss_weight": 254.48,
+   "rows": 10470,
+   "prepared_sha256": "fb6bbe69a5d3e93c88e0cf1ab8edcdb229d01527bd050da49bfea43eeddb18d2",
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/cosyn_circuit/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/cosyn_circuit/images",
+    "p_high_res": 0.5
+   }
+  },
+  "h323_sujet_finance": {
+   "token_share": 0.005,
+   "mean_tokens": 1775.25,
+   "mean_loss_weight": 190.89,
+   "rows": 9212,
+   "prepared_sha256": "e9fd89104f5940fe44fd225fbbade901ad0a9c3126f2608ed6d2ec0fc376f41b",
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/sujet_finance/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/sujet_finance/images",
+    "p_high_res": 0.5
+   }
+  },
+  "h323_cosyn_nutrition": {
+   "token_share": 0.004,
+   "mean_tokens": 2401.39,
+   "mean_loss_weight": 176.88,
+   "rows": 6925,
+   "prepared_sha256": "08aef10cb58c627ca92f79aef53cb0cd2080260efcb7f5999a219b53f6759b4f",
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/cosyn_nutrition/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/cosyn_nutrition/images",
+    "p_high_res": 0.5
+   }
+  },
+  "h323_reachqa": {
+   "token_share": 0.003,
+   "mean_tokens": 2522.0,
+   "mean_loss_weight": 353.62,
+   "rows": 3249,
+   "prepared_sha256": "02ce5a3bc615d32bf2490964453d229349e803b6b4c2c735f1b7c5e928f8bdca",
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/reachqa/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/reachqa/images",
+    "p_high_res": 0.5
+   },
+   "max_epochs": 1.2
+  }
+ },
+ "measured_by": "scripts/probe_source.py with OLMo-core 9772e6e51, 0 failed rows; sampled rows per source: h323_visualwebinstruct 1500, h323_chartnet 1000, h323_spiqa_captions 1500, h323_cosyn_graphic 1000, h323_cosyn_circuit 1000, h323_sujet_finance 1000, h323_cosyn_nutrition 1000, h323_reachqa 1000",
+ "rows_note": "Rows and means are those of the final files, after the leak, blank-image and transparency steps."
+}

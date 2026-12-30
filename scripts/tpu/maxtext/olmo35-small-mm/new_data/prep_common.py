@@ -35,6 +35,28 @@ def row(row_id, image_paths, turns):
   return {"id": row_id, "messages": messages}
 
 
+def file_sha256(path):
+  digest = hashlib.sha256()
+  with open(path, "rb") as fh:
+    for chunk in iter(lambda: fh.read(1 << 20), b""):
+      digest.update(chunk)
+  return digest.hexdigest()
+
+
+def refresh_manifest(out_dir):
+  """After rows were removed from a prepared source: make the manifest's row count and checksum match the file."""
+  path = os.path.join(out_dir, "prepared.jsonl")
+  manifest_path = os.path.join(out_dir, "manifest.json")
+  manifest = json.load(open(manifest_path, encoding="utf-8"))
+  with open(path, "rb") as fh:
+    rows = sum(1 for _ in fh)
+  assert manifest["rows"] == rows, (manifest["rows"], rows)
+  manifest["prepared_sha256"] = file_sha256(path)
+  with open(manifest_path, "w", encoding="utf-8") as fh:
+    json.dump(manifest, fh, indent=1, ensure_ascii=False)
+  return manifest["prepared_sha256"]
+
+
 class Writer:
   """Writes images under <out>/images and rows to <out>/prepared.jsonl; counts what was dropped and why."""
 
