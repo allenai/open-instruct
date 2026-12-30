@@ -133,3 +133,22 @@ four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `pro
 - **OSWorld-G** reads its pinned files from `/weka/oe-training-default/jasonr/olmo-eval-downloads`.
 - **Baseline:** submitted for v5's export on 2026-12-30; job ids in
   `/weka/oe-training-default/jasonr/v8-new-data/runs/baselines-v5/vision_extras_jobs.txt`.
+
+## After a run: export, evals, and how two runs are compared
+
+- **Export and evals.** `/weka/olmo-3p5-post-checkpoints/jasonr/v8nd/chain` is a copy of the H319 export + eval chain
+  with the run names taken from `runs.tsv` (key, TPU run name, vision model tag, TPU manifest); `port_chain.py` is the
+  whole difference from the original. Add a line to `runs.tsv`, then `go.sh KEY --dry-run` and `go.sh KEY`. The driver
+  waits for the final save, exports, and submits the 24-crop suite (11 jobs), the four jobs of the section above, and
+  the text cells (58 dev, 5 agentic). It needs gcloud for the first hour or two and must stay up for about 6 hours.
+- **Twelve candidate manifests** for H322 to H324 (each bundle on either H319 recipe and either slice) are rendered in
+  `/weka/oe-training-default/jasonr/v8-new-data/runs/candidates` with their diffs against the control's manifest.
+- **Comparing two runs.** `python3 -I pair_margins.py fetch JOBS`, then `pair A_JOBS B_JOBS`: for every read it pairs
+  the two runs' saved per-question scores on `native_id` and prints both scores, the difference, the paired 95%
+  half-width W, F = |difference| and m = max(F, W), then the five group means and the 18-benchmark mean. For the seed
+  pair (H321) m is the read's margin. 16 of the 18 suite scores are rebuilt exactly from the per-question records
+  (CC-OCR by subset, MMMU-Pro by question across its two settings); olmOCR-Bench is not (per-test outcomes are not
+  saved), so its W is the stratified half-width of the per-page pass fraction, marked `~`. The docstring has the rules.
+- **Watching.** `watch_plan.sh` exits with one line when something the plan waits on changes (H319's read, the seed
+  run stalling or ending, a baseline eval job finishing). It reads the run from W&B as well as from the cluster, so it
+  keeps working when the gcloud login has expired.
