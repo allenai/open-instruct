@@ -9,6 +9,7 @@ import unittest
 import parameterized
 
 from open_instruct.code_utils import code_utils
+from open_instruct.code_utils.testing_util import grade_stdio
 
 TEST_DATA_DIR = pathlib.Path(__file__).parent.parent / "test_data"
 
@@ -363,3 +364,13 @@ shutil.rmtree('/tmp/test')
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestGradeStdioBinaryStreams(unittest.TestCase):
+    def test_stdin_buffer_readline_advances(self):
+        code = "import sys\nr = sys.stdin.buffer.readline\nn = int(r())\nprint(sum(int(r()) for _ in range(n)))"
+        self.assertEqual(grade_stdio(code, ["2\n3\n4\n"], ["7\n"], 6)[0], [True])
+
+    def test_stdout_buffer_write_keeps_order(self):
+        code = "import sys\nprint(1)\nsys.stdout.buffer.write(b'2\\n')\nprint(3)"
+        self.assertEqual(grade_stdio(code, [""], ["1\n2\n3\n"], 6)[0], [True])
