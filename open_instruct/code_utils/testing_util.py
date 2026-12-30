@@ -14,7 +14,7 @@ import time
 # used for debugging to time steps
 from decimal import Decimal
 from enum import Enum
-from io import StringIO
+from io import BytesIO, StringIO
 
 # from pyext import RuntimeModule
 from types import ModuleType
@@ -51,10 +51,29 @@ def timeout_handler(signum, frame):
     raise TimeoutException
 
 
+class _TextBackedBuffer:
+    """`sys.stdout.buffer` stand-in that writes into the captured text stream, keeping output order."""
+
+    def __init__(self, text: StringIO):
+        self._text = text
+
+    def write(self, data) -> int:
+        data = bytes(data)
+        self._text.write(data.decode("utf-8", errors="replace"))
+        return len(data)
+
+    def flush(self) -> None:
+        pass
+
+
 # used to capture stdout as a list
 # from https://stackoverflow.com/a/16571630/6416660
 # alternative use redirect_stdout() from contextlib
 class NonClosingStringIO(StringIO):
+    @property
+    def buffer(self) -> _TextBackedBuffer:
+        return _TextBackedBuffer(self)
+
     def close(self) -> None:
         pass
 
@@ -76,7 +95,7 @@ class MockStdinWithBuffer:
     def __init__(self, inputs: str):
         self.inputs = inputs
         self._stringio = StringIO(inputs)
-        self.buffer = MockBuffer(inputs)
+        self.buffer = BytesIO(inputs.encode("utf-8"))
 
     def read(self, *args):
         return self.inputs
@@ -90,18 +109,6 @@ class MockStdinWithBuffer:
     def __getattr__(self, name):
         # Delegate other attributes to StringIO
         return getattr(self._stringio, name)
-
-
-class MockBuffer:
-    def __init__(self, inputs: str):
-        self.inputs = inputs.encode("utf-8")  # Convert to bytes
-
-    def read(self, *args):
-        # Return as byte strings that can be split
-        return self.inputs
-
-    def readline(self, *args):
-        return self.inputs.split(b"\n")[0] + b"\n"
 
 
 def clean_if_name(code: str) -> str:
