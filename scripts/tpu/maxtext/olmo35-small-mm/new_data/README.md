@@ -181,6 +181,12 @@ four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `pro
 - **A seed run on the other H319 recipe** is rendered but not registered or launched:
   `runs/candidates/h321-v5-lowlr-4x8x8-s1.yaml` (the `lowlr` control's manifest with the same five changes the `vlr`
   seed run has). It is for the case that H319's read names `lowlr`; launching it needs an amendment of H321 first.
+- **After a launch.** `step20_summary.sh JOBSET RUN_NAME NPODS OUT_DIR` writes the first-20-updates record of a
+  production run (dropped MoE tokens, non-finite probes, skipped rows and tracebacks over every pod, restarts, the
+  learning rates in the log, losses). The bundle gates ran at LM 1.8e-4, so a run on another recipe is checked again
+  this way. `wandb_losses.py RUN [RUN ...]` prints the first logged losses of runs from W&B: a bundle run follows
+  its control update by update, and two runs that print the same first losses were fed the same first batches
+  (this is how the 4x8x8 and the 8x8x8 were shown to train on the same batches in the same order).
 - **Watching.** `watch_runs.py CONFIG.json STATE.json [--max-hours 6] [--sleep 600] [--once]` exits with one
   `CHANGE:` line per new event: one of our TPU runs ending, restarting or stalling (cluster and W&B, so it keeps
   working when the gcloud login has expired), a slice freeing up or being taken, an export + eval chain failing or
