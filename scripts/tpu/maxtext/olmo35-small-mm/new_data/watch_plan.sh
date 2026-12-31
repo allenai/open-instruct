@@ -60,6 +60,7 @@ while (( $(date +%s) < end )); do
     kstate=ok
   fi
   read -r wst wstep wage <<< "$(wb)"
+  [[ -n "${SEED_DONE:-}" ]] && wst="known-finished"      # SEED_DONE=1: the run's end has been seen; do not report it again
   case "$wst" in
     finished) echo "CHANGE: seed run finished according to W&B (last step $wstep)"; exit 0;;
     failed|crashed|killed) echo "CHANGE: seed run is '$wst' according to W&B (last step $wstep)"; exit 0;;

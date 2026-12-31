@@ -181,7 +181,10 @@ four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `pro
 - **A seed run on the other H319 recipe** is rendered but not registered or launched:
   `runs/candidates/h321-v5-lowlr-4x8x8-s1.yaml` (the `lowlr` control's manifest with the same five changes the `vlr`
   seed run has). It is for the case that H319's read names `lowlr`; launching it needs an amendment of H321 first.
-- **Watching.** `watch_plan.sh` exits with one line when something the plan waits on changes (H319's read, the seed
-  run stalling or ending, a baseline eval job finishing). It reads the run from W&B as well as from the cluster, so it
-  keeps working when the gcloud login has expired. `WATCH="label=<experiment id> label=<jobs file>"` adds Beaker jobs:
-  an experiment is reported when it finishes, a jobs file when all of its jobs have.
+- **Watching.** `watch_runs.py CONFIG.json STATE.json [--max-hours 6] [--sleep 600] [--once]` exits with one
+  `CHANGE:` line per new event: one of our TPU runs ending, restarting or stalling (cluster and W&B, so it keeps
+  working when the gcloud login has expired), a slice freeing up or being taken, an export + eval chain failing or
+  finishing its submissions, a list of Beaker eval jobs being complete, a new comment on a ledger issue. The state
+  file remembers what was reported, so it can be started again after each event. Its docstring has the config keys;
+  the config in use is `runs/watch/config.json` of the work area. `watch_plan.sh` is the earlier single-run version
+  (H319's read, the seed run, baseline eval jobs), kept for reference.
