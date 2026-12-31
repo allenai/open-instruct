@@ -548,7 +548,12 @@ class GRPOTrainModule(TransformerTrainModule):
                 ratio = torch.exp(log_ratio)
 
                 rho = grpo_utils.compute_rho_correction(
-                    old_logprob, vllm_logprobs, response_mask, advantages[:, 1:], self.grpo_config
+                    old_logprob,
+                    vllm_logprobs,
+                    response_mask,
+                    advantages[:, 1:],
+                    self.grpo_config,
+                    attention_mask=data_BT.attention_masks[sample_idx][:, 1:],
                 )
                 grpo_utils.accumulate_rho_histograms(rho_histograms, rho)
 
