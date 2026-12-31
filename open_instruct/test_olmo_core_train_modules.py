@@ -370,6 +370,57 @@ class TestComputeGRPOLoss(unittest.TestCase):
             correction.metrics["val/rho_drop_high_frac"], torch.tensor([[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]])
         )
 
+    def test_rho_mask_sequence_level_packed(self):
+        config = _make_grpo_config(
+            use_rho_correction=True, rho_mask_lower_bound=0.5, rho_mask_upper_bound=2.0, rho_mask_sequence_level=True
+        )
+        # Single packed row: prompt + healthy response (doc 1, rho=1.0), prompt + divergent response (doc 2, rho=9.0), padding (0).
+        old_logprob = torch.log(torch.tensor([[1.0, 1.0, 1.0, 1.0, 9.0, 9.0, 1.0]]))
+        vllm_logprobs = torch.zeros_like(old_logprob)
+        response_mask = torch.tensor([[False, True, True, False, True, True, False]])
+        attention_mask = torch.tensor([[1, 1, 1, 2, 2, 2, 0]])
+        advantages = torch.ones_like(old_logprob)
+
+        correction = grpo_utils.compute_rho_correction(
+            old_logprob, vllm_logprobs, response_mask, advantages, config, attention_mask=attention_mask
+        )
+
+        # Doc 1 stays kept (weight=1.0); only doc 2 is dropped (weight=0.0).
+        torch.testing.assert_close(correction.weights, torch.tensor([[0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0]]))
+        torch.testing.assert_close(
+            correction.metrics["val/rho_drop_high_frac"], torch.tensor([[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0]])
+        )
+        torch.testing.assert_close(correction.metrics["val/rho_drop_low_frac"], torch.zeros((1, 7)))
+
+    def test_rho_mask_tv_divergence_packed(self):
+        config = _make_grpo_config(
+            use_rho_correction=True, rho_mask_lower_bound=0.0, rho_mask_upper_bound=2.0, rho_mask_tv_divergence=True
+        )
+        # Single packed row: doc 1 has |rho - 1| = 0.0 (kept), doc 2 has |rho - 1| = 3.0 > 2.0 (dropped).
+        old_logprob = torch.log(torch.tensor([[1.0, 1.0, 4.0, 4.0, 1.0]]))
+        vllm_logprobs = torch.zeros_like(old_logprob)
+        response_mask = torch.tensor([[True, True, True, True, False]])
+        attention_mask = torch.tensor([[1, 1, 2, 2, 0]])
+        advantages = torch.ones_like(old_logprob)
+
+        correction = grpo_utils.compute_rho_correction(
+            old_logprob, vllm_logprobs, response_mask, advantages, config, attention_mask=attention_mask
+        )
+
+        torch.testing.assert_close(correction.weights, torch.tensor([[1.0, 1.0, 0.0, 0.0, 0.0]]))
+        torch.testing.assert_close(
+            correction.metrics["val/rho_drop_high_frac"], torch.tensor([[0.0, 0.0, 1.0, 1.0, 0.0]])
+        )
+
+    def test_sequence_level_mean_packed_edge_cases(self):
+        # All-zero padding row and masked-out NaN values stay finite and isolated per doc.
+        values = torch.tensor([[float("nan"), 2.0, 4.0, 10.0, float("nan")], [1.0, 2.0, 3.0, 4.0, 5.0]])
+        response_mask = torch.tensor([[False, True, True, True, False], [False, False, False, False, False]])
+        attention_mask = torch.tensor([[1, 1, 1, 2, 0], [0, 0, 0, 0, 0]])
+
+        means = grpo_utils._sequence_level_mean(values, response_mask, attention_mask)
+        torch.testing.assert_close(means, torch.tensor([[3.0, 3.0, 3.0, 10.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0]]))
+
     def test_rho_mask_zeroes_loss(self):
         config = _make_grpo_config()
         new_logprobs = torch.randn(1, 3)

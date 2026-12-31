@@ -412,17 +412,43 @@ def _rho_drop_masks(
     return dropped_low, dropped_high
 
 
-def _sequence_level_mean(values: torch.Tensor, response_mask: torch.Tensor) -> torch.Tensor:
+def _sequence_level_mean(
+    values: torch.Tensor, response_mask: torch.Tensor, attention_mask: torch.Tensor | None = None
+) -> torch.Tensor:
     """Per-sequence masked mean, broadcast back to every token.
 
-    Sequences are identified with rows of ``values`` (shape [B, T]); padding tokens
-    are excluded from the count. Empty rows return 0.
+    When ``attention_mask`` is provided with positive per-sequence document IDs
+    (as emitted by ``pack_sequences``, with 0 for padding), averages are
+    computed independently per ``(row, doc_id)`` so packed sequences do not
+    contaminate one another. Otherwise sequences are identified with rows of
+    ``values`` (shape [B, T]). Empty sequences return 0.
     """
-    valid = response_mask.float()
-    seq_sum = (values * valid).sum(dim=-1, keepdim=True)
-    seq_count = valid.sum(dim=-1, keepdim=True).clamp_min(1.0)
-    seq_mean = seq_sum / seq_count
-    return seq_mean.expand_as(values)
+    if attention_mask is None:
+        valid = response_mask.float()
+        seq_sum = (values * valid).sum(dim=-1, keepdim=True)
+        seq_count = valid.sum(dim=-1, keepdim=True).clamp_min(1.0)
+        seq_mean = seq_sum / seq_count
+        return seq_mean.expand_as(values)
+
+    acc_dtype = torch.promote_types(values.dtype, torch.float32)
+    doc_ids = attention_mask.to(device=values.device, dtype=torch.long)
+    active = response_mask.bool() & (doc_ids > 0)
+    max_doc = int(doc_ids.max().item()) if doc_ids.numel() > 0 else 0
+    if max_doc <= 0:
+        return torch.zeros_like(values, dtype=acc_dtype)
+
+    valid = active.to(dtype=acc_dtype)
+    scatter_idx = torch.where(active, doc_ids, torch.zeros_like(doc_ids))
+    num_buckets = max_doc + 1
+    bucket_shape = (*values.shape[:-1], num_buckets)
+    bucket_sum = values.new_zeros(bucket_shape, dtype=acc_dtype)
+    bucket_count = values.new_zeros(bucket_shape, dtype=acc_dtype)
+    safe_values = torch.where(active, values.to(dtype=acc_dtype), torch.zeros_like(values, dtype=acc_dtype))
+    bucket_sum.scatter_add_(-1, scatter_idx, safe_values)
+    bucket_count.scatter_add_(-1, scatter_idx, valid)
+    bucket_mean = bucket_sum / bucket_count.clamp_min(1.0)
+    bucket_mean[..., 0] = 0.0
+    return torch.gather(bucket_mean, -1, doc_ids.clamp_min(0))
 
 
 @dataclass
@@ -448,6 +474,7 @@ def compute_rho_correction(
     response_mask: torch.Tensor,
     advantages: torch.Tensor,
     config: GRPOExperimentConfig,
+    attention_mask: torch.Tensor | None = None,
 ) -> RhoCorrection:
     """Compute the unified ρ = π^train_old / π^infer_old correction (clamp + mask)."""
     logprob_diff = torch.where(
@@ -459,7 +486,9 @@ def compute_rho_correction(
         return RhoCorrection(weights=torch.ones_like(rho), metrics={}, histogram_metrics=rho_hist)
 
     rho_effective = (
-        torch.exp(_sequence_level_mean(logprob_diff, response_mask)) if config.rho_mask_sequence_level else rho
+        torch.exp(_sequence_level_mean(logprob_diff, response_mask, attention_mask))
+        if config.rho_mask_sequence_level
+        else rho
     )
 
     if config.rho_mask_tv_divergence:
@@ -467,7 +496,7 @@ def compute_rho_correction(
         # calculate sequence-level TV divergence with abs(rho - 1)
         # filter if TV divergence > delta and advantage * logprob_diff > 0
         tv_divergence = torch.abs(rho - 1.0)
-        tv_sequence_level = _sequence_level_mean(tv_divergence, response_mask)
+        tv_sequence_level = _sequence_level_mean(tv_divergence, response_mask, attention_mask)
         tv_dropped_low, tv_dropped_high = _rho_drop_masks(
             tv_sequence_level, response_mask, config.rho_mask_lower_bound, config.rho_mask_upper_bound
         )
