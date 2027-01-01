@@ -129,7 +129,9 @@ four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `pro
 - **olmo-eval:** branch `jasonr/v8-sft-eval-screens`, which is the 24-crop suite's commit (`8b69140e`) plus the two
   commits that add the screen tasks and one that fixes CharXiv's reasoning grader (below). The provider code is
   unchanged.
-- **Priority:** `high` by default, not `urgent`, so these jobs never queue ahead of a run's own suite.
+- **Priority:** `urgent` by default since 2027-01-01. The eval cluster's queue is all `urgent` work, and the jobs
+  sent at `high` on 2026-12-31 had not started 26 hours later. A run's own suite is submitted before these, so it
+  still queues ahead of them.
 - **Judges:** CharXiv is graded by `gpt-4o-2024-08-06` and needs the OpenAI secret (`OPENAI_SECRET`, a Beaker secret
   name). MathVista runs as `math_vista:offline` (letter matching and number parsing, no API): the default task
   extracts answers with `gpt-4-0613`, which OpenAI has retired, and v5's first baseline job therefore scored 611 of
@@ -184,15 +186,20 @@ four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `pro
   `evals/caption_rejudge/LABEL/out/LABEL.json` and `LABEL.captions.jsonl`; `pair_margins.py` finds the second by the
   model tag (or `--captions-a/-b FILE`) and pairs the per-caption mean of recall and consistency. A run that has not
   been re-judged gets no Dense Caption margin. v5: 54.43 (Rustin's re-judge); H319 `vlr`: 56.39.
-- **Text cells, a quick look only.** `pair_margins.py` also takes the text track's records
-  (`launched_<key>.tsv,agentic_<key>.tsv`): RULER+ tasks use their single metric, SWE-bench Verified is the
-  per-instance mean over its four repeats, the bands (MMLU, BFCL, HMMT, AIME, RULER+ by length) are unweighted means
-  of their tasks; TB Lite and MultiChallenge save no per-item value there and get no half-width. The registered text
-  margins do not come from this: they come from the ledger's records and its estimator
-  (`experiments/h295/estimator.py`, `experiments/h300/pooled_floor.py`).
-- **A seed run on the other H319 recipe** is rendered but not registered or launched:
-  `runs/candidates/h321-v5-lowlr-4x8x8-s1.yaml` (the `lowlr` control's manifest with the same five changes the `vlr`
-  seed run has). It is for the case that H319's read names `lowlr`; launching it needs an amendment of H321 first.
+- **Text and agentic reads: `text_items_fetch.py` and `text_margins.py`.** `python3 -I text_items_fetch.py KEY ...`
+  downloads the per-question results of a run's 58 dev cells and 5 agentic cells into its own cache (KEY: `v8v5`,
+  `h319vlr`, `h319lowlr`, or a key of the chain such as `h321s1`; cells still running are reported and fetched by a
+  later call). Then, from a checkout of the ledger, `uv run python text_margins.py pair KEY_A KEY_B [--json OUT]`
+  prints every band with both values, F, W and the margin. The values are the text table's (each task's primary
+  metric; MMLU, BFCL, HMMT, AIME and RULER+ by length are unweighted means of their tasks). W comes from the ledger's
+  parser and statistics under the rules of `experiments/h295/estimator.py`; SWE-bench Verified and TB Lite use H319's
+  item bootstrap. Checked on 2027-01-01 against H319's results table: every value and both agentic intervals
+  reproduce. The file's header has the three cells it reads itself (BFCL live, WildGuardTest, MultiChallenge) and
+  what TB Lite's items are. `pair_margins.py` is for the vision reads; its text mode was a quick look and is
+  superseded by this.
+- **The second seed run, on `lowlr`'s recipe** (`runs/candidates/h321-v5-lowlr-4x8x8-s1.yaml`: the `lowlr` control's
+  manifest with the same five changes the `vlr` seed run has) is registered in H321 since the amendment of
+  2026-12-31 and launches on the 4x8x8 when H323 ends.
 - **Launching when a slice frees.** `launch_when_free.sh SLICE WAIT_JOBSET MANIFEST SHA256 NEW_JOBSET OUT_DIR
   [MAX_HOURS]`, started detached, applies a registered manifest once the run before it has Completed and the slice
   has no Running or Pending pod. It refuses (and says why in `OUT_DIR/launcher.log`) if that run failed, if another

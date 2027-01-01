@@ -23,7 +23,8 @@
 # olmo-eval: OE [/root/olmo-eval-wt-v8x], branch jasonr/v8-sft-eval-screens = rustins/v8-small-mm-sft-eval@8b69140e (the
 # commit of the 24-crop suite) plus the two commits that add the screen tasks; the provider code is 8b69140e's. The
 # checkout must be clean and pushed: the job installs its HEAD.
-# Env: PRIORITY [high: these numbers are not urgent and must not queue ahead of a run's own suite], GPUS [8],
+# Env: PRIORITY [urgent: the eval cluster's queue is all urgent work, and jobs sent at high did not start in 26 hours
+#      (2026-12-31 to 2027-01-01); a run's own suite is submitted before these, so it still queues ahead], GPUS [8],
 #      WORKSPACE [ai2/oe-olmo3p5-mt], BUDGET [ai2/oe-other], OPENAI_SECRET [jasonr_OPENAI_API_KEY],
 #      CHARXIV_CACHE [v8-new-data/evals/cache/charxiv_judge].
 # Idempotent per tag: a tag with a recorded rc=0 Beaker ID in OUT_FILE is skipped. Line format as the 24-crop launcher:
@@ -35,7 +36,7 @@ OE=${OE:-/root/olmo-eval-wt-v8x}
 PY=${OLMO_EVAL_PY:-/weka/oe-training-default/rustin/olmo-eval/.venv/bin/python}
 TOK=/weka/oe-training-default/jasonr/mmsft-eval/tokenizers/dolma2-tokenizer-olmo35-8b97170
 OC_V8=35d273ae0a94d6046196f209076fd765dff70f57   # model code identical to the training commit 9772e6e51
-PRIORITY=${PRIORITY:-high}; GPUS=${GPUS:-8}; WORKSPACE=${WORKSPACE:-ai2/oe-olmo3p5-mt}; BUDGET=${BUDGET:-ai2/oe-other}
+PRIORITY=${PRIORITY:-urgent}; GPUS=${GPUS:-8}; WORKSPACE=${WORKSPACE:-ai2/oe-olmo3p5-mt}; BUDGET=${BUDGET:-ai2/oe-other}
 OPENAI_SECRET=${OPENAI_SECRET:-jasonr_OPENAI_API_KEY}
 TAGS=${TAGS:-charxiv mathvista omnidoc screens}
 DOWNLOADS=/weka/oe-training-default/jasonr/olmo-eval-downloads   # OSWorld-G's pinned files, so the job needs no GitHub
