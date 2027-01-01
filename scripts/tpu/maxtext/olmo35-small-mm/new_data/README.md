@@ -217,6 +217,10 @@ four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `pro
   for the whole run is gone at the end (H323 has it only for its last 40 minutes: 2 rows, both in v5's sources).
   `wandb_skips.py RUN [RUN ...]` reads every logged update of a run from W&B and prints how many are missing and how
   many have `optim/step_skipped` set: the end-of-run check that all 11,088 updates were applied.
+  `wandb_batches.py RUN_A RUN_B [--upto N]` compares three logged numbers that depend on the batch alone (text
+  tokens, image tokens, total loss weight): two runs in the same data order agree on all three at every update, and a
+  bundle run agrees with its control on the text tokens. This is sharper than comparing losses, which differ in the
+  third decimal across slices even at update 0.
 - **Watching.** `watch_runs.py CONFIG.json STATE.json [--max-hours 6] [--sleep 600] [--once]` exits with one
   `CHANGE:` line per new event: one of our TPU runs ending, restarting or stalling (cluster and W&B, so it keeps
   working when the gcloud login has expired), a slice freeing up or being taken, an export + eval chain failing or
