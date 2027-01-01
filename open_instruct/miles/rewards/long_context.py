@@ -7,12 +7,13 @@ of the supplied references, not the factual validity of a synthesized question.
 import math
 import re
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 
 from open_instruct.miles.rewards import deterministic_verifiers as common
 from open_instruct.miles.rewards import task_verifiers
 
 KIND = "long_context_v1"
-SCORER_REVISION = "long_context_v1.5"
+SCORER_REVISION = "long_context_v1.6"
 METRICS = {"exact", "docqa", "decimal", "choice", "lines_f1", "ndcg", "line_accuracy"}
 
 
@@ -111,8 +112,9 @@ def score(prediction, target, *, selected_input=False):
         if len(final) > 128 or re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d{1,3})?", final) is None:
             return 0.0
         try:
-            actual, expected = Decimal(final), Decimal(gold[0])
-            return float(abs(actual - expected) <= max(Decimal("0.000001"), abs(expected) * Decimal("0.0001")))
+            # Decimal subtraction can round an out-of-tolerance difference down to the boundary.
+            actual, expected = Fraction(Decimal(final)), Fraction(Decimal(gold[0]))
+            return float(abs(actual - expected) <= max(Fraction(1, 1_000_000), abs(expected) / 10_000))
         except InvalidOperation:
             return 0.0
     if metric == "line_accuracy":
