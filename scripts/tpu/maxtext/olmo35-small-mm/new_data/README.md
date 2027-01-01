@@ -39,7 +39,8 @@ Everything here ran on Weka under `/weka/oe-training-default/jasonr/v8-new-data/
    examples and gives each new source `token_share x dose / mean_tokens` examples. The image dose, image rows and
    updates do not change.
 7. **Upload** the sources and the mixture to the bucket and run `verify_bucket.py`: every file a row uses is there
-   with the local size, and `prepared.jsonl` has the local md5.
+   with the local size, and `prepared.jsonl` has the local checksum (md5, or crc32c for a file gsutil uploaded in
+   parts: such objects have no md5). A source in the olmOCR-mix layout (no `prepared.jsonl`) is compared as a tree.
 8. **Gate**: 20 updates on the 4x4x8 with the bundle's mixture (`k8s/olmo35-small-mm-sft-4x4x8-v8-h322-gate`), then
    `check_bundle_gate.py <control gate logs> <gate logs> <mixture.json> <spec.json>`. It requires the control's text
    rows and image slots, identical text-only batches, every new source built with the spec's row count on every
@@ -126,7 +127,8 @@ four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `pro
 `thinking=generate`, the same OLMo-core commit).
 
 - **olmo-eval:** branch `jasonr/v8-sft-eval-screens`, which is the 24-crop suite's commit (`8b69140e`) plus the two
-  commits that add the screen tasks. The provider code is unchanged.
+  commits that add the screen tasks and one that fixes CharXiv's reasoning grader (below). The provider code is
+  unchanged.
 - **Priority:** `high` by default, not `urgent`, so these jobs never queue ahead of a run's own suite.
 - **Judges:** CharXiv is graded by `gpt-4o-2024-08-06` and needs the OpenAI secret (`OPENAI_SECRET`, a Beaker secret
   name). MathVista runs as `math_vista:offline` (letter matching and number parsing, no API): the default task
@@ -134,10 +136,20 @@ four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `pro
   1,000 answers as errors (reported 21.6, not a score). `rescore_mathvista_offline.py LABEL PREDICTIONS.jsonl` applies
   the offline scorer to answers a job already saved (v5: 56.7). `pair_margins.py` flags any read with scoring errors
   on more than 1% of its answers as not a score.
-- **CharXiv's token budget:** both CharXiv tasks run at the suite's reasoning settings (16,384 new tokens, T 0.6,
-  top-p 0.95, as `cot_mmmu`). At their default of 1,024 tokens the model's reasoning is cut off before an answer: on
+- **CharXiv's token budget:** CharXiv runs at the suite's reasoning settings (16,384 new tokens, T 0.6,
+  top-p 0.95, as `cot_mmmu`). At the default of 1,024 tokens the model's reasoning is cut off before an answer: on
   v5's first baseline job 574 of 1,000 reasoning answers and 821 of 4,000 descriptive ones were cut (reported 23.6 and
   77.8). A low score on a benchmark whose prompt makes the model reason is a reason to look at answer lengths first.
+- **CharXiv: the reasoning split only.** The `charxiv` tag runs `charxiv_reasoning` (1,000 questions, about 3 h on 8
+  GPUs). At the reasoning settings a batch of 32 takes 14 to 68 minutes, so the 4,000 descriptive questions add about
+  11 h: both together are past the 8 h a `high` job is safe from preemption, and a preempted job starts again from
+  zero (two did, 2027-01-01). `TAGS=charxiv_desc` runs the descriptive split when it is wanted.
+- **CharXiv's grader:** the official grading prompt asks the judge for keys `[extract_answer, score]` and shows
+  `extracted_answer` in its examples; the code read only the second. `gpt-4o-2024-08-06` uses the first on a share of
+  the questions; each such grade was retried ten times and then counted as wrong (`n_invalid`: 427 of 1,000 on v5's
+  first job). The branch's last commit accepts either key. The judge's grades are cached on weka
+  (`evals/cache/charxiv_judge`), so a restarted or repeated job does not pay for them again. Check `n_invalid` on
+  every CharXiv read.
 - **OmniDocBench's overall** is on 0 to 100 and is the mean of three parts over different page elements, so the tool's
   half-width for it (from the per-page overall) is approximate.
 - **OSWorld-G** reads its pinned files from `/weka/oe-training-default/jasonr/olmo-eval-downloads`.
@@ -181,6 +193,11 @@ four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `pro
 - **A seed run on the other H319 recipe** is rendered but not registered or launched:
   `runs/candidates/h321-v5-lowlr-4x8x8-s1.yaml` (the `lowlr` control's manifest with the same five changes the `vlr`
   seed run has). It is for the case that H319's read names `lowlr`; launching it needs an amendment of H321 first.
+- **Launching when a slice frees.** `launch_when_free.sh SLICE WAIT_JOBSET MANIFEST SHA256 NEW_JOBSET OUT_DIR
+  [MAX_HOURS]`, started detached, applies a registered manifest once the run before it has Completed and the slice
+  has no Running or Pending pod. It refuses (and says why in `OUT_DIR/launcher.log`) if that run failed, if another
+  JobSet holds the slice, if the new JobSet exists or if the manifest's checksum is not the registered one. It exists
+  because a slice stood idle for almost nine hours on 2027-01-01 while the session that was to launch had stopped.
 - **After a launch.** `step20_summary.sh JOBSET RUN_NAME NPODS OUT_DIR` writes the first-20-updates record of a
   production run (dropped MoE tokens, non-finite probes, skipped rows and tracebacks over every pod, restarts, the
   learning rates in the log, losses). The bundle gates ran at LM 1.8e-4, so a run on another recipe is checked again

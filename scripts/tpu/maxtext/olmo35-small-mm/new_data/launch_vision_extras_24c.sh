@@ -4,11 +4,16 @@
 # Rustin's launcher for v5): olmo_core_vlm, 24 crops, prompt_format olmo35, thinking=generate, the same OLMo-core commit.
 #   launch_vision_extras_24c.sh MODEL_TAG MODEL_PATH OUT_FILE [--dry-run]
 # Tags (TAGS selects; default all four):
-#   charxiv    charxiv_descriptive charxiv_reasoning   (judge gpt-4o-2024-08-06, needs the OpenAI secret). Run at the
-#              suite's reasoning settings (16,384 new tokens, T 0.6, top-p 0.95, as its cot_* tags): at the tasks'
-#              default of 1,024 tokens the model's reasoning is cut off before an answer. On v5's first baseline job
-#              (2026-12-30) 574 of the 1,000 reasoning answers and 821 of the 4,000 descriptive ones ran past 2,500
-#              characters and scored 1.7% and 47%, against 53% and 86% for the rest.
+#   charxiv    charxiv_reasoning                       (the 1,000 reasoning questions; judge gpt-4o-2024-08-06, needs
+#              the OpenAI secret). Run at the suite's reasoning settings (16,384 new tokens, T 0.6, top-p 0.95, as its
+#              cot_* tags): at the tasks' default of 1,024 tokens the model's reasoning is cut off before an answer. On
+#              v5's first baseline job (2026-12-30) 574 of the 1,000 reasoning answers and 821 of the 4,000 descriptive
+#              ones ran past 2,500 characters and scored 1.7% and 47%, against 53% and 86% for the rest.
+#              The judge's grades are kept in CHARXIV_CACHE (on weka), so a restarted job does not pay for them twice.
+#   charxiv_desc  charxiv_descriptive                  (the 4,000 descriptive questions, same settings). NOT in the
+#              default TAGS: at these settings a batch of 32 takes 14 to 68 minutes, so both tasks together need about
+#              14 h on 8 GPUs, past the 8 h a high-priority job is safe from preemption; two such jobs were preempted
+#              at 8 h on 2027-01-01 and would have restarted from zero. The reasoning split alone takes about 3 h.
 #   mathvista  math_vista:offline                      (deterministic answer extraction, no API. NOT the default
 #              math_vista task: its extractor calls gpt-4-0613, which OpenAI has retired, so 611 of 1,000 answers got a
 #              scoring error and counted 0 on v5's first baseline job, 2026-12-30. rescore_mathvista_offline.py applies
@@ -19,7 +24,8 @@
 # commit of the 24-crop suite) plus the two commits that add the screen tasks; the provider code is 8b69140e's. The
 # checkout must be clean and pushed: the job installs its HEAD.
 # Env: PRIORITY [high: these numbers are not urgent and must not queue ahead of a run's own suite], GPUS [8],
-#      WORKSPACE [ai2/oe-olmo3p5-mt], BUDGET [ai2/oe-other], OPENAI_SECRET [jasonr_OPENAI_API_KEY].
+#      WORKSPACE [ai2/oe-olmo3p5-mt], BUDGET [ai2/oe-other], OPENAI_SECRET [jasonr_OPENAI_API_KEY],
+#      CHARXIV_CACHE [v8-new-data/evals/cache/charxiv_judge].
 # Idempotent per tag: a tag with a recorded rc=0 Beaker ID in OUT_FILE is skipped. Line format as the 24-crop launcher:
 #   <MODEL_TAG> <tag> <experiment id> rc=<rc> log=<log>
 set -uo pipefail
@@ -33,6 +39,7 @@ PRIORITY=${PRIORITY:-high}; GPUS=${GPUS:-8}; WORKSPACE=${WORKSPACE:-ai2/oe-olmo3
 OPENAI_SECRET=${OPENAI_SECRET:-jasonr_OPENAI_API_KEY}
 TAGS=${TAGS:-charxiv mathvista omnidoc screens}
 DOWNLOADS=/weka/oe-training-default/jasonr/olmo-eval-downloads   # OSWorld-G's pinned files, so the job needs no GitHub
+CHARXIV_CACHE=${CHARXIV_CACHE:-/weka/oe-training-default/jasonr/v8-new-data/evals/cache/charxiv_judge}   # one file per graded prompt
 
 export OLMO_EVAL_EXTRA_WEKA_BUCKETS=olmo-3p5-post-checkpoints
 export PYTHONDONTWRITEBYTECODE=1
@@ -55,7 +62,7 @@ launch_one() {
   local args=()
   for t in $tasks; do
     args+=(-t "$t")
-    [[ "$tag" == charxiv ]] && args+=(-o max_tokens=16384 -o temperature=0.6 -o top_p=0.95)   # per task, as the suite's cot_* tags
+    [[ "$tag" == charxiv* ]] && args+=(-o max_tokens=16384 -o temperature=0.6 -o top_p=0.95)   # per task, as the suite's cot_* tags
   done
   local prov=(
     -o provider.kind=olmo_core_vlm
@@ -70,7 +77,7 @@ launch_one() {
     -o 'provider.dependencies=["flash-linear-attention==0.5.2"]'
   )
   local sec=()
-  [[ "$tag" == charxiv ]] && sec=(--secret-env "$OPENAI_SECRET:OPENAI_API_KEY")
+  [[ "$tag" == charxiv* ]] && sec=(--secret-env "$OPENAI_SECRET:OPENAI_API_KEY" --env "CHARXIV_GPT_CACHE_DIR=$CHARXIV_CACHE")
   local grp=(-g "olmo35-mmsft-${MODEL_TAG}-c24-extras") mode=(--yes)
   local exp_name="jasonr-sft-c24-extras-${MODEL_TAG}-${tag}"
   local log="$LOG_DIR/${MODEL_TAG}_${tag}_$(date +%Y%m%d_%H%M%S).log"
@@ -95,7 +102,8 @@ launch_one() {
 }
 
 for spec in \
-  "charxiv|charxiv_descriptive charxiv_reasoning" \
+  "charxiv|charxiv_reasoning" \
+  "charxiv_desc|charxiv_descriptive" \
   "mathvista|math_vista:offline" \
   "omnidoc|omnidocbench_en" \
   "screens|screen_spot_v2 screen_spot_pro os_world_g"; do
