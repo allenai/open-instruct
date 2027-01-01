@@ -211,6 +211,12 @@ four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `pro
   this way. `wandb_losses.py RUN [RUN ...]` prints the first logged losses of runs from W&B: a bundle run follows
   its control update by update, and two runs that print the same first losses were fed the same first batches
   (this is how the 4x8x8 and the 8x8x8 were shown to train on the same batches in the same order).
+- **During and at the end of a run.** `skip_tally.sh JOBSET OUT_DIR [INTERVAL_S] [MAX_HOURS]`, started detached right
+  after a launch, keeps a running record of the rows the data loader skips (`OUT_DIR/skips.txt`, counts per dataset
+  class in `skips_summary.txt`). Pods keep only the last 40 minutes to 2 hours of their logs, so without it the count
+  for the whole run is gone at the end (H323 has it only for its last 40 minutes: 2 rows, both in v5's sources).
+  `wandb_skips.py RUN [RUN ...]` reads every logged update of a run from W&B and prints how many are missing and how
+  many have `optim/step_skipped` set: the end-of-run check that all 11,088 updates were applied.
 - **Watching.** `watch_runs.py CONFIG.json STATE.json [--max-hours 6] [--sleep 600] [--once]` exits with one
   `CHANGE:` line per new event: one of our TPU runs ending, restarting or stalling (cluster and W&B, so it keeps
   working when the gcloud login has expired), a slice freeing up or being taken, an export + eval chain failing or
