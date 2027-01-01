@@ -241,6 +241,13 @@ four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `pro
   reproduce. The file's header has the three cells it reads itself (BFCL live, WildGuardTest, MultiChallenge) and
   what TB Lite's items are. `pair_margins.py` is for the vision reads; its text mode was a quick look and is
   superseded by this.
+- **CharXiv answer styles.** The vision evals run with `thinking=generate`: the prompt ends at `<think>` and the
+  model chooses whether to reason. On CharXiv's open prompt these models close the think block at once and then
+  either answer in a few words or write their reasoning out, so a CharXiv score mixes chart reading with how often
+  a run reasons (on 2027-01-01: v5 reasons on 68% of the 1,000 reasoning questions and scores 45.3, `lowlr` on 33%
+  and scores 39.4; where `lowlr` reasons the two score the same). `python3 -I charxiv_style.py CACHE
+  name=EXPERIMENT_ID ...` prints each run's count and score per style (short, written out, runaway) and, for the
+  first run against each other one, the split on the same questions. State it with every CharXiv comparison.
 - **The second seed run, on `lowlr`'s recipe** (`runs/candidates/h321-v5-lowlr-4x8x8-s1.yaml`: the `lowlr` control's
   manifest with the same five changes the `vlr` seed run has) is registered in H321 since the amendment of
   2026-12-31 and launches on the 4x8x8 when H323 ends.
