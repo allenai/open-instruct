@@ -1,0 +1,36 @@
+{
+ "name": "h325-count7",
+ "base": "/root/wt/maxtext-seedpair/src/maxtext/configs/olmo/olmo_mm/olmo35_small_mmsft_images_s2v5_3p0b.json",
+ "keep": 0.929,
+ "new_sources": {
+  "h325_oi_count": {
+   "token_share": 0.0605,
+   "mean_tokens": 1432.44,
+   "mean_loss_weight": 7.91,
+   "rows": 63598,
+   "dataset_sha256": "7e51ce5cba1e3e0d23e1308642c7684cac57c569f14fad08ef6dbe990b8200b9",
+   "max_epochs": 2.0,
+   "template": "pixmo_count_v2",
+   "overrides": {
+    "dataset_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/oi_count/dataset"
+   }
+  },
+  "h325_point_explanations": {
+   "token_share": 0.0105,
+   "mean_tokens": 1908.11,
+   "mean_loss_weight": 390.96,
+   "rows": 16546,
+   "prepared_sha256": "574e2bd9e50f65afe595ecb43b4c97b1d0e81b6be6464731595c93d42a2891d7",
+   "max_epochs": 1.0,
+   "template": "v5_nemotron_sat_spatial_qa",
+   "overrides": {
+    "jsonl_path": "/weka/oe-training-default/jasonr/v8-new-data/sources/pixmo_point_explanations/prepared.jsonl",
+    "image_root": "/weka/oe-training-default/jasonr/v8-new-data/sources/pixmo_point_explanations/images",
+    "p_high_res": 0.5,
+    "max_images": 1
+   }
+  }
+ },
+ "measured_by": "scripts/probe_source.py with OLMo-core 9772e6e51, 0 failed rows; sampled rows per source: h325_oi_count 1200, h325_point_explanations 800",
+ "rows_note": "Rows and means are those of the final data: the counting set after the completeness check, the leak drop and the non-RGB drop; the point explanations after the leak drop."
+}

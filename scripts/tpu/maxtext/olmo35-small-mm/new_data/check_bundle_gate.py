@@ -30,6 +30,7 @@ WEIGHTS = re.compile(r"completed step: (\d+), .*?total_weights: ([\d.]+),")
 LEVEL = re.compile(r"^([WE])\d{4} [\d:.]+\s+\d+ ([A-Za-z_0-9]+\.py):\d+\] (.*)$")
 NEMOTRON = re.compile(r"\] nemotron (\S+): (\d+) rows")
 OLMOCR = re.compile(r"\] olmOCR-mix (\S+): (\d+) of (\d+) pages kept")
+PIXMO_COUNT = re.compile(r"\] PixMoCountV2 \((\S+)/train\): (\d+) of (\d+) images have a trainable point set")
 SKIPPED = re.compile(r"total_data_errors=\d+")
 
 
@@ -47,6 +48,9 @@ def scan(dirname):
         m = OLMOCR.search(line)
         if m:
           built.setdefault(host, collections.Counter())[("olmocr", m[1], int(m[2]), int(m[3]))] += 1
+        m = PIXMO_COUNT.search(line)
+        if m:
+          built.setdefault(host, collections.Counter())[("pixmo_count", m[1], int(m[2]), int(m[3]))] += 1
         m = LEVEL.match(line)
         if m:
           levels.setdefault((m[1], m[2]), []).append((host, m[3].strip()[:160]))
@@ -102,6 +106,8 @@ def main():
   for name, src in spec["new_sources"].items():
     if src["template"].startswith("olmocr"):
       expected[("olmocr", "00_documents/train", int(src["rows"]))] += 1
+    elif src["template"] == "pixmo_count_v2":  # a generated set read by v5's PixMo-Count source config
+      expected[("pixmo_count", src["overrides"]["dataset_path"], int(src["rows"]))] += 1
     else:
       expected[("jsonl", name, int(src["rows"]))] += 1
   added_ok, example = 0, None

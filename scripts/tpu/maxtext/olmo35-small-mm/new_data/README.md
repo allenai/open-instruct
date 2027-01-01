@@ -96,6 +96,49 @@ Everything here ran on Weka under `/weka/oe-training-default/jasonr/v8-new-data/
   `k8s/olmo35-small-mm-sft-4x4x8-v8-h324-gate`). This bundle lowers the supervised weight per image row (5,457
   against the control's 5,738), which is what made the checker's last check follow the predicted sign.
 
+## H325: real-scene counting and pointing at 7.1% of image tokens
+
+- **Mixture:** `mixtures/olmo35_small_mmsft_images_s2v5_3p0b_h325_count7.json`, built by `build_h325_spec.py` and
+  `make_bundle_mixture.py`. sha256 `f2cbd0b866845f2f51b18cd880059d47bbac93a5a039e0562e14aad525eb0c55`.
+- **Sources, rows, share of image tokens:** counting questions generated from Open Images V7 training boxes, 63,598
+  images with 69,159 questions (6.05%, two passes); `allenai/pixmo-point-explanations`, 16,546 rows (1.05%, one
+  pass; `prep_h325.py`). Existing sources keep 92.9%. The two take 2.8% of the image loss. The shares follow from
+  passes (`build_h325_spec.py`): at 10% every counting image would come up three times.
+- **The counting set is written in PixMo-Count v2's on-disk form** and read by v5's own `pixmo_count_v2` source
+  config with only `dataset_path` changed: same prompts, both styles (count with points, pointing only), answers
+  weighted 0.2. Nothing in the trainer changes.
+- **Open Images' boxes are often not exhaustive,** so every question is checked against a detector. In a first draw,
+  an Objects365 detector found an unboxed object of the class in 34% of the questions at a score of 0.5 or more
+  (people, cars and chairs about 45%), and most of the flags viewed were real. Only classes the detector
+  demonstrably sees are used (168), and only questions where it finds no extra object.
+- **Build,** in order. The rule files (`rules.json`, class lists, detector class map) and their checksums are in the
+  ledger, `experiments/h325/build/`; the scripts expect them in `<build>/rules` beside `<build>/work`.
+  1. `oi_count_pairs.py`, `oi_mask_points.py`, `oi_count_labels.py`: one row per (image, class) with its boxes'
+     attributes; the innermost pixel of every Open Images instance mask; the plural label of every class.
+  2. `oi_count_select.py candidates`: eligible questions in a fixed hash order, with class caps.
+  3. `oi_count_fetch_images.sh`: the candidate images from the CVDF mirror.
+  4. `oi_count_detect.py` (GPU): D-FINE detections on every candidate image. `oi_count_completeness.py`: matches
+     them to the annotated boxes; a detection that matches no box flags the question.
+  5. `oi_count_select.py final`: drops flagged questions, applies the per-count targets and class caps, and adds
+     zero-count questions for classes a person verified absent and the detector does not see.
+  6. `oi_sam2_points.py` (GPU): one on-object point for each box without an Open Images mask (SAM 2.1 hiera-large
+     prompted with the box; the point is the mask pixel farthest from the mask's edge).
+  7. `oi_count_write.py`: checks every image (RGB JPEG, no EXIF rotation) and writes the dataset, `manifest.json`
+     and `attribution.csv`. Run it first with `--placeholder` to give the leak scan a set to read, then with
+     `--drop <leak list>`.
+  - Looking at rows: `oi_count_view.py` (written rows with their points), `oi_count_view_extras.py` (annotated
+    boxes and the detector's extra objects). The measurements the rules were chosen from: `oi_count_explore.py`,
+    `oi_point_candidates.py`, `oi_point_in_mask.py`.
+- **Test-leak check:** 589 counting images are left out: 244 share an image with a benchmark (182 with TextVQA's
+  validation set, which was built from Open Images), 1 probably does, 344 have a match that cannot be verified. Of
+  the point explanations, 1,252 rows are left out (24 share a benchmark image, 4 probably do, 428 unverifiable, 796
+  repeat a benchmark question on another image).
+- **Bucket:** `verify_bucket.py` compares a saved dataset beside its `images/` tree as a whole tree.
+- **Gate:** passed on 2027-01-01 (run `jasonr-small-v8-h325-count7-gate-4x4x8`,
+  `k8s/olmo35-small-mm-sft-4x4x8-v8-h325-gate`). `check_bundle_gate.py` knows a generated set read by the
+  PixMo-Count loader: it expects the loader's own line with the set's path and image count. The bundle lowers the
+  supervised weight per image row (5,486 against the control's 5,738).
+
 ## Launching a bundle run
 
 `render_bundle_run.py <slice manifest> <recipe manifest> <out.yaml> <hypothesis> <arm> <mixture path>` writes the
@@ -121,7 +164,7 @@ mount. It prints the diff against the slice manifest; nothing else may differ.
 
 ## Benchmarks reported beside the 18-benchmark suite
 
-H322 to H324 also report CharXiv, MathVista, OmniDocBench and the screen suite (ScreenSpot-v2, ScreenSpot-Pro,
+H322 to H325 also report CharXiv, MathVista, OmniDocBench and the screen suite (ScreenSpot-v2, ScreenSpot-Pro,
 OSWorld-G). `launch_vision_extras_24c.sh <model tag> <olmo-core-export dir> <jobs file> [--dry-run]` submits them as
 four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `prompt_format=olmo35`,
 `thinking=generate`, the same OLMo-core commit).
@@ -167,6 +210,7 @@ four Beaker jobs with the provider settings of the 24-crop suite (24 crops, `pro
   the text cells (58 dev, 5 agentic). It needs gcloud for the first hour or two and must stay up for about 6 hours.
 - **Twelve candidate manifests** for H322 to H324 (each bundle on either H319 recipe and either slice) are rendered in
   `/weka/oe-training-default/jasonr/v8-new-data/runs/candidates` with their diffs against the control's manifest.
+  H325's two (`lowlr` on either slice) are there too.
 - **Comparing two runs.** `python3 -I pair_margins.py fetch JOBS`, then `pair A_JOBS B_JOBS`: for every read it pairs
   the two runs' saved per-question scores on `native_id` and prints both scores, the difference, the paired 95%
   half-width W, F = |difference| and m = max(F, W), then the five group means and the 18-benchmark mean. For the seed

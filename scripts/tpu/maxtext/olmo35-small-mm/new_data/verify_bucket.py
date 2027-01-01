@@ -6,8 +6,9 @@
 For each source: every image a row uses, prepared.jsonl and manifest.json are in the bucket with the local size; the
 bucket holds nothing else; prepared.jsonl and manifest.json have the local checksum (md5, or crc32c for an object
 that gsutil uploaded in parts: such composite objects have no md5, which an md5-only comparison reads as a mismatch).
-A source without prepared.jsonl (olmOCR-mix layout: a parquet file and a pdfs/ tree) is compared as a whole tree:
-every local file is in the bucket with its size and nothing else is; the files outside pdfs/ have the local checksum.
+A source without prepared.jsonl (olmOCR-mix layout: a parquet file and a pdfs/ tree; or a saved dataset beside its
+images/ tree, as H325's counting set) is compared as a whole tree: every local file is in the bucket with its size
+and nothing else is; the files outside pdfs/ and images/ have the local checksum.
 """
 import base64
 import hashlib
@@ -54,7 +55,7 @@ def main():
       hashed = ("prepared.jsonl", "manifest.json")
     else:  # whole tree
       expected = {os.path.relpath(os.path.join(d, n), root) for d, _, names in os.walk(root) for n in names}
-      hashed = tuple(sorted(p for p in expected if not p.startswith("pdfs/")))
+      hashed = tuple(sorted(p for p in expected if not p.startswith(("pdfs/", "images/"))))
     listing = subprocess.run(["gsutil", "ls", "-l", f"{remote}/{s}/**"], capture_output=True, text=True, check=True).stdout
     have = {}
     for line in listing.splitlines():
