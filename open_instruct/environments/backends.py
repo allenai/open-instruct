@@ -4,6 +4,7 @@ import io
 import os
 import shlex
 import tarfile
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -110,6 +111,8 @@ class DockerBackend(SandboxBackend):
         with tarfile.open(fileobj=tar_stream, mode="w") as tar:
             info = tarfile.TarInfo(name=os.path.basename(path))
             info.size = len(content)
+            # TarInfo defaults to mtime=0, which makes make, cargo etc. ignore the edit.
+            info.mtime = time.time()
             tar.addfile(info, io.BytesIO(content))
         tar_stream.seek(0)
         self._container.put_archive(os.path.dirname(path) or "/", tar_stream)
