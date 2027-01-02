@@ -25,7 +25,7 @@ from torch.distributed.tensor import DTensor, Replicate, Shard
 from transformers import PreTrainedTokenizer
 
 from open_instruct import data_loader as data_loader_lib
-from open_instruct import dpo_utils, grpo_utils, logger_utils, model_utils, padding_free_collator
+from open_instruct import dpo_utils, fipo, grpo_utils, logger_utils, model_utils, padding_free_collator
 from open_instruct.rl_utils import masked_mean
 
 logger = logger_utils.setup_logger(__name__)
@@ -432,7 +432,7 @@ class GRPOTrainModule(TransformerTrainModule):
 
         This method implements the GRPO training algorithm with:
         - Multi-epoch PPO-style training
-        - DAPO/CISPO loss variants
+        - DAPO, CISPO and FIPO loss variants
         - KL penalty computation
         - Importance sampling with clipping
         """
@@ -496,8 +496,9 @@ class GRPOTrainModule(TransformerTrainModule):
         token_counts = torch.tensor(
             [data_BT.response_masks[i][:, 1:].sum().float() for i in range(num_samples)], device=self.device
         )
+        use_fipo = self.grpo_config.loss_fn == grpo_utils.GRPOLossType.fipo
         loss_stats_B = grpo_utils.create_loss_stats(
-            num_samples, self.device, record_entropy=self.grpo_config.record_entropy
+            num_samples, self.device, record_entropy=self.grpo_config.record_entropy, include_fipo=use_fipo
         )
 
         debug_metrics_sum: dict[str, float] = {}
@@ -545,13 +546,14 @@ class GRPOTrainModule(TransformerTrainModule):
                 advantages = data_BT.advantages[sample_idx]
 
                 log_ratio = new_logprobs - old_logprob
-                ratio = torch.exp(log_ratio)
+                ratio = fipo.compute_policy_ratio(log_ratio) if use_fipo else torch.exp(log_ratio)
 
                 rho = grpo_utils.compute_rho_correction(
                     old_logprob, vllm_logprobs, response_mask, advantages[:, 1:], self.grpo_config
                 )
                 grpo_utils.accumulate_rho_histograms(rho_histograms, rho)
 
+                fipo_metrics_BT: dict[str, torch.Tensor] | None = {} if use_fipo else None
                 pg_loss, clipfrac, kl = grpo_utils.compute_grpo_loss(
                     new_logprobs=new_logprobs,
                     ratio=ratio,
@@ -559,10 +561,17 @@ class GRPOTrainModule(TransformerTrainModule):
                     ref_logprobs=ref_logprobs_BT[sample_idx] if ref_logprobs_BT is not None else None,
                     config=self.grpo_config,
                     rho_weights=rho.weights,
+                    old_logprobs=old_logprob,
+                    response_mask=response_mask,
+                    doc_ids=data_BT.attention_masks[sample_idx][:, 1:] if use_fipo else None,
+                    fipo_metrics_out=fipo_metrics_BT,
                 )
 
                 batch_start = (sample_idx // accumulation_steps) * accumulation_steps
                 loss_denominator = accumulation_token_counts[batch_start]
+                if use_fipo and loss_denominator == 0:
+                    # Keep the zero loss connected to autograd on fully masked groups.
+                    loss_denominator = 1.0
                 loss = masked_mean(pg_loss + self.grpo_config.beta * kl, response_mask, None, loss_denominator)
 
                 loss = loss * dp_world_size
@@ -581,6 +590,7 @@ class GRPOTrainModule(TransformerTrainModule):
                     entropy,
                     self.grpo_config,
                     rho_metrics=rho.metrics,
+                    fipo_metrics=fipo_metrics_BT,
                 )
 
                 num_steps += 1
@@ -611,8 +621,9 @@ class GRPOTrainModule(TransformerTrainModule):
             dist.all_reduce(tensor, op=dist.ReduceOp.SUM, group=self.trainer.dp_process_group)
 
             global_tokens = tensor[0].item()
+            denominator = max(global_tokens, 1.0) if use_fipo else global_tokens
             for i, k in enumerate(keys):
-                self.record_metric(k, (tensor[i + 1] / global_tokens).item(), reduce_type=None)
+                self.record_metric(k, (tensor[i + 1] / denominator).item(), reduce_type=None)
             if self.scheduler is not None and self.trainer.max_steps is not None:
                 lr = self.scheduler.get_lr(
                     self.optim.param_groups[0].get("initial_lr", self.optim.param_groups[0]["lr"]),

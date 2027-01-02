@@ -41,7 +41,7 @@ with contextlib.suppress(Exception):
     from deepspeed.utils import groups
 
 from open_instruct import data_loader as data_loader_lib
-from open_instruct import grpo_utils, utils
+from open_instruct import fipo, grpo_utils, utils
 from open_instruct.data_loader import add_prompt_to_generator
 from open_instruct.data_types import EnvConfig, EnvConfigEntry
 from open_instruct.rubrics.evolving_rubric_step import RUBRIC_TABLE_COLUMNS, RUBRIC_TABLE_KEY
@@ -648,7 +648,10 @@ class PolicyTrainerRayProcess(RayProcess):
         rho_histograms: dict[str, list[torch.Tensor]] = {}
         # Do multiple epochs of training on on-policy data (PPO-style), with a fresh random shuffle in each epoch
         with Timer("[Training Processes] Loss calculation", noop=self.rank != 0):
-            loss_stats_B = grpo_utils.create_loss_stats(num_samples, device, record_entropy=self.args.record_entropy)
+            use_fipo = self.args.loss_fn == grpo_utils.GRPOLossType.fipo
+            loss_stats_B = grpo_utils.create_loss_stats(
+                num_samples, device, record_entropy=self.args.record_entropy, include_fipo=use_fipo
+            )
             for epoch_idx in range(self.args.num_epochs):
                 # Pre-compute total tokens for each accumulation group if using "token" normalization
                 # This ensures all minibatches in an accumulation group are normalized by the same total
@@ -701,12 +704,13 @@ class PolicyTrainerRayProcess(RayProcess):
 
                     # Calculate the policy's loss
                     logprobs_diff_BT = new_logprobs_BT - old_logprob_BT
-                    ratio_BT = torch.exp(logprobs_diff_BT)
+                    ratio_BT = fipo.compute_policy_ratio(logprobs_diff_BT) if use_fipo else torch.exp(logprobs_diff_BT)
                     rho_BT = grpo_utils.compute_rho_correction(
                         old_logprob_BT, vllm_logprobs_BT, response_mask_BT, data_BT.advantages[i][:, 1:], self.args
                     )
                     grpo_utils.accumulate_rho_histograms(rho_histograms, rho_BT)
 
+                    fipo_metrics_BT: dict[str, torch.Tensor] | None = {} if use_fipo else None
                     pg_loss_BT, clipfrac_BT, kl_BT = grpo_utils.compute_grpo_loss(
                         new_logprobs=new_logprobs_BT,
                         ratio=ratio_BT,
@@ -714,9 +718,16 @@ class PolicyTrainerRayProcess(RayProcess):
                         ref_logprobs=ref_logprobs_BT[i] if self.args.load_ref_policy else None,
                         config=self.args,
                         rho_weights=rho_BT.weights,
+                        old_logprobs=old_logprob_BT,
+                        response_mask=response_mask_BT,
+                        doc_ids=data_BT.attention_masks[i][:, 1:] if use_fipo else None,
+                        fipo_metrics_out=fipo_metrics_BT,
                     )
 
                     per_token_loss_BT = pg_loss_BT + self.args.beta * kl_BT
+                    if use_fipo and loss_denominator == 0:
+                        # Keep the zero loss connected to autograd on fully masked groups.
+                        loss_denominator = 1.0
                     loss = masked_mean(per_token_loss_BT, response_mask_BT, None, loss_denominator)
 
                     # we already took world size into account via the tokens
@@ -747,6 +758,7 @@ class PolicyTrainerRayProcess(RayProcess):
                         entropy_BT,
                         self.args,
                         rho_metrics=rho_BT.metrics,
+                        fipo_metrics=fipo_metrics_BT,
                     )
 
             batch_metrics = batch_data["metrics"]
@@ -1559,6 +1571,7 @@ def one_training_step(
 
     # Metrics that should be token-weighted (averages over tokens)
     token_weighted_metrics = {
+        *fipo.FIPO_LOSS_STAT_KEYS,
         "objective/kl0_avg",
         "objective/kl1_avg",
         "objective/kl2_avg",

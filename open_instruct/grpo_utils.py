@@ -18,7 +18,7 @@ import wandb
 from datasets import Dataset
 
 from open_instruct import data_loader as data_loader_lib
-from open_instruct import data_types, logger_utils, model_utils, olmo_core_utils, utils
+from open_instruct import data_types, fipo, logger_utils, model_utils, olmo_core_utils, utils
 from open_instruct.rl_utils import masked_mean
 from open_instruct.utils import (
     INVALID_LOGPROB,
@@ -75,6 +75,7 @@ def compute_pass_at_k_metrics(correct_per_prompt: np.ndarray) -> dict[str, float
 class GRPOLossType(enum.StrEnum):
     dapo = "dapo"
     cispo = "cispo"
+    fipo = "fipo"
 
 
 def create_optimizer(optim_params, args: "GRPOExperimentConfig") -> torch.optim.Optimizer:
@@ -167,7 +168,27 @@ class GRPOExperimentConfig(
     load_ref_policy: bool = True
     """Whether to load and use a reference policy for KL penalty calculation."""
     loss_fn: GRPOLossType = GRPOLossType.dapo
-    """Whether to use DAPO or CISPO loss function."""
+    """Policy loss to use: DAPO, CISPO or FIPO."""
+    fipo_gamma: float = 0.95
+    """Future KL discount (arXiv:2603.19835). A 32-token half-life gives 2**(-1/32) ≈ 0.9786."""
+    fipo_alpha: float = 1.0
+    """Scale applied to discounted future KL before exponentiation."""
+    fipo_kl_mode: fipo.FIPOKLMode = "k1"
+    """Per-token policy shift: signed log ratio (k1), quadratic (k2), or exponential (k3)."""
+    fipo_clip_low: float | None = 1.0
+    """Lower bound on the influence weight before the safety clamp, or None to disable."""
+    fipo_clip_high: float | None = 1.2
+    """Upper bound on the influence weight before the safety clamp, or None to disable."""
+    fipo_max_future_kl: float = 20.0
+    """Absolute limit on the scaled future KL before exponentiation."""
+    fipo_dual_clip: float | None = 3.0
+    """Cap negative-advantage losses and exclude larger ratios from future KL. None disables both."""
+    fipo_safety_threshold: float | None = 2.0
+    """Apply the safety clamp above this policy ratio for negative advantages, or None to disable."""
+    fipo_safety_min_weight: float = 0.8
+    """Minimum influence weight when the safety clamp applies."""
+    fipo_chunk_size: int = 128
+    """Number of tokens per block in the discounted future KL scan."""
     record_entropy: bool = False
     """whether to record the entropy of the policy during training. Uses extra memory."""
     use_vllm_logprobs: bool = False
@@ -260,6 +281,12 @@ class GRPOExperimentConfig(
     """Optional eval-only top_p override. If None, uses training top_p."""
 
     def __post_init__(self):
+        if self.loss_fn == GRPOLossType.fipo:
+            fipo.FIPOConfig.from_grpo_config(self)
+            if self.sequence_parallel_size != 1:
+                raise ValueError(
+                    "FIPO requires sequence_parallel_size == 1 to compute future KL over complete responses."
+                )
         if self.send_slack_alerts and not os.environ.get("SLACK_WEBHOOK_URL"):
             logger.warning(
                 "--send_slack_alerts is set but SLACK_WEBHOOK_URL is not in the environment. Slack alerts will not be sent."
@@ -536,6 +563,16 @@ def resolve_old_logprob(
     return result
 
 
+def _mask_fipo_kl_inputs(
+    active: torch.Tensor, ratio: torch.Tensor, new_logprobs: torch.Tensor, ref_logprobs: torch.Tensor | None
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+    """Use neutral ratios and zero reference shifts for both the loss and its logged estimators."""
+    if ref_logprobs is not None:
+        new_logprobs = torch.where(active, new_logprobs, 0.0)
+        ref_logprobs = torch.where(active, ref_logprobs, 0.0)
+    return torch.where(active, ratio, 1.0), new_logprobs, ref_logprobs
+
+
 def compute_grpo_loss(
     new_logprobs: torch.Tensor,
     ratio: torch.Tensor,
@@ -543,6 +580,10 @@ def compute_grpo_loss(
     ref_logprobs: torch.Tensor | None,
     config: GRPOExperimentConfig,
     rho_weights: torch.Tensor,
+    old_logprobs: torch.Tensor | None = None,
+    response_mask: torch.Tensor | None = None,
+    doc_ids: torch.Tensor | None = None,
+    fipo_metrics_out: dict[str, torch.Tensor] | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     if config.loss_fn == GRPOLossType.dapo:
         pg_losses = -advantages * ratio
@@ -554,6 +595,34 @@ def compute_grpo_loss(
         # reinforce loss, so multiply by new logprobs
         clipfrac = (ratio > 1.0 + config.clip_higher).float()
         pg_loss = -advantages * torch.clamp(ratio.detach(), max=1.0 + config.clip_higher) * new_logprobs
+    elif config.loss_fn == GRPOLossType.fipo:
+        if old_logprobs is None or response_mask is None:
+            raise ValueError("FIPO requires both old_logprobs and response_mask")
+        fipo_cfg = fipo.FIPOConfig.from_grpo_config(config)
+        influence_weights, fipo_diagnostics = fipo.compute_fipo_influence(
+            new_logprobs, old_logprobs, ratio, advantages, response_mask, fipo_cfg, doc_ids=doc_ids
+        )
+        active = response_mask > 0
+        # The shared rho multiplication and reference KL also need finite inputs.
+        # Mask before either operation, since multiplying by a zero mask cannot remove NaNs.
+        rho_weights = torch.where(active, rho_weights, 0.0)
+        ratio, new_logprobs, ref_logprobs = _mask_fipo_kl_inputs(active, ratio, new_logprobs, ref_logprobs)
+        safe_advantages = torch.where(active, advantages, torch.zeros_like(advantages))
+        pg_losses = -safe_advantages * ratio
+        pg_losses2 = -safe_advantages * torch.clamp(ratio, 1.0 - config.clip_lower, 1.0 + config.clip_higher)
+        clipfrac = ((pg_losses2 > pg_losses) & active).float()
+        pg_loss = torch.max(pg_losses, pg_losses2)
+
+        dual_clipped = torch.zeros_like(active)
+        if fipo_cfg.dual_clip is not None:
+            neg_adv = active & (safe_advantages < 0)
+            dual_bound = -fipo_cfg.dual_clip * safe_advantages
+            dual_clipped = neg_adv & (dual_bound < pg_loss)
+            pg_loss = torch.where(neg_adv, torch.minimum(pg_loss, dual_bound), pg_loss)
+        pg_loss = torch.where(active, pg_loss * influence_weights, torch.zeros_like(pg_loss))
+        if fipo_metrics_out is not None:
+            fipo_metrics_out.update(fipo_diagnostics)
+            fipo_metrics_out["fipo/dual_clipfrac_avg"] = dual_clipped.float()
     else:
         raise ValueError(f"Invalid loss function: {config.loss_fn}")
 
@@ -724,8 +793,12 @@ _SCALAR_LOSS_STAT_KEYS = [
 ]
 
 
-def create_loss_stats(num_samples: int, device: torch.device, record_entropy: bool = False) -> dict[str, torch.Tensor]:
+def create_loss_stats(
+    num_samples: int, device: torch.device, record_entropy: bool = False, include_fipo: bool = False
+) -> dict[str, torch.Tensor]:
     stats = {key: torch.zeros(num_samples, device=device) for key in _SCALAR_LOSS_STAT_KEYS}
+    if include_fipo:
+        stats |= {key: torch.zeros(num_samples, device=device) for key in fipo.FIPO_LOSS_STAT_KEYS}
     if record_entropy:
         stats |= {"policy/entropy_avg": torch.zeros(num_samples, device=device)}
     return stats
@@ -744,8 +817,13 @@ def populate_sample_loss_stats(
     entropy: torch.Tensor | None,
     config: GRPOExperimentConfig,
     rho_metrics: dict[str, torch.Tensor] | None = None,
+    fipo_metrics: dict[str, torch.Tensor] | None = None,
 ) -> None:
     with torch.no_grad():
+        if config.loss_fn == GRPOLossType.fipo:
+            ratio, new_logprobs, ref_logprobs = _mask_fipo_kl_inputs(
+                response_mask > 0, ratio, new_logprobs, ref_logprobs
+            )
         if config.load_ref_policy and ref_logprobs is not None:
             ref_logprobs_diff = (new_logprobs - ref_logprobs).clamp(-40.0, 40.0)
             kl_4BT = model_utils.estimate_kl(ref_logprobs_diff, ratio)
@@ -756,6 +834,10 @@ def populate_sample_loss_stats(
         if rho_metrics is not None:
             for key, value in rho_metrics.items():
                 loss_stats_B[key][sample_idx] = masked_mean(value, response_mask)
+        if fipo_metrics is not None:
+            for key, value in fipo_metrics.items():
+                if key in loss_stats_B:
+                    loss_stats_B[key][sample_idx] = masked_mean(value, response_mask).float()
         loss_stats_B["policy/clipfrac_avg"][sample_idx] = masked_mean(clipfrac, response_mask)
         loss_stats_B["loss/policy_avg"][sample_idx] = masked_mean(pg_loss, response_mask)
         loss_stats_B["loss/total_avg"][sample_idx] = loss

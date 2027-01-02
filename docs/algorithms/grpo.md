@@ -40,7 +40,8 @@ dense-model training, existing workflows and historical reproduction.
 
 ### Key Flags
 
-Both `grpo.py` and `grpo_fast.py` share the same config classes and accept the same flags.
+Both trainers share these flags. The table shows CLI defaults. Both entry points override
+the training config's `per_device_train_batch_size` default of `8` with `1`.
 
 | Group | Flag | Description | Default |
 |-------|------|-------------|---------|
@@ -50,19 +51,19 @@ Both `grpo.py` and `grpo_fast.py` share the same config classes and accept the s
 | | `--total_episodes` | Total number of episodes in dataset | `100000` |
 | | `--num_epochs` | Number of epochs to train | `1` |
 | | `--num_mini_batches` | Mini-batches to split a batch into | `1` |
-| | `--seed` | Random seed | `1` |
+| | `--seed` | Random seed | `42` |
 | **GRPO Algorithm** | `--beta` | KL coefficient for RLHF objective | `0.05` |
 | | `--clip_lower` | Lower clip range | `0.2` |
-| | `--clip_higher` | Higher clip range (see DAPO) | `0.2` |
-| | `--loss_fn` | Loss function: `dapo` or `cispo` | `dapo` |
+| | `--clip_higher` | Higher clip range (see DAPO) | `0.272` |
+| | `--loss_fn` | Policy loss (`dapo`, `cispo`, or `fipo`) | `dapo` |
 | | `--load_ref_policy` | Load and use reference policy for KL | `True` |
 | **Rollout / Sampling** | `--num_unique_prompts_rollout` | Unique prompts per rollout | `16` |
 | | `--num_samples_per_prompt_rollout` | Samples per prompt in rollout | `4` |
-| | `--temperature` | Sampling temperature | `0.7` |
+| | `--temperature` | Sampling temperature | `1.0` |
 | | `--max_prompt_token_length` | Max tokens for prompts | `256` |
 | | `--response_length` | Token length for responses | `256` |
 | | `--pack_length` | Total pack length for packing | `512` |
-| | `--async_steps` | Number of async generation steps | `1` |
+| | `--async_steps` | Number of async generation steps | `8` |
 | | `--active_sampling` | Enable active sampling | `False` |
 | **Reward** | `--apply_verifiable_reward` | Apply verifiable reward | `True` |
 | | `--verification_reward` | Verification reward value | `10.0` |
@@ -77,11 +78,88 @@ Both `grpo.py` and `grpo_fast.py` share the same config classes and accept the s
 | **Model** | `--model_name_or_path` | Model checkpoint for weight initialization | — |
 | | `--gradient_checkpointing` | Use gradient checkpointing | `False` |
 | | `--chat_template_name` | Chat template to use | `None` |
-| **Saving** | `--output_dir` | Output directory for checkpoints | `output` |
-| | `--save_freq` | Save every N train steps | `200` |
+| **Saving** | `--output_dir` | Output directory for checkpoints | `output/` |
+| | `--save_freq` | DeepSpeed save interval in steps. OLMo-core uses `--checkpoint_state_freq`. | `200` |
 | | `--with_tracking` | Track experiment with Weights and Biases | `False` |
 
 For details on how GRPO's HSDP sharding works, see [OLMo-core Sharding and Parallelism](olmo_core_sharding.md).
+
+### FIPO (`--loss_fn fipo`)
+
+[Future-KL Influenced Policy Optimization (arXiv:2603.19835)](https://arxiv.org/abs/2603.19835)
+weights each token's policy loss by how much the policy changes from that token onward.
+Both trainers require **`sequence_parallel_size == 1`** for FIPO so each learner sees the whole trajectory.
+To try a 32-token half-life with the single-GPU debug script, run
+
+```bash
+bash scripts/train/debug/grpo_fast.sh \
+    --loss_fn fipo --sequence_parallel_size 1 --num_mini_batches 2 \
+    --fipo_gamma 0.978572 --fipo_kl_mode k1 --fipo_alpha 1.0
+```
+
+With one minibatch, one epoch and the default local old policy, the first forward pass
+also supplies the old log probabilities. The ratio is then one everywhere. Multiple minibatches
+let later updates see a policy shift.
+
+Let $z_t = \log\pi_\theta(a_t\mid s_t)-\log\pi_{\rm old}(a_t\mid s_t)$ and
+$x_t = \operatorname{clip}(z_t,-20,20)$. The trainers compute the policy ratio as
+$r_t = \exp(\min(z_t,\lfloor\tfrac12\log R\rfloor))$, where $R$ is the largest finite value
+of the ratio dtype (fp16 inputs use fp32). This ceiling keeps the squared ratio finite and avoids
+overflow in the backward pass even when PPO clips the loss.
+Equations (4)–(7) use the signed log shift, implemented as $d_t=x_t$ (`k1`) with a numerical clamp.
+This implementation also supports $x_t^2/2$ (`k2`), $e^{-x_t}-1+x_t$ (`k3`), and a scale $\alpha$.
+For dual-clip threshold $c$, $m_t=1$ for response tokens with $r_t\le c$ and zero otherwise.
+The backward scan includes the current token and starts from $F_{T+1}=0$ in each contiguous document of length $T$.
+
+$$
+F_t = m_t d_t + \gamma F_{t+1},\qquad
+w_t = \operatorname{clip}\left(
+\exp\left(\operatorname{clip}\left(\alpha F_t,-M,\min(M,\tfrac12\log D)\right)\right),l,h\right).
+$$
+
+Masked tool tokens contribute zero but still advance the discount. Only response tokens receive a loss.
+$M$ limits the scaled shift. $D$ is the smaller of the maximum finite values of the computation and
+output dtypes. Each enabled influence bound $l,h$ is capped at $D$ before clipping.
+For advantage $A_t<0$ and $r_t$ strictly above the safety threshold, clamp $w_t$ again to $[w_{\min},1]$.
+The default lower bound makes this reset the weight to one as in the paper.
+With $\bar r_t=\operatorname{clip}(r_t,1-\epsilon_{\rm low},1+\epsilon_{\rm high})$ using
+`--clip_lower` and `--clip_higher`, the trainer applies the dual cap before weighting the policy loss.
+
+$$
+L_t=\max(-A_t r_t,-A_t\bar r_t),\qquad
+\ell_t=\rho_t\,\operatorname{stopgrad}(w_t)
+\begin{cases}
+\min(L_t,-cA_t) & A_t<0,\\
+L_t & A_t\ge 0.
+\end{cases}
+$$
+
+The train/inference correction $\rho_t$ multiplies only the policy loss. The separate reference-policy
+KL penalty is added afterward. The dual cap, asymmetric PPO bounds and configurable safety floor are
+trainer choices. The paper's Eq. (8) gives the underlying clipped policy objective.
+
+| Flag | Default | Tuning guidance |
+|------|---------|-----------------|
+| `--fipo_gamma` | `0.95` | Set $\gamma=2^{-1/\tau}$ for a half-life of $\tau$ tokens. For $\tau=32$, $\gamma\approx0.9786$. |
+| `--fipo_alpha` | `1.0` | Reduce the influence scale toward zero for weights closer to one. |
+| `--fipo_kl_mode` | `k1` | Use `k1` for signed shifts or `k2` / `k3` for nonnegative shifts. |
+| `--fipo_clip_low` | `1.0` | Lower $l$ below one to allow downweighting. |
+| `--fipo_clip_high` | `1.2` | Raise $h$ to allow larger boosts. |
+| `--fipo_max_future_kl` | `20.0` | Limit the magnitude $M$ of the scaled shift before exponentiation. |
+| `--fipo_dual_clip` | `3.0` | Lower $c>1$ to cap negative-advantage losses sooner and exclude more shifts. |
+| `--fipo_safety_threshold` | `2.0` | Lower the ratio threshold to apply the safety clamp more often. |
+| `--fipo_safety_min_weight` | `0.8` | Set the safety floor $w_{\min}$ between zero and one. |
+| `--fipo_chunk_size` | `128` | Smaller blocks use less temporary memory. The discount horizon stays the same. |
+
+When constructing `GRPOExperimentConfig` in Python, set either influence bound, the dual clip, or the
+safety threshold to `None` to disable it. The CLI accepts numeric overrides for these flags.
+Disabling dual clipping removes the loss cap and lets every response token contribute to future KL.
+
+Both trainers average metrics over response tokens across ranks in the final epoch of each step.
+`fipo/future_kl_avg` and `fipo/influence_weight_avg` track the
+discounted shift and final weight. `fipo/participating_frac` counts contributors and `fipo/safety_keep_ratio`
+counts tokens that avoided the safety clamp. `fipo/clipfrac_avg` measures influence clipping before safety,
+while `fipo/dual_clipfrac_avg` counts negative-advantage losses that strictly exceeded the cap.
 
 ---
 
