@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 import torch
 from parameterized import parameterized
 
-from open_instruct import data_types, grpo_utils
+from open_instruct import data_types, fipo, grpo_utils
 from open_instruct.utils import INVALID_LOGPROB
 
 
@@ -159,6 +159,7 @@ def _make_grpo_config(**kwargs) -> grpo_utils.GRPOExperimentConfig:
         "beta": 0.05,
         "kl_estimator": 2,
         "loss_fn": grpo_utils.GRPOLossType.dapo,
+        **{f"fipo_{name}": value for name, value in vars(fipo.FIPOConfig()).items()},
         "load_ref_policy": False,
         "rho_mask_sequence_level": False,
         "rho_clamp_lower_bound": 0.0,
@@ -176,6 +177,39 @@ def _make_grpo_config(**kwargs) -> grpo_utils.GRPOExperimentConfig:
 
 
 class TestComputeGRPOLoss(unittest.TestCase):
+    def test_fipo_packed_outputs(self):
+        config = _make_grpo_config(loss_fn=grpo_utils.GRPOLossType.fipo)
+        new = torch.tensor([[0.0, 0.0, 0.5, 0.0], [0.1, -0.2, 0.3, 0.4]])
+        docs = torch.tensor([[1, 1, 2, 0], [1, 2, 2, 2]])
+        metrics = {}
+        outputs = grpo_utils.compute_grpo_loss(
+            new_logprobs=new,
+            ratio=new.exp(),
+            advantages=torch.ones_like(new),
+            ref_logprobs=None,
+            config=config,
+            rho_weights=torch.ones_like(new),
+            old_logprobs=torch.zeros_like(new),
+            response_mask=docs > 0,
+            doc_ids=docs,
+            fipo_metrics_out=metrics,
+        )
+        self.assertEqual(set(metrics), set(fipo.FIPO_LOSS_STAT_KEYS))
+        for tensor in (*outputs, *metrics.values()):
+            self.assertEqual(tensor.shape, new.shape)
+        torch.testing.assert_close(metrics["fipo/future_kl_avg"][0], new[0])
+        self.assertEqual(outputs[0][0, -1].item(), 0.0)
+
+    @parameterized.expand([("old_logprobs",), ("response_mask",)])
+    def test_fipo_missing_input(self, missing):
+        x = torch.ones(1, 3)
+        inputs = {"old_logprobs": x, "response_mask": x.bool()}
+        del inputs[missing]
+        with self.assertRaisesRegex(ValueError, missing):
+            grpo_utils.compute_grpo_loss(
+                x, x, x, None, _make_grpo_config(loss_fn=grpo_utils.GRPOLossType.fipo), x, **inputs
+            )
+
     @parameterized.expand([("dapo", grpo_utils.GRPOLossType.dapo), ("cispo", grpo_utils.GRPOLossType.cispo)])
     def test_output_shapes(self, _name, loss_type):
         batch_size, seq_len = 2, 4
